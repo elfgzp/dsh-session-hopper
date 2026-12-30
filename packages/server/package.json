@@ -1,0 +1,37 @@
+{
+  "name": "dsh-session-hopper-server",
+  "description": "Self-hosted HTTPS relay for paired DeepSeek Harness devices and browser access.",
+  "type": "module",
+  "main": "src/server.mjs",
+  "bin": {
+    "dsh-session-hopper-server": "src/server.mjs"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test --test-timeout=60000 \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "keywords": [
+    "dsh-session-hopper",
+    "relay",
+    "self-hosted",
+    "nas"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elfgzp/dsh-session-hopper.git",
+    "directory": "packages/server"
+  },
+  "version": "0.9.0"
+}
