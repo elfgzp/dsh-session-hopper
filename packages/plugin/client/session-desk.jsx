@@ -31,6 +31,7 @@ export function createSessionDesk(call, navigate) {
   let intent=0;
   const update = fields => {
     state = { ...state, ...fields };
+    if (fields.visible?.length || fields.inView === false) state.switchLayout = null;
     if (fields.panes) {
       const keys = new Set(state.panes.map(p => p.key));
       recent=recent.filter(key=>keys.has(key));
@@ -246,16 +247,18 @@ export function createSessionDesk(call, navigate) {
   }
   function focus(key,split=false) {
     if(!pane(key))return;
-    const previous=state.focused;
-    const visible = state.visible.includes(key) ? state.visible :
+    const layout=state.switchLayout ?? state;
+    const before=layout.visible.filter(k=>pane(k) && !pane(k).retired);
+    const previous=before.includes(layout.focused) ? layout.focused : before[0];
+    const visible = before.includes(key) ? before :
       split && previous && previous!==key && pane(previous) ? [previous,key] :
-      state.visible.length===2 ? state.visible.map(k=>k===previous?key:k) : [key];
+      before.length===2 ? before.map(k=>k===previous?key:k) : [key];
     const panes = state.panes.map(p => {
       if (p.native || visible.includes(p.key) || p.blocked) return p;
       reads.delete(p.key);
       return { ...p, messages: [], title: '', workspace: '', busy: false, blocked: 'HIDDEN' };
     });
-    update({ panes, visible, focused: key });
+    update({ panes, visible, focused: key, empty:false });
     return resume(key);
   }
   async function show(row, indexed = false, split = false) {
@@ -272,7 +275,8 @@ export function createSessionDesk(call, navigate) {
     const native=!!(machine.native || machine.local);
     // Each live frame owns an independent DSH runtime and may have unsent
     // drafts, uploads or plugin dialogs. Never evict one behind the user.
-    if (native && state.panes.filter(p=>p.native && !p.retired && (!p.local || state.visible.includes(p.key))).length>=6) {
+    const layout=state.switchLayout ?? state;
+    if (native && state.panes.filter(p=>p.native && !p.retired && (!p.local || layout.visible.includes(p.key))).length>=6) {
       update({atLimit:true});
       return;
     }
@@ -463,8 +467,10 @@ export function createSessionDesk(call, navigate) {
     }));
     if (!current()) return;
     const panes = verified.filter(p => p && enabled(p));
-    if (!panes.length) return;
-    const focused = panes.includes(verified[position.focus]) ? verified[position.focus] : panes[0];
+    const focused = verified[position.focus ?? 0];
+    // On a phone only the focused side is visible. Never substitute a copy
+    // on the other device when the requested side could not be restored.
+    if (!panes.includes(focused)) return update({empty:true,error:'OPEN_FAILED',visible:[],focused:undefined});
     update({ panes, visible:panes.map(p => p.key), focused:focused.key });
   }
   const opening=new WeakMap();
@@ -482,7 +488,14 @@ export function createSessionDesk(call, navigate) {
   async function open(target, { preview = false, preferences = false, entry = null, resume:position = null } = {}) {
     active = true;
     const requested=++intent;
-    update({ inView: true, preview, preferences, empty:!!entry?.empty });
+    const indexed=entry && !entry.tab && !entry.empty && !entry.deviceSettings && !preferences;
+    // Sidebar rows have an empty target argument. Pause the previous editor
+    // before the first await, retaining only its layout for a successful split.
+    if(indexed){selection++;listing++}
+    update({ inView: true, preview, preferences, empty:!!entry?.empty || !!indexed,
+      switchLayout:indexed ? state.switchLayout ?? {visible:state.visible,focused:state.focused} : null,
+      ...(indexed ? {visible:[],focused:undefined,selection:null,error:null,atLimit:false,
+        ...emptyPages(),workspaces:[],loading:false,indexed:false} : {}) });
     const ticket = ++clock;
     if(entry?.empty){update({visible:[],focused:undefined,selection:null});return}
     const started=opening.get(entry);
@@ -494,7 +507,11 @@ export function createSessionDesk(call, navigate) {
     // authorizes a pane. A superseded read must not leak an unhandled rejection.
     const pendingCatalog = nativeEntry(entry) && !preferences ? early?.catalog ?? fetchCatalog(entry.peer) : null;
     await syncing;
-    if (ticket !== clock || requested!==intent || !active || state.problem || preferences) return;
+    if (ticket !== clock || requested!==intent || !active || preferences) return;
+    if (state.problem) {
+      if(indexed)update({error:state.problem});
+      return;
+    }
     if (entry?.source && (entry.source.self !== state.devices?.self ||
         entry.source.instance !== state.devices?.instance)) {
       warmup.clear();
@@ -548,10 +565,20 @@ export function createSessionDesk(call, navigate) {
       const route = {target:entry.peer.id, instance:entry.peer.instance, workspaceId:entry.workspaceId};
       // The index may contain a later page. Do not substitute the first row
       // or follow a reconnect to a different instance. Host rechecks membership.
-      if (!enabled(route)) return lock(route, unavailable(route));
+      if (!enabled(route)) {
+        const reason=unavailable(route);
+        lock(route,reason);
+        update({error:reason});
+        return;
+      }
       await select(route.target,route.workspaceId,true,pendingCatalog);
-      if (ticket !== clock || requested!==intent || !active || state.error || !enabled(route)) return;
-      if (!state.selection || !sameWorkspace(route,state.selection)) return lock(route,'DENIED');
+      if (ticket !== clock || requested!==intent || !active || state.error) return;
+      if (!enabled(route) || !state.selection || !sameWorkspace(route,state.selection)) {
+        const reason=unavailable(route) || 'DENIED';
+        lock(route,reason);
+        update({error:reason});
+        return;
+      }
       // select just checked this exact source, destination and workspace.
       // A local detour leaves no visible pane for select's refresh loop.
       const returning=state.panes.find(p=>p.native && p.blocked==='HIDDEN' && !p.retired &&
@@ -846,13 +873,17 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
         </aside>}
         <div className="rdMain">
           {!state.visible.length && <div className="rdEmpty">
+            {state.error ? !state.problem && error(state.error) : state.switchLayout && !state.atLimit ?
+              <strong role="status">{text('正在核对会话…','Checking chat…')}</strong> : <>
             <Computer size={30}/>
             <strong>{text('选择会话', 'Choose a chat')}</strong>
             <p>{state.sidebar ? text('从侧栏打开已有会话，或点「＋」新建。', 'Select a chat in the sidebar or use + to start one.') :
               text('点「设备」查看会话。','Open Devices to browse chats.')}</p>
+            </>}
           </div>}
           <div className="rdPanes">
-            {state.panes.filter(p=>state.visible.includes(p.key) || (p.native && !p.local && !p.blocked)).map(p=>{
+            {state.panes.filter(p=>state.visible.includes(p.key) ||
+              (p.native && !p.blocked && (!p.local || state.switchLayout?.visible.includes(p.key)))).map(p=>{
               const Component=p.native ? NativePane : Pane;
               return <Component key={p.key} p={p} title={paneName(p)} desk={desk} text={text} error={error}
                 hidden={!state.visible.includes(p.key)} focused={state.focused===p.key} color={colors.get(p.target)}/>;

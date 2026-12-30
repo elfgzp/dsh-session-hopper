@@ -8387,6 +8387,78 @@ function createNativeTarget(ctx, { roster, preferences, host, port }) {
   };
 }
 
+// src/native-selection.mjs
+function protectSelection(win, owner, bookmark) {
+  const key = "dsh.sessions.current";
+  try {
+    const storage = win.localStorage;
+    const proto = win.Storage.prototype;
+    const { getItem, setItem, removeItem } = proto;
+    const marker = Symbol.for("dsh.hopper.selection");
+    if (proto[marker]) return;
+    let muted;
+    if (owner) {
+      if (win.parent !== win || storage.getItem(bookmark + ".mode") === "native") return;
+      const raw = storage.getItem(key);
+      const saved = storage.getItem(bookmark);
+      if (!raw || !saved || raw.length > 2048 || saved.length > 2048) return;
+      const current = JSON.parse(raw);
+      const position = JSON.parse(saved);
+      if (current?.subagentAddress !== void 0 || !Array.isArray(position?.entries) || ![1, 2].includes(position.entries.length) || ![0, 1].includes(position.focus)) return;
+      const valid = (id2) => typeof id2 === "string" && /^[A-Za-z0-9_.-]{1,256}$/.test(id2);
+      if (!position.entries.every((p) => valid(p?.target) && valid(p.workspaceId) && valid(p.sessionId))) return;
+      if (new Set(position.entries.map((p) => JSON.stringify([p.target, p.workspaceId, p.sessionId]))).size !== position.entries.length) return;
+      const focus = position.entries[position.focus];
+      if (!focus || focus.target === owner || focus.sessionId !== current?.sessionId) return;
+      muted = raw;
+    } else if (win.parent === win || win.location.hash !== "#dsh-relay-native=1" || !/^\/dsh-native\/[a-f0-9]{32}\/$/.test(win.location.pathname)) return;
+    Object.defineProperty(proto, marker, { value: true });
+    let value = null;
+    proto.getItem = function(name2) {
+      if (this !== storage || name2 !== key) return getItem.apply(this, arguments);
+      if (!owner) return value;
+      const saved = getItem.apply(this, arguments);
+      if (muted && saved === muted) return null;
+      muted = void 0;
+      return saved;
+    };
+    proto.setItem = function(name2, next) {
+      if (this === storage && name2 === key) {
+        if (!owner) {
+          value = String(next);
+          return;
+        }
+        muted = void 0;
+      }
+      return setItem.apply(this, arguments);
+    };
+    proto.removeItem = function(name2) {
+      if (this === storage && name2 === key) {
+        if (!owner) {
+          value = null;
+          return;
+        }
+        muted = void 0;
+      }
+      return removeItem.apply(this, arguments);
+    };
+  } catch {
+  }
+}
+function selectionScript(child, self, relayUrl2) {
+  const run = "(" + protectSelection.toString() + ")(window";
+  if (child) return run + ");";
+  if (typeof self !== "string" || !/^[A-Za-z0-9_.-]{1,256}$/.test(self)) return "";
+  try {
+    const url = new URL(relayUrl2);
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return "";
+    const bookmark = "dsh-relay.positions.v1." + JSON.stringify([url.origin, self]);
+    return run + "," + JSON.stringify(self) + "," + JSON.stringify(bookmark) + ");";
+  } catch {
+    return "";
+  }
+}
+
 // src/native-source.mjs
 import { Agent, request } from "node:http";
 import { Readable, Transform } from "node:stream";
@@ -8443,8 +8515,9 @@ function responseHeaders(original) {
   }
   return headers;
 }
-function legacyDesktopPage(version, method, status, headers) {
-  if (!["0.8.0-rc.9", "0.8.0-rc.10", "0.9.0"].includes(version) || method !== "GET" || status !== 200 || headers["content-encoding"] || headers["content-range"] || headers["content-disposition"] || !/^text\/html(?:;\s*charset=utf-8)?$/i.test(headers["content-type"] || "")) return;
+function legacyDesktopPage(version, method, status, headers, protectSelection2 = false) {
+  const legacy = ["0.8.0-rc.9", "0.8.0-rc.10", "0.9.0"].includes(version);
+  if (!legacy && !protectSelection2 || method !== "GET" || status !== 200 || headers["content-encoding"] || headers["content-range"] || headers["content-disposition"] || !/^text\/html(?:;\s*charset=utf-8)?$/i.test(headers["content-type"] || "")) return;
   delete headers["content-length"];
   const prefix = Buffer.allocUnsafe(1024);
   let used = 0, done = false;
@@ -8460,7 +8533,9 @@ function legacyDesktopPage(version, method, status, headers) {
       if (match) {
         const pos = match[0].length;
         this.push(prefix.subarray(0, pos));
-        this.push("<script>(" + nativeBrowser.toString() + ")(window,true);</script>");
+        const selection = protectSelection2 ? selectionScript(true) : "";
+        const stream = legacy ? "(" + nativeBrowser.toString() + ")(window,true);" : "";
+        this.push("<script>" + selection + stream + "</script>");
         this.push(prefix.subarray(pos, used));
       } else this.push(prefix.subarray(0, used));
       cb(null, chunk.subarray(n));
@@ -8725,7 +8800,7 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
       }
       if (status >= 500 || status >= 400 && (stage === "page" || status === 403 || status === 401)) warn(stage, status);
       const headers = responseHeaders(reply.headers);
-      const prelude = stage === "page" && legacyDesktopPage(opts.targetVersion, opts.method, status, headers);
+      const prelude = stage === "page" && legacyDesktopPage(opts.targetVersion, opts.method, status, headers, true);
       reply.on("error", () => {
         if (forwarding && !res.writableEnded) res.destroy();
       });
@@ -12106,9 +12181,10 @@ function apply(ctx, config = {}, internals = {}) {
       try {
         target = createNativeTarget(scope, { roster, preferences, port: dshPort, host: dshHost });
         routes = installNativeRoutes(ctx.webServer, { roster, open: (p) => service.openNative(p), owns: (p) => target?.owns(p), log: logger });
-        const script = "(" + nativeBrowser.toString() + ")(window);";
+        const script = selectionScript(true) + "(" + nativeBrowser.toString() + ")(window);";
         scope.on("webserver/index-inject", (table, peer) => {
-          if (target?.owns(peer)) table.unshift({ kind: "script", placement: "head", text: script });
+          const text = target?.owns(peer) ? script : selectionScript(false, roster()?.self ?? service.peers()?.self, relayUrl());
+          if (text) table.unshift({ kind: "script", placement: "head", text });
         });
         native.recheck();
       } catch {

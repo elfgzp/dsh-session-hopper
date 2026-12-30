@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { randomInt } from 'node:crypto';
 
 import { createNativeTarget } from './native-target.mjs';
+import { selectionScript } from './native-selection.mjs';
 import { installNativeRoutes, nativeBrowser } from './native-source.mjs';
 import { createRelayService } from './service.mjs';
 import { checkRelayScope } from './relay.mjs';
@@ -170,9 +171,10 @@ export function apply(ctx, config = {}, internals = {}) {
       try {
         target=createNativeTarget(scope,{roster,preferences,port:dshPort,host:dshHost});
         routes=installNativeRoutes(ctx.webServer,{roster,open:p=>service.openNative(p),owns:p=>target?.owns(p),log:logger});
-        const script='('+nativeBrowser.toString()+')(window);';
+        const script=selectionScript(true)+'('+nativeBrowser.toString()+')(window);';
         scope.on('webserver/index-inject',(table,peer)=>{
-          if(target?.owns(peer))table.unshift({kind:'script',placement:'head',text:script});
+          const text=target?.owns(peer) ? script : selectionScript(false,roster()?.self ?? service.peers()?.self,relayUrl());
+          if(text)table.unshift({kind:'script',placement:'head',text});
         });
         native.recheck();
       } catch {

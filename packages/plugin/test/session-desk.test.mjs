@@ -800,6 +800,84 @@ test('picker aimed at a disconnected machine must not expose the previous machin
   assert.equal(desk.get().focused,key);
 });
 
+test('a sidebar switch pauses the old composer before discovery and leaves it hidden on failure',async()=>{
+  for(const failure of ['DENIED','OFFLINE','source']){
+    const {desk,devices,row,calls,rpc}=fixture();
+    await desk.open('b');await desk.show(row);
+    const old=desk.get().focused;
+    desk.draft(old,'only for B');
+    const peer=Object.assign(devices.peers[2],{native:true,mutual:true});
+    const entry={...row,peer:{...peer},source:{self:'a',instance:'a1'}};
+    const roster=hold(),catalog=hold();
+    rpc.devices=()=>roster.promise;
+    rpc.catalog=()=>catalog.promise;
+    const opening=desk.open('',{entry});
+    assert.deepEqual(desk.get().visible,[]);
+    assert.equal(desk.get().focused,undefined);
+    await desk.submit(old);
+    if(failure==='OFFLINE')peer.instance='c2';
+    if(failure==='source')devices.instance='a2';
+    roster.resume(devices);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(desk.get().visible,[]);
+    catalog.resume({workspaces:[]});
+    await opening;
+    assert.equal(desk.get().error,failure==='source'?'OFFLINE':failure);
+    assert.deepEqual(desk.get().visible,[]);
+    assert.equal(desk.get().panes[0].draft,'only for B');
+    await desk.submit(old);
+    assert.ok(!calls.some(c=>c.op==='send'));
+  }
+});
+
+test('a slower same-ID sidebar selection cannot replace the last click or lose its draft',async()=>{
+  const {desk,devices,row,rpc,calls}=fixture();
+  await desk.open('b');await desk.show(row);
+  const old=desk.get().focused;
+  desk.draft(old,'only for B');
+  const peer=Object.assign(devices.peers[2],{native:true,mutual:true});
+  const entry={...row,peer,source:{self:'a',instance:'a1'}};
+  const pending=hold();
+  const catalog=rpc.catalog;
+  rpc.catalog=req=>req.target==='c'?pending.promise:catalog(req);
+  const opening=desk.open('',{entry});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(desk.get().visible,[]);
+  await desk.open('',{entry:{...entry,peer:devices.peers[1]}});
+  pending.resume({workspaces:[]});
+  await opening;
+  assert.deepEqual(desk.get().visible,[old]);
+  assert.equal(desk.get().focused,old);
+  assert.equal(desk.get().error,null);
+  assert.equal(desk.get().panes[0].draft,'only for B');
+  rpc.catalog=catalog;
+  await desk.open('',{entry});
+  const current=desk.get().panes.find(p=>p.key===desk.get().focused);
+  assert.equal(current.target,'c');
+  assert.deepEqual(desk.get().visible,[current.key]);
+  await desk.submit(old);
+  assert.ok(!calls.some(c=>c.op==='send'));
+  await desk.activate(old);
+  assert.equal(desk.get().panes[0].draft,'only for B');
+});
+
+test('sidebar switches keep the other side of a split and reuse an explicitly selected local pane',async()=>{
+  const {desk,devices,row}=fixture();
+  const open=(index,split=false)=>desk.open('',{entry:{...row,peer:devices.peers[index],split}});
+  await open(1);
+  const left=desk.get().focused;
+  await open(0,true);
+  const local=desk.get().focused;
+  assert.deepEqual(desk.get().visible,[left,local]);
+  await desk.activate(left);
+  await open(2);
+  const right=desk.get().focused;
+  assert.deepEqual(desk.get().visible,[right,local]);
+  await open(0,true);
+  assert.equal(desk.get().focused,local);
+  assert.deepEqual(desk.get().visible,[right,local]);
+});
+
 test('index uses the requested host even for a row outside the first page, and rejects a stale device',async()=>{
   const {desk,devices,calls}=fixture();
   const entry={id:'older',peer:{...devices.peers[1]},workspaceId:'work',title:'Old'};
@@ -825,6 +903,18 @@ test('Restart restores both destinations and focus after rechecking read permiss
   assert.ok(state.panes.every(p=>p.draft===''));
   assert.deepEqual(calls.map(c=>c.op).sort(),['catalog','catalog','devices','read','read']);
 });
+test('restart does not focus a local same-ID copy if the saved remote focus is denied',async()=>{
+  const {desk,rpc,row}=fixture();
+  const read=rpc.read;
+  rpc.read=req=>{if(req.target==='b')throw error('DENIED');return read(req)};
+  const entries=['a','b'].map(target=>({target,instance:target+'1',workspaceId:row.workspaceId,sessionId:row.id}));
+  await desk.open('',{resume:{self:'a',instance:'a1',entries,focus:1}});
+  assert.deepEqual(desk.get().visible,[]);
+  assert.equal(desk.get().focused,undefined);
+  assert.ok(desk.get().error);
+  assert.ok(!desk.get().panes.some(p=>p.messages.length));
+});
+
 test('Restart cannot rebind a replacement connection or restore a denied session', async () => {
   const { desk, rpc, calls }=fixture();
   rpc.read = () => { throw error('DENIED'); };

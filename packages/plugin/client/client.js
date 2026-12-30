@@ -2680,6 +2680,7 @@ function createSessionDesk(call, navigate) {
   let intent = 0;
   const update = (fields) => {
     state = { ...state, ...fields };
+    if (fields.visible?.length || fields.inView === false) state.switchLayout = null;
     if (fields.panes) {
       const keys = new Set(state.panes.map((p) => p.key));
       recent = recent.filter((key) => keys.has(key));
@@ -2915,14 +2916,16 @@ function createSessionDesk(call, navigate) {
   }
   function focus(key, split2 = false) {
     if (!pane(key)) return;
-    const previous = state.focused;
-    const visible = state.visible.includes(key) ? state.visible : split2 && previous && previous !== key && pane(previous) ? [previous, key] : state.visible.length === 2 ? state.visible.map((k) => k === previous ? key : k) : [key];
+    const layout = state.switchLayout ?? state;
+    const before = layout.visible.filter((k) => pane(k) && !pane(k).retired);
+    const previous = before.includes(layout.focused) ? layout.focused : before[0];
+    const visible = before.includes(key) ? before : split2 && previous && previous !== key && pane(previous) ? [previous, key] : before.length === 2 ? before.map((k) => k === previous ? key : k) : [key];
     const panes = state.panes.map((p) => {
       if (p.native || visible.includes(p.key) || p.blocked) return p;
       reads.delete(p.key);
       return { ...p, messages: [], title: "", workspace: "", busy: false, blocked: "HIDDEN" };
     });
-    update({ panes, visible, focused: key });
+    update({ panes, visible, focused: key, empty: false });
     return resume(key);
   }
   async function show(row, indexed = false, split2 = false) {
@@ -2937,7 +2940,8 @@ function createSessionDesk(call, navigate) {
     const key = String(++sequence);
     const machine = peer(route2.target);
     const native = !!(machine.native || machine.local);
-    if (native && state.panes.filter((p) => p.native && !p.retired && (!p.local || state.visible.includes(p.key))).length >= 6) {
+    const layout = state.switchLayout ?? state;
+    if (native && state.panes.filter((p) => p.native && !p.retired && (!p.local || layout.visible.includes(p.key))).length >= 6) {
       update({ atLimit: true });
       return;
     }
@@ -3180,8 +3184,8 @@ function createSessionDesk(call, navigate) {
     }));
     if (!current()) return;
     const panes = verified.filter((p) => p && enabled(p));
-    if (!panes.length) return;
-    const focused = panes.includes(verified[position.focus]) ? verified[position.focus] : panes[0];
+    const focused = verified[position.focus ?? 0];
+    if (!panes.includes(focused)) return update({ empty: true, error: "OPEN_FAILED", visible: [], focused: void 0 });
     update({ panes, visible: panes.map((p) => p.key), focused: focused.key });
   }
   const opening = /* @__PURE__ */ new WeakMap();
@@ -3197,7 +3201,29 @@ function createSessionDesk(call, navigate) {
   async function open(target, { preview = false, preferences = false, entry = null, resume: position = null } = {}) {
     active = true;
     const requested = ++intent;
-    update({ inView: true, preview, preferences, empty: !!entry?.empty });
+    const indexed = entry && !entry.tab && !entry.empty && !entry.deviceSettings && !preferences;
+    if (indexed) {
+      selection++;
+      listing++;
+    }
+    update({
+      inView: true,
+      preview,
+      preferences,
+      empty: !!entry?.empty || !!indexed,
+      switchLayout: indexed ? state.switchLayout ?? { visible: state.visible, focused: state.focused } : null,
+      ...indexed ? {
+        visible: [],
+        focused: void 0,
+        selection: null,
+        error: null,
+        atLimit: false,
+        ...emptyPages(),
+        workspaces: [],
+        loading: false,
+        indexed: false
+      } : {}
+    });
     const ticket = ++clock;
     if (entry?.empty) {
       update({ visible: [], focused: void 0, selection: null });
@@ -3209,7 +3235,11 @@ function createSessionDesk(call, navigate) {
     const syncing = sync(early?.devices, early?.filterDevices);
     const pendingCatalog = nativeEntry(entry) && !preferences ? early?.catalog ?? fetchCatalog(entry.peer) : null;
     await syncing;
-    if (ticket !== clock || requested !== intent || !active || state.problem || preferences) return;
+    if (ticket !== clock || requested !== intent || !active || preferences) return;
+    if (state.problem) {
+      if (indexed) update({ error: state.problem });
+      return;
+    }
     if (entry?.source && (entry.source.self !== state.devices?.self || entry.source.instance !== state.devices?.instance)) {
       warmup.clear();
       retained.clear();
@@ -3265,10 +3295,20 @@ function createSessionDesk(call, navigate) {
     }
     if (entry) {
       const route2 = { target: entry.peer.id, instance: entry.peer.instance, workspaceId: entry.workspaceId };
-      if (!enabled(route2)) return lock(route2, unavailable(route2));
+      if (!enabled(route2)) {
+        const reason = unavailable(route2);
+        lock(route2, reason);
+        update({ error: reason });
+        return;
+      }
       await select(route2.target, route2.workspaceId, true, pendingCatalog);
-      if (ticket !== clock || requested !== intent || !active || state.error || !enabled(route2)) return;
-      if (!state.selection || !sameWorkspace(route2, state.selection)) return lock(route2, "DENIED");
+      if (ticket !== clock || requested !== intent || !active || state.error) return;
+      if (!enabled(route2) || !state.selection || !sameWorkspace(route2, state.selection)) {
+        const reason = unavailable(route2) || "DENIED";
+        lock(route2, reason);
+        update({ error: reason });
+        return;
+      }
       const returning = state.panes.find((p) => p.native && p.blocked === "HIDDEN" && !p.retired && sameWorkspace(p, route2) && p.sessionId === entry.id);
       if (returning) patch(returning.key, {
         blocked: null,
@@ -3665,7 +3705,7 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
     error(state.problem),
     state.atLimit && /* @__PURE__ */ React9.createElement("div", { className: "rdError", role: "alert" }, text("\u5DF2\u6253\u5F00 6 \u4E2A\u539F\u751F\u4F1A\u8BDD\uFF0C\u8BF7\u5148\u5173\u95ED\u4E00\u4E2A\u4F1A\u8BDD\u9762\u677F\u3002", "Six native chats are open. Close a pane to open another.")),
     preferences ? /* @__PURE__ */ React9.createElement("section", { className: "rdPreferences" }, /* @__PURE__ */ React9.createElement("h2", null, text("\u8BBE\u5907\u7BA1\u7406", "Device management")), policy?.(text)) : null,
-    /* @__PURE__ */ React9.createElement("div", { hidden: preferences, className: "rdBody" + (!state.sidebar && (browse || !state.empty && !state.visible.length) ? " rdBrowse" : "") }, !state.sidebar && (browse || !state.empty && !state.visible.length) && /* @__PURE__ */ React9.createElement("aside", { className: "rdNav" }, /* @__PURE__ */ React9.createElement(DeviceTree, { desk, state, colors, text, onShow: () => setBrowse(false) })), /* @__PURE__ */ React9.createElement("div", { className: "rdMain" }, !state.visible.length && /* @__PURE__ */ React9.createElement("div", { className: "rdEmpty" }, /* @__PURE__ */ React9.createElement(Computer, { size: 30 }), /* @__PURE__ */ React9.createElement("strong", null, text("\u9009\u62E9\u4F1A\u8BDD", "Choose a chat")), /* @__PURE__ */ React9.createElement("p", null, state.sidebar ? text("\u4ECE\u4FA7\u680F\u6253\u5F00\u5DF2\u6709\u4F1A\u8BDD\uFF0C\u6216\u70B9\u300C\uFF0B\u300D\u65B0\u5EFA\u3002", "Select a chat in the sidebar or use + to start one.") : text("\u70B9\u300C\u8BBE\u5907\u300D\u67E5\u770B\u4F1A\u8BDD\u3002", "Open Devices to browse chats."))), /* @__PURE__ */ React9.createElement("div", { className: "rdPanes" }, state.panes.filter((p) => state.visible.includes(p.key) || p.native && !p.local && !p.blocked).map((p) => {
+    /* @__PURE__ */ React9.createElement("div", { hidden: preferences, className: "rdBody" + (!state.sidebar && (browse || !state.empty && !state.visible.length) ? " rdBrowse" : "") }, !state.sidebar && (browse || !state.empty && !state.visible.length) && /* @__PURE__ */ React9.createElement("aside", { className: "rdNav" }, /* @__PURE__ */ React9.createElement(DeviceTree, { desk, state, colors, text, onShow: () => setBrowse(false) })), /* @__PURE__ */ React9.createElement("div", { className: "rdMain" }, !state.visible.length && /* @__PURE__ */ React9.createElement("div", { className: "rdEmpty" }, state.error ? !state.problem && error(state.error) : state.switchLayout && !state.atLimit ? /* @__PURE__ */ React9.createElement("strong", { role: "status" }, text("\u6B63\u5728\u6838\u5BF9\u4F1A\u8BDD\u2026", "Checking chat\u2026")) : /* @__PURE__ */ React9.createElement(React9.Fragment, null, /* @__PURE__ */ React9.createElement(Computer, { size: 30 }), /* @__PURE__ */ React9.createElement("strong", null, text("\u9009\u62E9\u4F1A\u8BDD", "Choose a chat")), /* @__PURE__ */ React9.createElement("p", null, state.sidebar ? text("\u4ECE\u4FA7\u680F\u6253\u5F00\u5DF2\u6709\u4F1A\u8BDD\uFF0C\u6216\u70B9\u300C\uFF0B\u300D\u65B0\u5EFA\u3002", "Select a chat in the sidebar or use + to start one.") : text("\u70B9\u300C\u8BBE\u5907\u300D\u67E5\u770B\u4F1A\u8BDD\u3002", "Open Devices to browse chats.")))), /* @__PURE__ */ React9.createElement("div", { className: "rdPanes" }, state.panes.filter((p) => state.visible.includes(p.key) || p.native && !p.blocked && (!p.local || state.switchLayout?.visible.includes(p.key))).map((p) => {
       const Component = p.native ? NativePane : Pane;
       return /* @__PURE__ */ React9.createElement(
         Component,
