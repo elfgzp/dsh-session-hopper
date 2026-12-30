@@ -170,3 +170,27 @@ test('configured settings check preserves a local pin and respects activity and 
   assert.equal((await f.runner.settings([],to)).state,'restarting');
   assert.equal(f.calls.length,1);
 });
+
+test('notice authorization is checked again after lookup and activity checks before installation',async()=>{
+  const f=setup({release:null});
+  const latest='1.0.0';
+  let authorized=true;
+  f.ctx.pluginManager.listVersions=async()=>({status:'listed',installed:from,registry:'local',
+    versions:[{version:latest,tags:['latest'],bundle:true,prerelease:false}]});
+  f.ctx.waterfall=async()=>{authorized=false;return []};
+  assert.equal((await f.runner.settings([],latest,()=>authorized)).state,'failed');
+  assert.equal(f.calls.length,0);
+});
+
+test('package archives and local directory sources stay manual even with registry metadata',async()=>{
+  for(const source of ['file:./archive.tgz','link:./source','./archive.tgz','../source','C:\\archive.tgz',
+                        'dsh-session-hopper@file:../archive.tgz','/packages/local.tgz']){
+    const f=setup({release:null});
+    f.bundle.source=source;
+    let fetches=0;
+    f.ctx.pluginManager.listVersions=()=>{fetches++;throw Error('unexpected registry')};
+    assert.equal((await f.runner.settings()).state,'manual',source);
+    assert.equal(fetches,0);
+    assert.equal(f.calls.length,0);
+  }
+});

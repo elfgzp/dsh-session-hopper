@@ -84,3 +84,37 @@ test('A status message can be dismissed without responding to a pending upgrade'
   dismiss.onClick();
   assert.deepEqual(calls,['']);
 });
+
+test('Update receipt identifies the target and never implies installation on delivery alone',async()=>{
+  for(const [reply,expected] of [
+    [{received:true,state:'manual'},/本地安装包/],
+    [{received:true,state:'pending'},/等待.*确认/],
+    [{received:true,state:'current'},/无需更新/],
+    [{received:true,state:'busy'},/空闲/],
+    [{received:true,state:'restart-required'},/重启/],
+    [{received:true,state:'other private info'},/未返回安装结果/],
+    [{received:true},/未返回安装结果/],
+    [{},/未确认送达/],
+  ]) {
+    const {createNotices}=fixture();
+    const notices=createNotices(async()=>reply,()=> 'zh');
+    await notices.renderUpdate({id:'id',name:'Office',instance:'i',maintenance:true,mutual:true}).props.onClick();
+    assert.match(notices.get(),/^Office · /);
+    assert.match(notices.get(),expected);
+    assert.doesNotMatch(notices.get(),/other private info/);
+    notices.show('');
+  }
+});
+
+test('A double click sends one update notice, then allows a new check',async()=>{
+  const {createNotices}=fixture();
+  let calls=0,resolve;
+  const notices=createNotices(()=>{calls++;return new Promise(r=>resolve=r)},()=> 'en');
+  const click=notices.renderUpdate({id:'office',instance:'i',maintenance:true,mutual:true}).props.onClick;
+  const first=click();click();
+  assert.equal(calls,1);
+  assert.match(notices.get(),/Checking/);
+  resolve({received:true,state:'pending'});await first;
+  const second=click();assert.equal(calls,2);
+  resolve({received:true,state:'manual'});await second;notices.show('');
+});

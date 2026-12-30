@@ -168,8 +168,7 @@ function statusText(info, text) {
   if (info.state === "restart-required") return text("\u5DF2\u5B89\u88C5\uFF0C\u8BF7\u5728\u672C\u673A\u91CD\u542F DSH\u3002", "Installed. Restart DSH locally.");
   if (info.state === "failed") return text("\u65E0\u6CD5\u786E\u8BA4\u66F4\u65B0\u7ED3\u679C\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002", "Could not verify the update. Check again.");
   if (info.source === "file" || info.state === "manual") {
-    const found = info.latestFrom === "peer" ? text("\u53D1\u73B0\u66F4\u9AD8\u7248\u672C\u3002", "A newer version is in use. ") : info.peerCount ? text("\u5DF2\u6BD4\u8F83 " + info.peerCount + " \u53F0\u5728\u7EBF\u8BBE\u5907\uFF0C\u672A\u53D1\u73B0\u66F4\u9AD8\u7248\u672C\u3002", "No newer version among " + info.peerCount + " online peers. ") : text("\u6CA1\u6709\u53EF\u6BD4\u8F83\u7684\u5728\u7EBF\u8BBE\u5907\u3002", "No online peers to compare. ");
-    return found + text("\u672C\u5730\u5B89\u88C5\u5305\u9700\u624B\u52A8\u66F4\u65B0\uFF0C\u5B89\u88C5\u540E\u91CD\u542F DSH\u3002", "Install the local package manually, then restart DSH.");
+    return text("\u4F7F\u7528\u672C\u5730\u5B89\u88C5\u5305\u3002\u8BF7\u7528\u539F\u5B89\u88C5\u6765\u6E90\u5347\u7EA7\u540C\u540D\u63D2\u4EF6\uFF0C\u7136\u540E\u91CD\u542F DSH\u3002\u5176\u4ED6\u673A\u5668\u7684\u7248\u672C\u4E0D\u80FD\u76F4\u63A5\u5B89\u88C5\u3002", "Local package. Upgrade the same plugin from its original source, then restart DSH. Peer versions cannot be installed directly.");
   }
   if (info.latestFrom === "peer") return text(
     "\u5176\u4ED6\u8BBE\u5907\u7684\u7248\u672C\u4EC5\u4F9B\u53C2\u8003\uFF0C\u65E0\u6CD5\u4ECE\u5BF9\u7AEF\u81EA\u52A8\u5B89\u88C5\u3002\u8BF7\u5728\u672C\u673A\u68C0\u67E5\u63D2\u4EF6\u6765\u6E90\u3002",
@@ -187,6 +186,21 @@ function statusText(info, text) {
     applied: text("\u5DF2\u66F4\u65B0\u5E76\u751F\u6548\u3002", "Update applied."),
     restarting: text("\u5DF2\u5B89\u88C5\uFF0CDSH \u6B63\u5728\u91CD\u542F\u3002", "Installed. DSH is restarting.")
   }[info.state] || text("\u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u6700\u65B0\u7248\u672C\u3002", "The latest version could not be determined.");
+}
+function RemoteVersion({ call, text }) {
+  const [version, setVersion] = React.useState(null);
+  React.useEffect(() => {
+    let live = true;
+    void call({ op: "devices" }).then((r) => {
+      if (live) setVersion(typeof r?.pluginVersion === "string" ? r.pluginVersion : "");
+    }, () => {
+      if (live) setVersion("");
+    });
+    return () => {
+      live = false;
+    };
+  }, [call]);
+  return /* @__PURE__ */ React.createElement("div", { "data-relay-version": "" }, /* @__PURE__ */ React.createElement("strong", null, text("\u8FD0\u884C\u7248\u672C", "Running version"), " \xB7 ", version === null ? "\u2026" : version || text("\u672A\u77E5", "Unknown")), /* @__PURE__ */ React.createElement("p", null, text("\u5728\u300C\u6309\u673A\u5668\u300D\u4E2D\u70B9\u8BE5\u8BBE\u5907\u7684\u4E0B\u8F7D\u56FE\u6807\u68C0\u67E5\u66F4\u65B0\u3002\u9700\u8981\u786E\u8BA4\u65F6\uFF0C\u8BF7\u5728\u76EE\u6807\u8BBE\u5907\u7684 DSH \u4E3B\u7A97\u53E3\u5904\u7406\u3002", "Check for updates from the device row. When prompted, confirm in the target\u2019s main DSH window.")));
 }
 function PluginUpdate({ call, text }) {
   const [info, setInfo] = React.useState({});
@@ -224,7 +238,7 @@ function PluginUpdate({ call, text }) {
     };
   }, []);
   const label = info.latestFrom === "peer" ? text("\u5BF9\u7AEF\u7248\u672C\uFF08\u4EC5\u4F9B\u53C2\u8003\uFF09", "Peer version (reference only)") : info.latestFrom === "configured" ? text("\u6307\u5B9A\u7248\u672C", "Configured release") : text("\u6765\u6E90\u7248\u672C", "Source version");
-  return /* @__PURE__ */ React.createElement("div", { "data-relay-version": "", "aria-busy": !!pending }, /* @__PURE__ */ React.createElement("style", null, css), /* @__PURE__ */ React.createElement("div", { style: { flex: "1 1 220px", minWidth: 0 } }, /* @__PURE__ */ React.createElement("strong", null, text("\u63D2\u4EF6\u7248\u672C", "Plugin version"), info.currentVersion && " \xB7 " + info.currentVersion), info.latestVersion && /* @__PURE__ */ React.createElement("div", null, label, " \xB7 ", info.latestVersion), /* @__PURE__ */ React.createElement("div", { role: "status" }, pending === "install" ? text("\u6B63\u5728\u5B89\u88C5\u66F4\u65B0\u2026", "Installing update\u2026") : pending ? text("\u6B63\u5728\u68C0\u67E5\u66F4\u65B0\u2026", "Checking for updates\u2026") : statusText(info, text)), !pending && checked && /* @__PURE__ */ React.createElement("div", null, text("\u4E0A\u6B21\u68C0\u67E5", "Last checked"), " \xB7 ", checked)), confirming && canInstall ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { role: "alert", style: { flexBasis: "100%" } }, text(
+  return /* @__PURE__ */ React.createElement("div", { "data-relay-version": "", "aria-busy": !!pending }, /* @__PURE__ */ React.createElement("style", null, css), /* @__PURE__ */ React.createElement("div", { style: { flex: "1 1 220px", minWidth: 0 } }, /* @__PURE__ */ React.createElement("strong", null, text("\u63D2\u4EF6\u7248\u672C", "Plugin version"), info.currentVersion && " \xB7 " + info.currentVersion), info.latestVersion && (info.source !== "file" || info.latestFrom !== "peer") && /* @__PURE__ */ React.createElement("div", null, label, " \xB7 ", info.latestVersion), /* @__PURE__ */ React.createElement("div", { role: "status" }, pending === "install" ? text("\u6B63\u5728\u5B89\u88C5\u66F4\u65B0\u2026", "Installing update\u2026") : pending ? text("\u6B63\u5728\u68C0\u67E5\u66F4\u65B0\u2026", "Checking for updates\u2026") : statusText(info, text)), !pending && checked && /* @__PURE__ */ React.createElement("div", null, text("\u4E0A\u6B21\u68C0\u67E5", "Last checked"), " \xB7 ", checked)), confirming && canInstall ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { role: "alert", style: { flexBasis: "100%" } }, text(
     "\u786E\u8BA4\u5728\u672C\u673A\u5B89\u88C5 " + info.latestVersion + "\uFF1FDSH \u53EF\u80FD\u91CD\u542F\uFF0C\u8FDE\u63A5\u5C06\u77ED\u6682\u4E2D\u65AD\u3002",
     "Install " + info.latestVersion + " on this device? DSH may restart and briefly disconnect."
   )), /* @__PURE__ */ React.createElement("button", { type: "button", "data-relay-cancel": "", onClick: () => setConfirming(false) }, text("\u53D6\u6D88", "Cancel")), /* @__PURE__ */ React.createElement("button", { type: "button", "data-relay-confirm": "", onClick: () => run(true) }, text("\u786E\u8BA4\u5B89\u88C5", "Confirm installation"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
@@ -262,6 +276,7 @@ var css = `
 var lang = (t) => t("localeTag") === "en" ? (_, en2) => en2 : (zh2) => zh2;
 function createNotices(call, t) {
   const listeners = /* @__PURE__ */ new Set();
+  const pending = /* @__PURE__ */ new Set();
   const text = lang(t);
   let toast = "", timer;
   function show(message) {
@@ -271,15 +286,38 @@ function createNotices(call, t) {
     if (toast) timer = setTimeout(() => show(""), 6500);
   }
   async function send(peer, op) {
+    const prefix = (peer.name || peer.id) + " \xB7 ";
+    const key = JSON.stringify([peer.id, peer.instance]);
+    if (pending.has(key)) return;
     if (!peer.maintenance) {
-      show(text("\u8BE5\u8BBE\u5907\u7684\u65E7\u7248\u672C\u6536\u4E0D\u5230\u901A\u77E5\u3002\u8BF7\u5148\u5728\u76EE\u6807\u8BBE\u5907\u66F4\u65B0 DSH \u4E32\u95E8 \u5E76\u91CD\u542F\u3002", "This device cannot receive notices yet. Update DSH Session Hopper locally and restart."));
+      show(prefix + text("\u65E7\u7248\u65E0\u6CD5\u63A5\u6536\u5347\u7EA7\u901A\u77E5\u3002\u8BF7\u5728\u76EE\u6807\u8BBE\u5907\u66F4\u65B0\u4E32\u95E8\u5E76\u91CD\u542F DSH\u3002", "This version cannot receive notices. Update Session Hopper and restart DSH on that device."));
       return;
     }
+    pending.add(key);
+    const notDelivered = text("\u672A\u786E\u8BA4\u9001\u8FBE\uFF0C\u8BF7\u68C0\u67E5\u8BBE\u5907\u8FDE\u63A5\u3002", "Delivery unconfirmed. Check the connection.");
+    show(prefix + text("\u6B63\u5728\u67E5\u8BE2\u76EE\u6807\u8BBE\u5907\u7684\u66F4\u65B0\u72B6\u6001\u2026", "Checking update status on the target\u2026"));
     try {
       const reply = await call({ op, target: peer.id, instance: peer.instance });
-      if (reply?.received) show(peer.id + " \xB7 " + text("\u5347\u7EA7\u901A\u77E5\u5DF2\u9001\u8FBE\uFF0C\u7531\u76EE\u6807\u8BBE\u5907\u5904\u7406\u3002", "Update notice delivered. The target handles installation."));
+      if (reply?.received !== true) return show(prefix + notDelivered);
+      const status = {
+        manual: text("\u4F7F\u7528\u672C\u5730\u5B89\u88C5\u5305\uFF0C\u8BF7\u5728\u76EE\u6807\u673A\u7528\u540C\u4E00\u6765\u6E90\u7684\u5B89\u88C5\u5668\u5347\u7EA7\u3002\u672A\u66F4\u6539\u7248\u672C\u3002", "Local package. Use its original installer on the target. No version change."),
+        pending: text("\u6B63\u5728\u7B49\u5F85\u76EE\u6807\u8BBE\u5907\u786E\u8BA4\uFF0C\u8BF7\u5728\u8BE5\u673A\u7684 DSH \u4E3B\u7A97\u53E3\u5904\u7406\u3002", "Waiting for confirmation in the target\u2019s main DSH window."),
+        automatic: text("\u76EE\u6807\u8BBE\u5907\u6B63\u5728\u5904\u7406\uFF0C\u91CD\u8FDE\u540E\u8BF7\u6838\u5BF9\u7248\u672C\u3002", "The target is handling the request. Check its version after reconnecting."),
+        accepted: text("\u5DF2\u786E\u8BA4\uFF0C\u7B49\u5F85\u76EE\u6807\u8BBE\u5907\u7A7A\u95F2\u3002", "Confirmed. Waiting for the target to become idle."),
+        busy: text("\u76EE\u6807\u8BBE\u5907\u6709\u4EFB\u52A1\uFF0C\u7A7A\u95F2\u540E\u91CD\u8BD5\u3002", "The target is busy. Retry when idle."),
+        current: text("\u5F53\u524D\u5B89\u88C5\u6E90\u65E0\u9700\u66F4\u65B0\u3002", "No update needed from this source."),
+        unconfigured: text("\u76EE\u6807\u673A\u672A\u914D\u7F6E\u66F4\u65B0\u6E90\u3002\u8BF7\u5728\u8BE5\u673A\u68C0\u67E5\u4E32\u95E8\u7684\u63D2\u4EF6\u7248\u672C\u3002", "No release configured. Check Session Hopper on the target."),
+        unsupported: text("\u76EE\u6807\u673A\u4E0D\u652F\u6301\u81EA\u52A8\u66F4\u65B0\uFF0C\u8BF7\u68C0\u67E5\u5B89\u88C5\u6765\u6E90\u3002", "Automatic updates are unavailable on the target. Check the installation source."),
+        failed: text("\u672A\u80FD\u786E\u8BA4\u66F4\u65B0\uFF0C\u8BF7\u5728\u76EE\u6807\u673A\u68C0\u67E5\u63D2\u4EF6\u7BA1\u7406\u3002", "Update unconfirmed. Check the target\u2019s plugin manager."),
+        "restart-required": text("\u5DF2\u5B89\u88C5\uFF0C\u7B49\u5F85\u76EE\u6807\u8BBE\u5907\u91CD\u542F DSH\u3002", "Installed. Restart DSH on the target."),
+        restarting: text("\u5DF2\u5B89\u88C5\uFF0C\u76EE\u6807\u8BBE\u5907\u6B63\u5728\u91CD\u542F DSH\u3002", "Installed. DSH is restarting on the target."),
+        applied: text("\u76EE\u6807\u8BBE\u5907\u5DF2\u66F4\u65B0\u5E76\u751F\u6548\u3002", "Update applied on the target.")
+      };
+      show(prefix + (Object.hasOwn(status, reply.state) ? status[reply.state] : text("\u901A\u77E5\u5DF2\u9001\u8FBE\uFF0C\u65E7\u7248\u672A\u8FD4\u56DE\u5B89\u88C5\u7ED3\u679C\u3002\u8BF7\u5728\u76EE\u6807\u673A\u6838\u5BF9\u7248\u672C\u3002", "Notice delivered. This version did not report the installation result. Check the target.")));
     } catch (e) {
-      show(e.code === "BUSY" ? text("\u64CD\u4F5C\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", "Please retry later.") : text("\u672A\u786E\u8BA4\u9001\u8FBE\uFF0C\u8BF7\u68C0\u67E5\u8BBE\u5907\u8FDE\u63A5\u3002", "Delivery unconfirmed. Check the connection."));
+      show(prefix + (e?.code === "BUSY" ? text("\u64CD\u4F5C\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", "Please retry later.") : notDelivered));
+    } finally {
+      pending.delete(key);
     }
   }
   return {
@@ -291,7 +329,7 @@ function createNotices(call, t) {
     show,
     renderUpdate(peer) {
       if (peer.maintenance && !peer.mutual) return null;
-      const title = (peer.maintenance ? text("\u901A\u77E5\u5347\u7EA7", "Request update") : text("\u5982\u4F55\u5347\u7EA7", "How to update")) + (peer.version ? " \xB7 " + peer.version : "");
+      const title = (peer.maintenance ? text("\u68C0\u67E5\u5E76\u901A\u77E5\u5347\u7EA7", "Request update") : text("\u5982\u4F55\u5347\u7EA7", "How to update")) + (peer.version ? " \xB7 " + peer.version : "");
       return /* @__PURE__ */ React2.createElement(
         "button",
         {
@@ -407,7 +445,7 @@ function NoticeArea({ call, notices, t }) {
     },
     /* @__PURE__ */ React2.createElement("span", null, toast),
     /* @__PURE__ */ React2.createElement("span", { "aria-hidden": "true" }, "\xD7")
-  )), q ? /* @__PURE__ */ React2.createElement("div", { key: q.id, "data-relay-incoming": q.op }, /* @__PURE__ */ React2.createElement("strong", null, text("\u5347\u7EA7\u63D0\u9192", "Update notice"), " \xB7 ", q.from), /* @__PURE__ */ React2.createElement("p", null, q.accepted ? text("\u7B49\u5F85\u4EFB\u52A1\u7ED3\u675F\uFF0C\u7A7A\u95F2\u540E\u91CD\u8BD5\u3002", "Waiting for idle.") : text("\u68C0\u67E5\u672C\u673A\u6307\u5B9A\u7684 DSH \u4E32\u95E8 \u7248\u672C\u3002\u7A7A\u95F2\u65F6\u5B89\u88C5\uFF0C\u6309\u9700\u91CD\u542F\u3002", "Check the locally configured DSH Session Hopper release, install when idle and restart if needed.")), /* @__PURE__ */ React2.createElement("footer", null, /* @__PURE__ */ React2.createElement("button", { disabled: busy, onClick: () => decide("decline") }, text("\u62D2\u7EDD", "Decline")), !q.accepted && /* @__PURE__ */ React2.createElement("button", { "data-relay-upgrade": "", disabled: busy, onClick: () => decide("acceptUpdate") }, text("\u7A7A\u95F2\u65F6\u5347\u7EA7\u5E76\u91CD\u542F", "Update and restart when idle")))) : box?.result && /* @__PURE__ */ React2.createElement("div", { "data-relay-update-state": box.result.state }, box.result.state === "unsupported" ? /* @__PURE__ */ React2.createElement(PluginUpdate, { call, text }) : resultText(box.result.state, text), /* @__PURE__ */ React2.createElement("footer", null, /* @__PURE__ */ React2.createElement("button", { disabled: busy, onClick: () => decide("dismissUpdate") }, text("\u77E5\u9053\u4E86", "Dismiss"))))), document.body);
+  )), q ? /* @__PURE__ */ React2.createElement("div", { key: q.id, "data-relay-incoming": q.op }, /* @__PURE__ */ React2.createElement("strong", null, text("\u5347\u7EA7\u63D0\u9192", "Update notice"), " \xB7 ", q.from), /* @__PURE__ */ React2.createElement("p", null, q.accepted ? text("\u7B49\u5F85\u4EFB\u52A1\u7ED3\u675F\uFF0C\u7A7A\u95F2\u540E\u91CD\u8BD5\u3002", "Waiting for idle.") : text("\u68C0\u67E5\u672C\u673A\u6307\u5B9A\u7684 DSH \u4E32\u95E8 \u7248\u672C\u3002\u7A7A\u95F2\u65F6\u5B89\u88C5\uFF0C\u6309\u9700\u91CD\u542F\u3002", "Check the locally configured DSH Session Hopper release, install when idle and restart if needed.")), /* @__PURE__ */ React2.createElement("footer", null, /* @__PURE__ */ React2.createElement("button", { disabled: busy, onClick: () => decide("decline") }, text("\u62D2\u7EDD", "Decline")), !q.accepted && /* @__PURE__ */ React2.createElement("button", { "data-relay-upgrade": "", disabled: busy, onClick: () => decide("acceptUpdate") }, text("\u7A7A\u95F2\u65F6\u5347\u7EA7\u5E76\u91CD\u542F", "Update and restart when idle")))) : box?.result && /* @__PURE__ */ React2.createElement("div", { "data-relay-update-state": box.result.state }, ["manual", "unconfigured", "unsupported"].includes(box.result.state) ? /* @__PURE__ */ React2.createElement(PluginUpdate, { call, text }) : resultText(box.result.state, text), /* @__PURE__ */ React2.createElement("footer", null, /* @__PURE__ */ React2.createElement("button", { disabled: busy, onClick: () => decide("dismissUpdate") }, text("\u77E5\u9053\u4E86", "Dismiss"))))), document.body);
 }
 var css2 = `
 [data-relay-notices]{position:fixed;right:16px;bottom:18px;width:min(340px,calc(100vw - 32px));z-index:10004;pointer-events:auto;display:grid;gap:8px;max-height:85vh;overflow:auto}
@@ -5514,7 +5552,7 @@ function apply(ctx) {
     }
     return result.value;
   };
-  if (installNativeChild(ctx, call)) return;
+  const embedded = installNativeChild(ctx, call);
   let t = (key) => zh[key] ?? key;
   try {
     if (typeof ctx.locale?.register === "function" && typeof ctx.locale?.bind === "function") {
@@ -5523,6 +5561,13 @@ function apply(ctx) {
       if (typeof bound === "function") t = bound;
     }
   } catch {
+  }
+  if (embedded) {
+    ctx.slots.inject("settings.section", () => ctx.slots.register(
+      { name: "settings.section", id: "dsh-relay-version", order: 2, label: () => t("appTitle"), inject: () => ({}) },
+      () => (0, import_react.createElement)(RemoteVersion, { call, text: t("localeTag") === "en" ? (_, en2) => en2 : (zh2) => zh2 })
+    ));
+    return;
   }
   ctx.slots.inject("settings.section", () => ctx.slots.register(
     { name: "settings.section", id: "dsh-relay", order: 2, label: () => t("appTitle"), inject: () => ({ rpcCall, t, sessionCall: call }) },

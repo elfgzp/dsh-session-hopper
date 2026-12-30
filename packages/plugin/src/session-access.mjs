@@ -1,6 +1,6 @@
 // Membership is established once through the relay. Only the local owner sets exceptions.
 // Bind the grant to both live control connections; never use the display name.
-import { createInbox } from './permissions.mjs';
+import { createInbox, noticeReceipt } from './permissions.mjs';
 import { createHash } from 'node:crypto';
 
 const writes = new Set(['create', 'send', 'cancel', 'organize']);
@@ -233,7 +233,12 @@ export function createSessionAccess({service,host,preferences,updater}) {
       if (!updater?.settings)fail('UNAVAILABLE');
       const live=service.sessionPeers?.();
       const versions=(live?.peers||[]).filter(peer=>peer.id!==live.self && permitted(live,peer)).map(peer=>peer.version);
-      return updater.settings(versions,p.op==='installUpdate'?p.expectedVersion:undefined);
+      const info=await updater.settings(versions,p.op==='installUpdate'?p.expectedVersion:undefined);
+      // A relay can mix independently versioned packages and release channels.
+      // Its peer labels are not candidates for a locally installed archive.
+      if (info?.state==='manual' && info.source==='file')
+        return {state:'manual',source:'file',currentVersion:info.currentVersion};
+      return info;
     }
     if (p?.op==='devices') return devices();
     const r=roster();
@@ -291,7 +296,8 @@ export function createSessionAccess({service,host,preferences,updater}) {
       const reply=await service.requestSession({id:target,instance,body:{op:p.op}});
       if (!connected() || roster().instance!==r.instance) fail('OFFLINE');
       if (reply?.ok!==true || reply.value?.received!==true) fail(sessionError(reply));
-      return {received:true};
+      if (!roster().peers.some(x=>x.id===target && x.instance===instance && x.mutual)) fail('DENIED');
+      return noticeReceipt(reply.value.state);
     }
     const reply=await service.requestSession({id:target,instance,body:command(p)});
     if (!connected() || roster().instance!==r.instance) fail('OFFLINE');

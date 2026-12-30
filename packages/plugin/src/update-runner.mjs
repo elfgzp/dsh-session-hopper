@@ -53,8 +53,8 @@ async function idle(ctx) {
 }
 
 export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVersion, release, restart } = {}) {
-  // Notice-driven upgrades can only use the locally configured release.
-  // Interactive registry updates use the local manager's compatible latest tag.
+  // A raw run() is pin-only. The notice queue uses settings() to resolve a
+  // compatible release locally, then checks that exact version again on approval.
   const version = release?.version;
   const spec = release?.spec;
   const unsupported = Object.freeze({ state: 'unsupported' });
@@ -77,7 +77,7 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
     return { state: 'available', version };
   }
 
-  async function execute(apply,version,registry) {
+  async function execute(apply,version,registry,authorized) {
     if (running) return { state: 'busy' };
     if (apply) running = true;
     try {
@@ -86,6 +86,9 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
       if (status.state !== 'available') return status;
       if (!await idle(ctx)) return { state: 'busy', version };
       if (!apply) return status;
+      // Listing releases and waiting on activity can outlive the pairing,
+      // the request or local consent. Recheck immediately before writing.
+      if (authorized && !authorized()) return { state: 'failed' };
       const receipt = await manager.updateBundle(name, version, {
         requestId: randomUUID(), ...(spec === undefined ? {} : { spec }),
         ...(registry===undefined?{}:{registry}),
@@ -112,7 +115,7 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
   }
   // expectedVersion is an optimistic check against the version displayed by
   // Settings. It must never supply the package/version to updateBundle.
-  async function settings(peers=[],expectedVersion) {
+  async function settings(peers=[],expectedVersion,authorized) {
     const info={currentVersion,source:'unknown'};
     const current=parse(currentVersion);
     if(!current)return {...info,state:'unsupported'};
@@ -120,7 +123,7 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
       const manager=ctx.get?.('pluginManager') ?? ctx.pluginManager;
       const rows=await manager?.listBundles?.({names:[name]});
       const bundle=rows?.find(b=>b.name===name);
-      const file=/^(?:[^@]+@)?(?:file:|link:|\/|[A-Za-z]:[\\/])/.test(bundle?.source||'');
+      const file=/^(?:[^@]+@)?(?:file:|link:|\.\.?[\\/]|\/|[A-Za-z]:[\\/])/.test(bundle?.source||'');
       if(file)info.source='file';
       else if(['git','registry'].includes(bundle?.update))info.source=bundle.update;
       if (parse(bundle?.version) && newer(parse(bundle.version),current)) {
@@ -157,7 +160,7 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
         registry=listing.registry;
       }
       if (expectedVersion!==undefined && expectedVersion!==info.latestVersion)return {...info,state:'failed'};
-      const result=await execute(expectedVersion!==undefined,info.latestVersion,registry);
+      const result=await execute(expectedVersion!==undefined,info.latestVersion,registry,authorized);
       return {...info,state:result.state,...(result.state==='applied'?{currentVersion:info.latestVersion}:{})};
     } catch { return {...info,state:'failed'}; }
   }

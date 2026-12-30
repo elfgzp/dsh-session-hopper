@@ -257,3 +257,35 @@ test('owner settings work offline, ignore unpaired releases and require explicit
   assert.equal(rejected.ok,false);
   assert.equal(calls.length,3);
 });
+
+test('notice responses expose only known states and remain compatible with receipt-only peers',async()=>{
+  const peer={id:'a',instance:'remote',mutual:true,maintenance:true};
+  const live={self:'laptop',instance:'x',peers:[peer]};
+  let value;
+  const service={sessionPeers:()=>live,async requestSession({body}){
+    assert.deepEqual(body,{op:'updateNotice'});
+    return {ok:true,value};
+  }};
+  const access=createSessionAccess({service});
+  const notice={target:'a',instance:'remote',op:'updateNotice',version:'1.2.3',url:'not-forwarded'};
+  for(const state of ['manual','pending','automatic','accepted','busy','current','restart-required',
+                       'restarting','applied','failed','unconfigured','unsupported']){
+    value={received:true,state,extra:'private'};
+    assert.deepEqual(await access.call(notice),{received:true,state});
+  }
+  for(const state of [undefined,'unknown','private',{note:'private'}]){
+    value={received:true,state,extra:'private'};
+    assert.deepEqual(await access.call(notice),{received:true});
+  }
+  service.requestSession=async()=>{peer.mutual=false;return {ok:true,value:{received:true,state:'current'}}};
+  await assert.rejects(access.call(notice),denied);
+});
+
+test('file installs do not advertise a different device package as available',async()=>{
+  const service={sessionPeers:()=>({self:'a',instance:'local',peers:[{id:'b',mutual:true,version:'0.9.4'}]})};
+  const currentVersion='0.8.0-rc.18';
+  const updater={settings:async()=>({currentVersion,state:'manual',source:'file',
+    latestVersion:'0.9.4',latestFrom:'peer',peerCount:1})};
+  const access=createSessionAccess({service,updater});
+  assert.deepEqual(await access.call({op:'checkUpdate'}),{currentVersion,state:'manual',source:'file'});
+});

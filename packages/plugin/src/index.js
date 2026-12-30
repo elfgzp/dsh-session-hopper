@@ -208,7 +208,7 @@ export function apply(ctx, config = {}, internals = {}) {
     if (peer && target?.owns(peer)) {
       if(endpoint!=='relay.session' || payload?.op!=='devices')return fail('Not available in a nested view');
       const r=service.sessionPeers();
-      return ok(r ? {ok:true,value:{self:r.self,instance:r.instance}} : {ok:false,code:'OFFLINE'});
+      return ok(r ? {ok:true,value:{self:r.self,instance:r.instance,pluginVersion}} : {ok:false,code:'OFFLINE'});
     }
     const statusPayload = async () => {
       const s = await service.status();

@@ -10857,12 +10857,26 @@ function createPreferences(file, url) {
     }
   };
 }
+var outcomes = /* @__PURE__ */ new Set([
+  "manual",
+  "unconfigured",
+  "unsupported",
+  "current",
+  "busy",
+  "failed",
+  "restart-required",
+  "applied",
+  "restarting"
+]);
+function noticeReceipt(state) {
+  return outcomes.has(state) || ["pending", "accepted", "automatic"].includes(state) ? { received: true, state } : { received: true };
+}
 function createInbox({ preferences, updater, roster }) {
   const pending = /* @__PURE__ */ new Map();
   let running = false, result = null;
   function clean(r) {
     for (const [id2, q] of pending) {
-      if (q.expiresAt <= Date.now() || q.destination !== r.instance || !r.peers.some((p) => p.id === q.from && p.instance === q.instance && preferences?.permits(r, p))) pending.delete(id2);
+      if (q.expiresAt <= Date.now() || q.destination !== r.instance || !r.peers.some((p) => p.id === q.from && p.instance === q.instance && p.registration === q.registration && p.maintenance && preferences?.permits(r, p))) pending.delete(id2);
     }
   }
   function find(request2) {
@@ -10870,16 +10884,24 @@ function createInbox({ preferences, updater, roster }) {
     if (!q || q.from !== request2.target || q.instance !== request2.instance) throw Object.assign(new Error(), { code: "DENIED" });
     return q;
   }
+  function authorized(q) {
+    const r = roster();
+    return pending.has(q.id) && (q.accepted || preferences.automatic(r));
+  }
+  function queued(q, r) {
+    if (!q.accepted && !preferences.automatic(r)) return noticeReceipt("pending");
+    if (q.busy) return noticeReceipt("busy");
+    return noticeReceipt(q.accepted ? "accepted" : "automatic");
+  }
   async function run(q) {
     if (running || !pending.has(q.id) || q.op !== "updateNotice") return;
     running = true;
     try {
-      const r = roster();
-      clean(r);
-      const p = r.peers.find((p2) => p2.id === q.from && p2.instance === q.instance);
-      if (!pending.has(q.id) || !p || !(q.accepted || preferences?.automatic(r) && preferences.permits(r, p))) return;
-      const reply = await updater?.run();
-      const state = reply?.state || "unsupported";
+      if (!authorized(q)) return;
+      const reply = q.expectedVersion ? await updater.settings([], q.expectedVersion, () => authorized(q)) : await updater?.run();
+      if (!pending.has(q.id)) return;
+      const state = outcomes.has(reply?.state) ? reply.state : "failed";
+      q.busy = state === "busy";
       result = { state, from: q.from };
       if (state !== "busy") pending.delete(q.id);
     } catch {
@@ -10903,16 +10925,40 @@ function createInbox({ preferences, updater, roster }) {
     },
     async push(r, p, body) {
       if (!p?.maintenance || !preferences?.permits(r, p) || body.op !== "updateNotice" || Object.keys(body).length !== 1) throw Object.assign(new Error(), { code: "DENIED" });
-      const existing = [...pending.values()].find((q2) => q2.from === p.id && q2.op === body.op);
-      if (existing) return { received: true };
-      if (pending.size >= 16) throw Object.assign(new Error(), { code: "BUSY" });
-      const q = { id: randomUUID(), op: body.op, from: p.id, instance: p.instance, destination: r.instance, expiresAt: Date.now() + 15 * 6e4 };
-      pending.set(q.id, q);
-      if (q.op === "updateNotice") {
-        result = null;
-        void run(q);
+      const existing = () => [...pending.values()].find((q2) => q2.from === p.id && q2.op === body.op);
+      const previous = existing();
+      if (previous) return queued(previous, r);
+      const q = {
+        id: randomUUID(),
+        op: body.op,
+        from: p.id,
+        instance: p.instance,
+        registration: p.registration,
+        destination: r.instance,
+        expiresAt: Date.now() + 15 * 6e4
+      };
+      let preview;
+      if (updater?.settings) preview = await updater.settings();
+      else if (!updater?.run) preview = { state: "unsupported" };
+      const live = roster();
+      if (live.instance !== q.destination || !live.peers.some((x) => x.id === q.from && x.instance === q.instance && x.registration === q.registration && x.maintenance && preferences.permits(live, x)))
+        throw Object.assign(new Error(), { code: "DENIED" });
+      const duplicate = existing();
+      if (duplicate) return queued(duplicate, live);
+      if (preview && !["available", "busy"].includes(preview.state)) {
+        const state = outcomes.has(preview.state) ? preview.state : "failed";
+        result = { state, from: p.id };
+        return noticeReceipt(state);
       }
-      return { received: true };
+      if (pending.size >= 16) throw Object.assign(new Error(), { code: "BUSY" });
+      if (preview) {
+        q.expectedVersion = preview.latestVersion;
+        q.busy = preview.state === "busy";
+      }
+      pending.set(q.id, q);
+      result = null;
+      if (preferences.automatic(live) && !q.busy) void run(q);
+      return queued(q, live);
     },
     async owner(r, p) {
       if (p.op === "inbox") return { items: [...pending.values()], auto: !!preferences?.automatic(r), result };
@@ -11196,7 +11242,10 @@ function createSessionAccess({ service, host, preferences, updater }) {
       if (!updater?.settings) fail2("UNAVAILABLE");
       const live = service.sessionPeers?.();
       const versions = (live?.peers || []).filter((peer2) => peer2.id !== live.self && permitted(live, peer2)).map((peer2) => peer2.version);
-      return updater.settings(versions, p.op === "installUpdate" ? p.expectedVersion : void 0);
+      const info = await updater.settings(versions, p.op === "installUpdate" ? p.expectedVersion : void 0);
+      if (info?.state === "manual" && info.source === "file")
+        return { state: "manual", source: "file", currentVersion: info.currentVersion };
+      return info;
     }
     if (p?.op === "devices") return devices();
     const r = roster();
@@ -11254,7 +11303,8 @@ function createSessionAccess({ service, host, preferences, updater }) {
       const reply2 = await service.requestSession({ id: target, instance, body: { op: p.op } });
       if (!connected() || roster().instance !== r.instance) fail2("OFFLINE");
       if (reply2?.ok !== true || reply2.value?.received !== true) fail2(sessionError2(reply2));
-      return { received: true };
+      if (!roster().peers.some((x) => x.id === target && x.instance === instance && x.mutual)) fail2("DENIED");
+      return noticeReceipt(reply2.value.state);
     }
     const reply = await service.requestSession({ id: target, instance, body: command(p) });
     if (!connected() || roster().instance !== r.instance) fail2("OFFLINE");
@@ -11334,7 +11384,7 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
     } else return unsupported;
     return { state: "available", version: version2 };
   }
-  async function execute(apply2, version2, registry) {
+  async function execute(apply2, version2, registry, authorized) {
     if (running) return { state: "busy" };
     if (apply2) running = true;
     try {
@@ -11343,6 +11393,7 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
       if (status.state !== "available") return status;
       if (!await idle(ctx)) return { state: "busy", version: version2 };
       if (!apply2) return status;
+      if (authorized && !authorized()) return { state: "failed" };
       const receipt = await manager.updateBundle(name2, version2, {
         requestId: randomUUID2(),
         ...spec === void 0 ? {} : { spec },
@@ -11365,7 +11416,7 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
       if (apply2) running = false;
     }
   }
-  async function settings2(peers = [], expectedVersion) {
+  async function settings2(peers = [], expectedVersion, authorized) {
     const info = { currentVersion, source: "unknown" };
     const current = parse(currentVersion);
     if (!current) return { ...info, state: "unsupported" };
@@ -11373,7 +11424,7 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
       const manager = ctx.get?.("pluginManager") ?? ctx.pluginManager;
       const rows = await manager?.listBundles?.({ names: [name2] });
       const bundle = rows?.find((b) => b.name === name2);
-      const file = /^(?:[^@]+@)?(?:file:|link:|\/|[A-Za-z]:[\\/])/.test(bundle?.source || "");
+      const file = /^(?:[^@]+@)?(?:file:|link:|\.\.?[\\/]|\/|[A-Za-z]:[\\/])/.test(bundle?.source || "");
       if (file) info.source = "file";
       else if (["git", "registry"].includes(bundle?.update)) info.source = bundle.update;
       if (parse(bundle?.version) && newer(parse(bundle.version), current)) {
@@ -11408,7 +11459,7 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
         registry = listing.registry;
       }
       if (expectedVersion !== void 0 && expectedVersion !== info.latestVersion) return { ...info, state: "failed" };
-      const result = await execute(expectedVersion !== void 0, info.latestVersion, registry);
+      const result = await execute(expectedVersion !== void 0, info.latestVersion, registry, authorized);
       return { ...info, state: result.state, ...result.state === "applied" ? { currentVersion: info.latestVersion } : {} };
     } catch {
       return { ...info, state: "failed" };
@@ -12011,7 +12062,7 @@ function apply(ctx, config = {}, internals = {}) {
     if (peer && target?.owns(peer)) {
       if (endpoint !== "relay.session" || payload?.op !== "devices") return fail3("Not available in a nested view");
       const r = service.sessionPeers();
-      return ok(r ? { ok: true, value: { self: r.self, instance: r.instance } } : { ok: false, code: "OFFLINE" });
+      return ok(r ? { ok: true, value: { self: r.self, instance: r.instance, pluginVersion } } : { ok: false, code: "OFFLINE" });
     }
     const statusPayload = async () => {
       const s = await service.status();

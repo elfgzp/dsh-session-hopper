@@ -5,6 +5,7 @@ import { PluginUpdate } from './plugin-update.jsx';
 const lang = t => t('localeTag')==='en' ? (_,en)=>en : zh=>zh;
 export function createNotices(call,t) {
   const listeners=new Set();
+  const pending=new Set();
   const text=lang(t);
   let toast='', timer;
   function show(message) {
@@ -14,22 +15,46 @@ export function createNotices(call,t) {
     if (toast) timer=setTimeout(()=>show(''),6500);
   }
   async function send(peer,op) {
+    const prefix=(peer.name || peer.id)+' · ';
+    const key=JSON.stringify([peer.id,peer.instance]);
+    if(pending.has(key))return;
     if (!peer.maintenance) {
-      show(text('该设备的旧版本收不到通知。请先在目标设备更新 DSH 串门 并重启。','This device cannot receive notices yet. Update DSH Session Hopper locally and restart.'));
+      show(prefix+text('旧版无法接收升级通知。请在目标设备更新串门并重启 DSH。','This version cannot receive notices. Update Session Hopper and restart DSH on that device.'));
       return;
     }
+    pending.add(key);
+    const notDelivered=text('未确认送达，请检查设备连接。','Delivery unconfirmed. Check the connection.');
+    show(prefix+text('正在查询目标设备的更新状态…','Checking update status on the target…'));
     try {
       const reply=await call({op,target:peer.id,instance:peer.instance});
-      if (reply?.received) show(peer.id+' · '+text('升级通知已送达，由目标设备处理。','Update notice delivered. The target handles installation.'));
+      if(reply?.received!==true)return show(prefix+notDelivered);
+      const status={
+        manual:text('使用本地安装包，请在目标机用同一来源的安装器升级。未更改版本。','Local package. Use its original installer on the target. No version change.'),
+        pending:text('正在等待目标设备确认，请在该机的 DSH 主窗口处理。','Waiting for confirmation in the target’s main DSH window.'),
+        automatic:text('目标设备正在处理，重连后请核对版本。','The target is handling the request. Check its version after reconnecting.'),
+        accepted:text('已确认，等待目标设备空闲。','Confirmed. Waiting for the target to become idle.'),
+        busy:text('目标设备有任务，空闲后重试。','The target is busy. Retry when idle.'),
+        current:text('当前安装源无需更新。','No update needed from this source.'),
+        unconfigured:text('目标机未配置更新源。请在该机检查串门的插件版本。','No release configured. Check Session Hopper on the target.'),
+        unsupported:text('目标机不支持自动更新，请检查安装来源。','Automatic updates are unavailable on the target. Check the installation source.'),
+        failed:text('未能确认更新，请在目标机检查插件管理。','Update unconfirmed. Check the target’s plugin manager.'),
+        'restart-required':text('已安装，等待目标设备重启 DSH。','Installed. Restart DSH on the target.'),
+        restarting:text('已安装，目标设备正在重启 DSH。','Installed. DSH is restarting on the target.'),
+        applied:text('目标设备已更新并生效。','Update applied on the target.'),
+      };
+      show(prefix+(Object.hasOwn(status,reply.state) ? status[reply.state] :
+        text('通知已送达，旧版未返回安装结果。请在目标机核对版本。','Notice delivered. This version did not report the installation result. Check the target.')));
     } catch(e) {
-      show(e.code==='BUSY' ? text('操作频繁，请稍后重试。','Please retry later.') : text('未确认送达，请检查设备连接。','Delivery unconfirmed. Check the connection.'));
+      show(prefix+(e?.code==='BUSY' ? text('操作频繁，请稍后重试。','Please retry later.') : notDelivered));
+    } finally {
+      pending.delete(key);
     }
   }
   return {
     get:()=>toast,subscribe:f=>{listeners.add(f);return ()=>listeners.delete(f);}, show,
     renderUpdate(peer) {
       if(peer.maintenance && !peer.mutual) return null;
-      const title=(peer.maintenance?text('通知升级','Request update'):text('如何升级','How to update'))+(peer.version?' · '+peer.version:'');
+      const title=(peer.maintenance?text('检查并通知升级','Request update'):text('如何升级','How to update'))+(peer.version?' · '+peer.version:'');
       return <button type="button" data-rm-update={peer.id} className="rmAsk" title={title} aria-label={title+' · '+(peer.name || peer.id)}
         onClick={()=>send(peer,'updateNotice')}>{peer.maintenance?
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M2 10v3h12v-3"/></svg>:
@@ -117,7 +142,7 @@ export function NoticeArea({call,notices,t}) {
         {!q.accepted && <button data-relay-upgrade="" disabled={busy} onClick={()=>decide('acceptUpdate')}>{text('空闲时升级并重启','Update and restart when idle')}</button>}
       </footer>
     </div> : box?.result && <div data-relay-update-state={box.result.state}>
-      {box.result.state==='unsupported'?<PluginUpdate call={call} text={text}/>:resultText(box.result.state,text)}
+      {['manual','unconfigured','unsupported'].includes(box.result.state)?<PluginUpdate call={call} text={text}/>:resultText(box.result.state,text)}
       <footer><button disabled={busy} onClick={()=>decide('dismissUpdate')}>{text('知道了','Dismiss')}</button></footer>
     </div>}
   </aside>,document.body);

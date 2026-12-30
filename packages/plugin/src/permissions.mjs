@@ -53,6 +53,15 @@ export function createPreferences(file, url) {
   };
 }
 
+// Only this closed vocabulary crosses the relay. Older targets acknowledge
+// delivery without reporting their local install state.
+const outcomes=new Set(['manual','unconfigured','unsupported','current','busy','failed',
+  'restart-required','applied','restarting']);
+export function noticeReceipt(state) {
+  return outcomes.has(state) || ['pending','accepted','automatic'].includes(state)
+    ? {received:true,state} : {received:true};
+}
+
 // A notice has no free-form payload. Only the local owner can decide it.
 // An automatic update additionally is limited to paired, locally permitted peers.
 export function createInbox({preferences,updater,roster}) {
@@ -61,7 +70,8 @@ export function createInbox({preferences,updater,roster}) {
   function clean(r) {
     for (const [id,q] of pending) {
       if (q.expiresAt<=Date.now() || q.destination!==r.instance ||
-        !r.peers.some(p=>p.id===q.from && p.instance===q.instance && preferences?.permits(r,p))) pending.delete(id);
+        !r.peers.some(p=>p.id===q.from && p.instance===q.instance && p.registration===q.registration &&
+          p.maintenance && preferences?.permits(r,p))) pending.delete(id);
     }
   }
   function find(request) {
@@ -69,16 +79,26 @@ export function createInbox({preferences,updater,roster}) {
     if (!q || q.from!==request.target || q.instance!==request.instance) throw Object.assign(new Error(),{code:'DENIED'});
     return q;
   }
+  function authorized(q) {
+    const r=roster();
+    return pending.has(q.id) && (q.accepted || preferences.automatic(r));
+  }
+  function queued(q,r) {
+    if (!q.accepted && !preferences.automatic(r)) return noticeReceipt('pending');
+    if (q.busy) return noticeReceipt('busy');
+    return noticeReceipt(q.accepted?'accepted':'automatic');
+  }
   async function run(q) {
     if (running || !pending.has(q.id) || q.op!=='updateNotice') return;
     running=true;
     try {
-      const r=roster();
-      clean(r);
-      const p=r.peers.find(p=>p.id===q.from && p.instance===q.instance);
-      if (!pending.has(q.id) || !p || !(q.accepted || (preferences?.automatic(r) && preferences.permits(r,p)))) return;
-      const reply=await updater?.run();
-      const state=reply?.state || 'unsupported';
+      if (!authorized(q)) return;
+      const reply=q.expectedVersion
+        ? await updater.settings([],q.expectedVersion,()=>authorized(q))
+        : await updater?.run();
+      if (!pending.has(q.id)) return;
+      const state=outcomes.has(reply?.state)?reply.state:'failed';
+      q.busy=state==='busy';
       result={state,from:q.from};
       if (state!=='busy') pending.delete(q.id);
     } catch { result={state:'failed',from:q.from}; pending.delete(q.id); }
@@ -93,13 +113,36 @@ export function createInbox({preferences,updater,roster}) {
     },
     async push(r,p,body) {
       if (!p?.maintenance || !preferences?.permits(r,p) || body.op!=='updateNotice' || Object.keys(body).length!==1) throw Object.assign(new Error(),{code:'DENIED'});
-      const existing=[...pending.values()].find(q=>q.from===p.id && q.op===body.op);
-      if (existing) return {received:true};
+      const existing=()=>[...pending.values()].find(q=>q.from===p.id && q.op===body.op);
+      const previous=existing();
+      if (previous) return queued(previous,r);
+      // The peer supplies only an update signal. Resolve the source and
+      // version on the target, without requesting or installing a peer package.
+      const q={id:randomUUID(),op:body.op,from:p.id,instance:p.instance,registration:p.registration,
+        destination:r.instance,expiresAt:Date.now()+15*60_000};
+      let preview;
+      if (updater?.settings) preview=await updater.settings();
+      else if (!updater?.run) preview={state:'unsupported'};
+      const live=roster();
+      if (live.instance!==q.destination || !live.peers.some(x=>x.id===q.from && x.instance===q.instance &&
+          x.registration===q.registration && x.maintenance && preferences.permits(live,x)))
+        throw Object.assign(new Error(),{code:'DENIED'});
+      const duplicate=existing();
+      if (duplicate) return queued(duplicate,live);
+      if (preview && !['available','busy'].includes(preview.state)) {
+        const state=outcomes.has(preview.state)?preview.state:'failed';
+        result={state,from:p.id};
+        return noticeReceipt(state);
+      }
       if (pending.size>=16) throw Object.assign(new Error(),{code:'BUSY'});
-      const q={id:randomUUID(),op:body.op,from:p.id,instance:p.instance,destination:r.instance,expiresAt:Date.now()+15*60_000};
+      if (preview) {
+        q.expectedVersion=preview.latestVersion;
+        q.busy=preview.state==='busy';
+      }
       pending.set(q.id,q);
-      if (q.op==='updateNotice') {result=null;void run(q);}
-      return {received:true};
+      result=null;
+      if (preferences.automatic(live) && !q.busy) void run(q);
+      return queued(q,live);
     },
     async owner(r,p) {
       if (p.op==='inbox') return {items:[...pending.values()],auto:!!preferences?.automatic(r),result};

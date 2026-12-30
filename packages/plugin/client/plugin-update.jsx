@@ -4,10 +4,7 @@ function statusText(info,text) {
   if (info.state==='restart-required') return text('已安装，请在本机重启 DSH。','Installed. Restart DSH locally.');
   if (info.state==='failed') return text('无法确认更新结果，请重新检查。','Could not verify the update. Check again.');
   if (info.source==='file' || info.state==='manual') {
-    const found=info.latestFrom==='peer' ? text('发现更高版本。','A newer version is in use. ')
-      : info.peerCount ? text('已比较 '+info.peerCount+' 台在线设备，未发现更高版本。','No newer version among '+info.peerCount+' online peers. ')
-      : text('没有可比较的在线设备。','No online peers to compare. ');
-    return found+text('本地安装包需手动更新，安装后重启 DSH。','Install the local package manually, then restart DSH.');
+    return text('使用本地安装包。请用原安装来源升级同名插件，然后重启 DSH。其他机器的版本不能直接安装。','Local package. Upgrade the same plugin from its original source, then restart DSH. Peer versions cannot be installed directly.');
   }
   if (info.latestFrom==='peer') return text(
     '其他设备的版本仅供参考，无法从对端自动安装。请在本机检查插件来源。',
@@ -24,6 +21,22 @@ function statusText(info,text) {
     applied:text('已更新并生效。','Update applied.'),
     restarting:text('已安装，DSH 正在重启。','Installed. DSH is restarting.'),
   })[info.state] || text('暂时无法确认最新版本。','The latest version could not be determined.');
+}
+
+export function RemoteVersion({call,text}) {
+  const [version,setVersion]=React.useState(null);
+  React.useEffect(()=>{
+    let live=true;
+    // Only the identity handshake is available inside an embedded page.
+    void call({op:'devices'}).then(r=>{
+      if(live)setVersion(typeof r?.pluginVersion==='string'?r.pluginVersion:'');
+    },()=>{if(live)setVersion('');});
+    return ()=>{ live=false; };
+  },[call]);
+  return <div data-relay-version="">
+    <strong>{text('运行版本','Running version')} · {version===null?'…':version||text('未知','Unknown')}</strong>
+    <p>{text('在「按机器」中点该设备的下载图标检查更新。需要确认时，请在目标设备的 DSH 主窗口处理。','Check for updates from the device row. When prompted, confirm in the target’s main DSH window.')}</p>
+  </div>;
 }
 
 export function PluginUpdate({call,text}) {
@@ -67,7 +80,7 @@ export function PluginUpdate({call,text}) {
     <style>{css}</style>
     <div style={{flex:'1 1 220px',minWidth:0}}>
       <strong>{text('插件版本','Plugin version')}{info.currentVersion && ' · '+info.currentVersion}</strong>
-      {info.latestVersion && <div>{label} · {info.latestVersion}</div>}
+      {info.latestVersion && (info.source!=='file' || info.latestFrom!=='peer') && <div>{label} · {info.latestVersion}</div>}
       <div role="status">{pending==='install' ? text('正在安装更新…','Installing update…')
         : pending ? text('正在检查更新…','Checking for updates…') : statusText(info,text)}</div>
       {!pending && checked && <div>{text('上次检查','Last checked')} · {checked}</div>}

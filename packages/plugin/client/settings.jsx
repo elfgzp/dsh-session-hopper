@@ -4,7 +4,7 @@ import { RELAY_RPC_CHANNEL, RELAY_ENDPOINTS, redactStatus, relayLocationEntries,
 
 import { DeviceSettings } from './device-settings.jsx';
 import { createNotices, NoticeArea } from './notices.jsx';
-import { PluginUpdate } from './plugin-update.jsx';
+import { PluginUpdate, RemoteVersion } from './plugin-update.jsx';
 import { WorkspaceList, createWorkspaceNavigation } from './workspace-list.jsx';
 import { createMachineIndex } from './machine-index.js';
 import {installNativeChild} from './native-child.js';
@@ -851,7 +851,7 @@ export function apply(ctx) {
     }
     return result.value;
   };
-  if (installNativeChild(ctx,call)) return;
+  const embedded=installNativeChild(ctx,call);
   let t = (key) => zh[key] ?? key;
   try {
     if (typeof ctx.locale?.register === 'function' && typeof ctx.locale?.bind === 'function') {
@@ -862,6 +862,15 @@ export function apply(ctx) {
       if (typeof bound === 'function') t = bound;
     }
   } catch { /* 回退中文 */ }
+  if(embedded){
+    // Offer version diagnostics in the target's own settings. Keep approvals,
+    // pairing, credentials and the relay controls in the top-level window.
+    ctx.slots.inject('settings.section',()=>ctx.slots.register(
+      {name:'settings.section',id:'dsh-relay-version',order:2,label:()=>t('appTitle'),inject:()=>({})},
+      ()=>h(RemoteVersion,{call,text:t('localeTag')==='en'?(_,en)=>en:zh=>zh})
+    ));
+    return;
+  }
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register(
       { name: 'settings.section', id: 'dsh-relay', order: 2, label: () => t('appTitle'), inject: () => ({ rpcCall, t, sessionCall:call }) },
