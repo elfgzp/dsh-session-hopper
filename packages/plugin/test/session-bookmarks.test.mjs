@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bookmarkKey, capture, loadPosition, savePosition, resolvePosition } from '../client/session-bookmarks.js';
+import { loadPins, savePins, bookmarkKey, capture, loadPosition, savePosition, resolvePosition } from '../client/session-bookmarks.js';
 
 const key = bookmarkKey('https://relay.example.test', 'here');
 const panes = ['left', 'right'].map((target, i) => ({ key:i, target, workspaceId:'work', sessionId:'same',
@@ -26,6 +26,21 @@ test('Position stores addresses and focus only, scoped to normalized origin and 
   savePosition(key,null,store);
   assert.equal(memory.size,0);
 });
+test('pins persist ordered addresses only, independently of the visible position',()=>{
+  const data=new Map();
+  const store={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+  savePosition(key,capture(state),store);
+  savePins(key,[panes[1],panes[0],panes[1],{...panes[1],sessionId:null}],store);
+  assert.deepEqual(loadPins(key,store),capture(state).entries.reverse());
+  assert.doesNotMatch(JSON.stringify([...data.values()]),/private|old|secret|sensitive|pending/);
+  assert.deepEqual(loadPins(key+'-different',store),[]);
+  assert.deepEqual(loadPins(key,{getItem:()=>'[{"target":"invalid"}]'}),[]);
+  assert.deepEqual(loadPins(key,{getItem(){throw Error()}}),[]);
+  savePins(key,[],store);
+  assert.equal(data.size,1);
+  assert.deepEqual(loadPosition(key,store),capture(state));
+});
+
 test('Bad storage and invalid routes safely fall back', () => {
   assert.doesNotThrow(()=>savePosition(key,capture(state),{setItem(){throw Error();}}));
   for(const raw of ['bad','{}','{"entries":[{}]}','{"entries":[{"sessionId":"x","target":"y","workspaceId":"/private/path"}]}']){

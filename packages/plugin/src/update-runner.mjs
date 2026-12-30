@@ -53,13 +53,13 @@ async function idle(ctx) {
 }
 
 export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVersion, release, restart } = {}) {
-  // Snapshot the local administrator's decision. Neither public method takes
-  // request parameters, so a peer cannot choose a package, version or command.
+  // Notice-driven upgrades can only use the locally configured release.
+  // Interactive registry updates use the local manager's compatible latest tag.
   const version = release?.version;
   const spec = release?.spec;
   const unsupported = Object.freeze({ state: 'unsupported' });
   let running = false;
-  async function check(manager) {
+  async function check(manager,version) {
     const next = parse(version), current = parse(currentVersion);
     if (!next || !current || typeof manager?.listBundles !== 'function' ||
         typeof manager.updateBundle !== 'function') return unsupported;
@@ -77,17 +77,18 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
     return { state: 'available', version };
   }
 
-  async function execute(apply) {
+  async function execute(apply,version,registry) {
     if (running) return { state: 'busy' };
     if (apply) running = true;
     try {
       const manager = ctx.get?.('pluginManager') ?? ctx.pluginManager;
-      const status = await check(manager);
+      const status = await check(manager,version);
       if (status.state !== 'available') return status;
       if (!await idle(ctx)) return { state: 'busy', version };
       if (!apply) return status;
       const receipt = await manager.updateBundle(name, version, {
         requestId: randomUUID(), ...(spec === undefined ? {} : { spec }),
+        ...(registry===undefined?{}:{registry}),
       });
       const result = receipt?.result;
       if (receipt?.from !== currentVersion || receipt.to !== version || receipt.step !== 'install' ||
@@ -109,5 +110,56 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
       if (apply) running = false;
     }
   }
-  return { inspect: () => execute(false), run: () => execute(true) };
+  // expectedVersion is an optimistic check against the version displayed by
+  // Settings. It must never supply the package/version to updateBundle.
+  async function settings(peers=[],expectedVersion) {
+    const info={currentVersion,source:'unknown'};
+    const current=parse(currentVersion);
+    if(!current)return {...info,state:'unsupported'};
+    try {
+      const manager=ctx.get?.('pluginManager') ?? ctx.pluginManager;
+      const rows=await manager?.listBundles?.({names:[name]});
+      const bundle=rows?.find(b=>b.name===name);
+      const file=/^(?:[^@]+@)?(?:file:|link:|\/|[A-Za-z]:[\\/])/.test(bundle?.source||'');
+      if(file)info.source='file';
+      else if(['git','registry'].includes(bundle?.update))info.source=bundle.update;
+      if (parse(bundle?.version) && newer(parse(bundle.version),current)) {
+        return {...info,state:'restart-required',latestVersion:bundle.version};
+      }
+      if (file || (!release && info.source!=='registry')) {
+        info.peerCount=0;
+        for(const label of peers) {
+          const other=parse(label);
+          if(other)info.peerCount++;
+          if(other && newer(other,parse(info.latestVersion)||current)) {
+            info.latestFrom='peer';
+            info.latestVersion=label;
+          }
+        }
+        return {...info,state:file?'manual':'unconfigured'};
+      }
+      let registry;
+      if (release) {
+        if (!parse(version))return {...info,state:'unconfigured'};
+        info.latestFrom='configured';
+        info.latestVersion=version;
+      } else {
+        if (!manager?.listVersions)return {...info,state:'unsupported'};
+        const listing=await manager.listVersions(name,{},AbortSignal.timeout(12000));
+        if (listing?.status!=='listed' || listing.installed!==currentVersion || !Array.isArray(listing.versions))
+          return {...info,state:'failed'};
+        info.latestFrom='registry';
+        const candidate=listing.versions.find(v=>v.bundle===true && v.prerelease===false &&
+          !v.incompatible && v.deprecated===undefined && Array.isArray(v.tags) && v.tags.includes('latest') &&
+          parse(v.version)?.length===3 && newer(parse(v.version),current));
+        if (!candidate)return {...info,state:listing.omitted?'unsupported':'current'};
+        info.latestVersion=candidate.version;
+        registry=listing.registry;
+      }
+      if (expectedVersion!==undefined && expectedVersion!==info.latestVersion)return {...info,state:'failed'};
+      const result=await execute(expectedVersion!==undefined,info.latestVersion,registry);
+      return {...info,state:result.state,...(result.state==='applied'?{currentVersion:info.latestVersion}:{})};
+    } catch { return {...info,state:'failed'}; }
+  }
+  return { inspect: () => execute(false,version), run: () => execute(true,version), settings };
 }

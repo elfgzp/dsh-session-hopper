@@ -168,7 +168,7 @@ export function apply(ctx, config = {}, internals = {}) {
       const roster=()=>service.sessionPeers();
       try {
         target=createNativeTarget(scope,{roster,preferences,port:dshPort,host:dshHost});
-        routes=installNativeRoutes(ctx.webServer,{roster,open:p=>service.openNative(p),owns:p=>target?.owns(p)});
+        routes=installNativeRoutes(ctx.webServer,{roster,open:p=>service.openNative(p),owns:p=>target?.owns(p),log:logger});
         const script='('+nativeBrowser.toString()+')(window);';
         scope.on('webserver/index-inject',(table,peer)=>{
           if(target?.owns(peer))table.unshift({kind:'script',placement:'head',text:script});
@@ -190,8 +190,13 @@ export function apply(ctx, config = {}, internals = {}) {
   const sessions = createSessionAccess({service, host: () => sessionHost, preferences, updater});
   const maintenance = setInterval(() => { void sessions.tick(); }, 15000);
   maintenance.unref?.();
+  let reading=null;
+  ctx.inject?.(['sessionStatus'],scope=>{
+    const current=reading=scope.sessionStatus;
+    scope.effect(()=>()=>{if(reading===current)reading=null},'dsh-relay: session reading status');
+  });
   ctx.inject?.(['sessionController', 'workspaceRegistry'], scope => {
-    const adapter = createSessionHost(scope);
+    const adapter = createSessionHost(scope,()=>reading);
     sessionHost = adapter;
     scope.effect(() => () => {
       if (sessionHost === adapter) { sessionHost = null; sessions.clear(); }

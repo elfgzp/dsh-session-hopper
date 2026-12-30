@@ -185,3 +185,32 @@ test('An empty whole-machine catalog is valid and a missing or non-boolean flag 
   assert.equal(request.workspaceId, 'work');
   assert.equal('all' in request, false);
 });
+
+test('archive filtering and row writes bind the exact source, peer and workspace',async()=>{
+ const {index,api,devices,calls}=fixture();
+ api.localList=({filter})=>({items:filter==='archived'?[{...row('same',4),archived:true,manageable:true}]:[]});
+ api.organize=async()=>({ok:true});
+ await index.setFilter('archived');
+ const [one]=index.get().rows;assert.equal(index.get().rows.length,1);
+ assert.equal(one.archived,true);assert.equal(one.peer.id,'here');
+ await index.organize(one,'restore');
+ const edit=calls.find(x=>x.op==='organize');
+ assert.equal(edit.action,'restore');assert.equal(edit.target,'here');assert.equal(edit.workspaceId,'work');assert.equal(edit.sessionId,'same');
+ devices.instance='here-2';await index.refresh();
+ await assert.rejects(index.organize(one,'restore'));
+ assert.equal(calls.filter(x=>x.op==='organize').length,1);
+});
+
+test('forking an archived session in archived-only view reveals both records under the same workspace',async()=>{
+  const {index,api}=fixture();
+  let forked=false;
+  api.localList=({filter})=>({items:[
+    ...(filter?[{...row('original',1),archived:true,manageable:true}]:[]),
+    ...(forked && filter!=='archived'?[{...row('copy',2),manageable:true}]:[]),
+  ]});
+  api.organize=async()=>{forked=true;return {ok:true,sessionId:'copy'}};
+  await index.setFilter('archived');
+  await index.organize(index.get().rows[0],'fork');
+  assert.equal(index.get().filter,'all');
+  assert.deepEqual(index.get().rows.filter(r=>r.peer.local).map(r=>r.id),['copy','original']);
+});

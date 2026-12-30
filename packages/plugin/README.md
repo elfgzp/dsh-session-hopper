@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-> 本版请使用下方完整的 GitHub Release 安装包地址。已使用 DSH Relay 的用户请先阅读[迁移步骤](#安装与升级说明)，停用旧插件。
+> 新电脑可使用 [0.9.1-setup.2 预览版安装器](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/one-file-setup.md)。稳定版 0.9.0 使用下方完整的 GitHub Release 安装包地址。已使用 DSH Relay 的用户请先阅读[迁移步骤](#安装与升级说明)，停用旧插件。
 
 **桌面版**　在「插件 → 添加插件」粘贴下方完整安装包地址，安装并启用。使用插件市场时请核对来源 **elfgzp/dsh-session-hopper#plugin**。
 
@@ -55,6 +55,12 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 3. 把更新源改为 [GitHub Release](https://github.com/elfgzp/dsh-session-hopper/releases) 中对应版本的完整安装包地址，重启并核对设备。自建中继包名为 `dsh-session-hopper-server`，保留原有协议、配置和数据路径。详见[服务端升级说明](https://github.com/elfgzp/dsh-session-hopper/blob/main/docs/deploy-nas.md#3-从旧版升级)。
 
 ### 版本与兼容性
+
+预览版打开「设备管理」或插件设置后会自动检查版本，也可以点击「检查更新」。使用本地安装包时，页面会标明需要手动安装和重启。其他设备的版本仅供参考。[查看更新入口与验证范围](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/session-list.md#检查更新)
+
+预览版中，点机器名旁的「＋」直接打开新会话，在原生输入框上方切换工作区。点项目旁的「＋」则在该项目里新建。[工作区列表与验收截图](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/session-list.md)还包括手动排序、置顶、归档、恢复、重命名和分叉。远端列表管理需要两端启用原生视图，并更新中继。
+
+本机和远端共用一条标签栏。点会话打开或选中标签，点「向右拆分」才并排显示。右键选「固定标签」可把常用会话留在左边，选「取消固定」可移回原位。批量关闭会跳过固定项。窄屏下，点顶部图钉就能切换当前会话的固定状态。详见[固定标签和验收记录](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/session-list.md#固定标签)。
 
 - 本包内含宿主和浏览器构建产物，无需在使用者机器上构建。使用 Node.js 22 或更高版本。运行时由 DSH 提供 Cordis。
 - 升级前备份中继数据、当前配置和草稿。点击下载图标可通知支持该功能的设备。每台设备需单独配置更新来源。旧宿主或不支持的安装来源需手动更新和重启。

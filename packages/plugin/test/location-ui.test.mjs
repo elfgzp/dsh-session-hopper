@@ -31,8 +31,9 @@ function makeReact() {
       return { type, props: props ?? {}, children };
     },
     useEffect: () => {},
+    useLayoutEffect: () => {},
     useRef: (v) => ({ current: v }),
-    useState: (v) => [v, () => {}],
+    useState: (v) => [typeof v === 'function' ? v() : v, () => {}],
     useSyncExternalStore: (subscribe, getSnapshot) => getSnapshot(),
     Fragment: 'Fragment',
   };

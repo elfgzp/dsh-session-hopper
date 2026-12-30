@@ -10,11 +10,11 @@
 
 ## 快速开始
 
-**新电脑**　[下载单文件安装器](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/install/DSH-Setup.ps1) · [安装步骤和验收记录](docs/one-file-setup.md)。保存为 `DSH-Setup.ps1`，Windows 在下载目录运行 `pwsh -NoProfile -File .\DSH-Setup.ps1`，macOS 或 Linux 运行 `sh ./DSH-Setup.ps1`。按提示输入 HTTPS 中继地址，或回车先在本机使用。
+**新电脑 · 预览版**　[下载 0.9.1-setup.2 单文件安装器](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1) · [安装步骤和验收记录](docs/one-file-setup.md)。保存为 `DSH-Setup.ps1`，Windows 在下载目录运行 `pwsh -NoProfile -File .\DSH-Setup.ps1`，macOS 或 Linux 运行 `sh ./DSH-Setup.ps1`。按提示输入 HTTPS 中继地址，或回车先在本机使用。
 
 ### 1. 安装插件
 
-> 本版请使用下方完整的 GitHub Release 安装包地址。若已使用 DSH Relay，请先按[迁移步骤](#从-dsh-relay-迁移)停用旧插件。
+> 使用上述预览安装器后可直接跳到配对步骤。要安装稳定版 0.9.0，请使用下方完整的 GitHub Release 安装包地址。若已使用 DSH Relay，请先按[迁移步骤](#从-dsh-relay-迁移)停用旧插件。
 
 **DSH Desktop**　在「插件 → 添加插件」中粘贴下方完整地址，安装并启用。遇到重启提示时先保存草稿，再重启当前实例。
 
@@ -64,6 +64,12 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 
 ## 工作区和手机界面
 
+预览版把本机和远端会话放在[同一条标签栏](docs/session-list.md#会话标签和关闭)。点会话打开标签，重复点击切回原标签。想并排看时，打开两个标签，点「向右拆分」。右键点「固定标签」，常用会话就留在左侧。批量关闭其他、左侧、右侧或全部标签时，会保留固定项。
+
+预览版中，点机器名旁的「＋」就能[直接打开新会话](docs/session-list.md#从机器行直接新建)。需要换项目时，在原生输入框上方选择工作区。已经知道用哪个项目，也可以在「按工作区」里点项目旁的「＋」。
+
+点击工作区旁的电脑图标可切换多设备视图，支持[按工作区分组、排序和会话归档](docs/session-list.md)。从原生搜索打开本机会话时保留项目列表。
+
 | 平铺 | 按机器 |
 | --- | --- |
 | ![悬停彩色图标显示办公室电脑](docs/assets/workspace-sessions/icons-hover.png) | ![按机器折叠会话，可从设备行新建](docs/assets/workspace-sessions/icons-groups.png) |
@@ -84,6 +90,8 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 4. 自建中继包名为 `dsh-session-hopper-server`，沿用原协议、配置和数据路径。需要更换服务端程序时，先按[升级指南](docs/deploy-nas.md#3-从旧版升级)备份并保留登记数据。此前使用外接穿透的设备需手动连接自建 HTTPS 中继。
 
 ## 使用帮助
+
+- [预览版的工作区列表、检查更新与桌面连接验收](docs/session-list.md)
 
 - [设备码、PIN 和权限常见问题](README.zh-CN.md) · [配对、撤销与恢复](docs/workspace-sessions.md) · [手机操作](docs/mobile-sessions.md)
 - [自建中继与旧版升级](docs/deploy-nas.md) · [部署验收](docs/acceptance-checklist.md) · [安全说明](SECURITY.md)

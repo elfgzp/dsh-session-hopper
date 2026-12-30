@@ -8,8 +8,79 @@ const {outputFiles} = await build({
   bundle:true, write:false, format:'cjs', external:['react','react-dom'],
 });
 
+function navigationFixture() {
+  const listeners=new Map();
+  const doc={
+    addEventListener:(type,fn)=>listeners.set(type,fn),
+    removeEventListener:(type,fn)=>{if(listeners.get(type)===fn)listeners.delete(type);},
+  };
+  const module={exports:{}};
+  const saved=new Map();
+  new Function('module','require','window',outputFiles[0].text)(module,()=>({}),{
+    localStorage:{setItem:(k,v)=>saved.set(k,v)}
+  });
+  const navigation=module.exports.createWorkspaceNavigation();
+  const dispose=navigation.attach(doc);
+  const emit=(type,selectors,key)=>listeners.get(type)?.({
+    type,target:{closest:selector=>selectors.includes(selector)?{}:null},key,
+  });
+  return {navigation,dispose,emit,listeners,saved};
+}
+
+test('remember an explicit native choice only for the matching device, including late status',()=>{
+  for (const late of [true,false]) {
+    const {navigation,emit,dispose,saved}=navigationFixture();
+    if (!late) navigation.bindScope('here');
+    emit('click',['[data-sidebar-list-area]']);
+    if (late) navigation.bindScope('here');
+    assert.equal(saved.get('here.mode'),'native');
+    navigation.bindScope('there');
+    assert.equal(saved.has('there.mode'),false);
+    assert.equal(navigation.get(),false);
+    dispose();
+  }
+});
+
+test('native selection before relay status arrives wins over the saved flat view and remote position',()=>{
+  const {navigation,emit,dispose,listeners}=navigationFixture();
+  assert.equal(navigation.get(),false);
+  assert.equal(navigation.cancelled,false);
+  emit('pointerdown',['[data-sidebar-list-area]']);
+  assert.equal(navigation.cancelled,true);
+  emit('click',['[data-sidebar-list-area]']);
+  assert.equal(navigation.get(),true);
+  dispose();
+  assert.equal(listeners.size,0);
+});
+
+test('native search result activation survives sidebar remount, explicit device view still works',()=>{
+  for(const [event,selector,key] of [['click','[data-sidebar-list-area]'],['keydown','[data-sidebar-workspace-header] input','Enter']]){
+    const {navigation,emit,dispose}=navigationFixture();
+    let notices=0;
+    const off=navigation.subscribe(()=>notices++);
+    emit(event,[selector],key);
+    assert.equal(notices,1);
+    off();
+    assert.equal(navigation.get(),true);
+    assert.equal(render('flat',false,navigation).find('rmModes').length,0);
+    navigation.setNative(false);
+    assert.equal(render('flat',false,navigation).find('rmModes').length,1);
+    assert.equal(navigation.get(),false);
+    assert.equal(navigation.cancelled,true);
+    dispose();
+  }
+});
+
+test('clicking a relay row inside the workspace area keeps the device list active',()=>{
+  const {navigation,emit,dispose}=navigationFixture();
+  emit('click',['[data-sidebar-list-area]','[data-relay-index]']);
+  assert.equal(navigation.get(),false);
+  assert.equal(navigation.cancelled,true);
+  dispose();
+});
+
 // Render the real list and row components, skipping Host subscriptions and DOM layout.
-function render(mode,touch=false) {
+function render(mode,touch=false,navigation,{many=false,panes=[]}={}) {
   const area = {};
   const document = {body:{}}, window = {localStorage:{getItem:()=>mode},matchMedia:()=>({matches:touch})};
   const react = {
@@ -17,6 +88,7 @@ function render(mode,touch=false) {
       return typeof type==='function' ? type({...props,children}) : {type,props,children};
     },
     useEffect(){},
+    useLayoutEffect(){},
     useSyncExternalStore:(_,get)=>get(),
     useRef:current=>({current}),
     useState(initial) {
@@ -34,14 +106,17 @@ function render(mode,touch=false) {
     {id:'no-name',local:false},
   ];
   const rows = peers.map(peer=>({id:'same-id',peer,title:'Same title',workspaceName:'Work',workspaceId:'ws'}));
-  const groups = rows.map(row=>({peer:{...row.peer,online:true,capable:true},rows:[row]}));
-  const opened = [];
+  const groups = rows.map(row=>({peer:{...row.peer,online:true,capable:true},
+    workspaces:[{id:row.workspaceId,name:row.workspaceName}],rows:[row]}));
+  if(many)for(const group of groups)group.workspaces.unshift({id:'other',name:'Other'});
+  const opened = [],entries=[];
   const state = react.useState;
   react.useState = initial=>{react.useState=state;return [area,()=>{}];};
   const root = module.exports.WorkspaceList({
-    desk:{get:()=>({panes:[],inView:false})},index:{get:()=>({rows,groups})},
+    navigation,desk:{get:()=>({panes,inView:!!panes.length,focused:'a',visible:['a']})},index:{get:()=>({rows,groups})},
     onLocal:id=>opened.push(['local',id]),
-    onOpen:(_,__,r)=>opened.push([r.peer.id,r.id]),
+    onLocalNew:id=>opened.push(['new-local',id]),
+    onOpen:(_,__,r)=>{entries.push(r);opened.push([r.peer.id,r.id])},
   });
   const nodes = [];
   function visit(node) {
@@ -50,8 +125,45 @@ function render(mode,touch=false) {
     node.children.flat(Infinity).forEach(visit);
   }
   visit(root);
-  return {find:cls=>nodes.filter(node=>node.props?.className===cls),opened};
+  return {find:cls=>nodes.filter(node=>node.props?.className===cls),nodes,opened,entries};
 }
+
+for(const touch of [false,true])test('Machine + opens the composer directly with several projects, touch='+touch,()=>{
+  const {find,opened,entries,nodes}=render('machines',touch,undefined,{many:true});
+  for(const id of ['here','there'])find('rmPlus').find(n=>n.props['data-desk-new']===id).props.onClick();
+  assert.deepEqual(opened,[['new-local',undefined],['there',undefined]]);
+  assert.equal(entries[0].workspaceId,'ws');
+  assert.equal(nodes.some(n=>n.type==='select' && n.props['aria-label']==='选择工作区'),false);
+});
+
+test('Machine + prefers the current project only for a matching live machine',()=>{
+  const pane={key:'a',target:'there',workspaceId:'other'};
+  for(const [p,expected] of [[pane,'other'],[{...pane,target:'here'},'ws'],[{...pane,instance:'old'},'ws'],
+      [{...pane,blocked:'OFFLINE'},'ws'],[{...pane,workspaceId:'gone'},'ws']]) {
+    const {find,entries}=render('machines',false,undefined,{many:true,panes:[p]});
+    find('rmPlus').find(n=>n.props['data-desk-new']==='there').props.onClick();
+    assert.equal(entries[0].workspaceId,expected);
+  }
+});
+
+for(const mode of ['flat','machines','workspaces'])test('local rows open directly from a remote pane unless explicitly split: '+mode,()=>{
+  const {find,opened,entries}=render(mode,false,undefined,{panes:[{key:'a',target:'there',workspaceId:'ws'}]});
+  const local=find('rmRow').find(n=>n.props['data-session-machine']==='here');
+  local.props.onClick();
+  assert.deepEqual(opened,[['local','same-id']]);
+  assert.equal(entries.length,0);
+  local.props.onClick({altKey:true});
+  assert.equal(entries[0].peer.id,'here');
+  assert.equal(entries[0].split,true);
+  assert.equal(entries[0].title,'Same title');
+  if(mode!=='flat'){
+    const plus=find('rmPlus').find(n=>n.props['data-desk-new']==='here');
+    plus.props.onClick();
+    assert.equal(opened.at(-1)[0],'new-local');
+    plus.props.onClick({altKey:true});
+    assert.equal(entries[1].peer.id,'here');
+  }
+});
 
 test('Flat rows reserve one icon per host and keep the device name accessible',()=>{
   const {find,opened} = render('flat');
@@ -98,4 +210,24 @@ test('Grouped rows leave the device name in the heading',()=>{
   assert.equal(find('rmFold').length,3);
   assert.equal(find('rmRow').length,3);
   assert.equal(find('rmDevice').length,0);
+});
+
+test('Workspace view retains native navigation and opens or creates on the exact host',()=>{
+  const {find,nodes,opened}=render('workspaces');
+  const mode=nodes.find(n=>n.props?.['data-rm-mode']==='workspaces');
+  assert.equal(mode.props['aria-pressed'],true);
+  assert.equal(find('rmWorkspace').length,3);
+  assert.equal(find('rmFold').length,3);
+  assert.equal(find('rmRow').length,3);
+  assert.deepEqual(find('rmWorkspace').map(g=>g.props['data-rm-host']).sort(),['here','no-name','there']);
+  assert.ok(find('rmWorkspace').every(g=>g.props['data-rm-workspace']==='ws'));
+  for(const fold of find('rmFold')) {
+    assert.equal(fold.props['aria-expanded'],true);
+    fold.props.onClick();
+  }
+  assert.deepEqual(opened,[]);
+  find('rmPlus').find(n=>n.props['data-desk-new']==='here').props.onClick();
+  find('rmPlus').find(n=>n.props['data-desk-new']==='there').props.onClick();
+  find('rmRow').find(n=>n.props['data-session-machine']==='there').props.onClick();
+  assert.deepEqual(opened,[['new-local','ws'],['there',undefined],['there','same-id']]);
 });

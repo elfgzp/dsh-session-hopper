@@ -9,11 +9,13 @@ const group = (peer, error = null) => ({ peer, workspaces: [], rows: [], next: n
 const failure = e => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : 'UNAVAILABLE';
 
 export function createMachineIndex(call) {
-  let state = empty(), epoch = 0, discovering = false;
+  let filter='active', state = {...empty(),filter}, epoch = 0, discovering = false;
+  const pending=new Set();
+  const sources=new WeakMap(), undoable=new WeakSet();
   const listeners = new Set();
   const cursors = new Map();
   function publish(snapshot) {
-    state = snapshot;
+    state = {...snapshot,filter};
     for (const listener of listeners) listener();
   }
   function update(devices, groups) {
@@ -48,6 +50,7 @@ export function createMachineIndex(call) {
       }
       const request = local ? { op: 'localList' } : all
         ? { op: 'list', all: true } : { op: 'list', workspaceId: workspaces[0].id };
+      if(filter!=='active' && (local || peer.native))request.filter=filter;
       const seen = new Set(append ? cursors.get(peer.id) : []);
       const rows = new Map(append ? item.rows.map(r => [r.id, r]) : []);
       let next = append ? item.next : null;
@@ -62,7 +65,14 @@ export function createMachineIndex(call) {
         for (const entry of page.items) {
           const { id, workspaceId, title, updatedAt } = entry;
           if (!id || rows.has(id) || !names.has(workspaceId)) continue;
-          rows.set(id, { id, workspaceId, title, updatedAt, peer, workspaceName: names.get(workspaceId) });
+          if ((filter==='archived' && !entry.archived) || (filter==='active' && entry.archived)) continue;
+          const row={id, workspaceId, title, updatedAt, peer, workspaceName:names.get(workspaceId)};
+          if (entry.manageable && (local || peer.native)) Object.assign(row,{
+            manageable:true,archived:!!entry.archived,pinned:!!entry.pinned,pinRank:entry.pinRank,
+            unread:entry.unread,completedTurn:entry.completedTurn,
+          });
+          sources.set(row,state.devices.instance);
+          rows.set(id,row);
           if (rows.size >= MAX_ROWS) break;
         }
         next = typeof page.next === 'string' && page.next && !seen.has(page.next) &&
@@ -122,6 +132,40 @@ export function createMachineIndex(call) {
     cursors.clear();
     publish(empty());
   }
+  async function setFilter(value) {
+    if(!['active','all','archived'].includes(value) || filter===value)return;
+    filter=value;
+    clear();
+    await refresh();
+  }
+  async function organize(row,action,title) {
+    const current=state.rows.find(r=>r.peer.id===row.peer.id && r.peer.instance===row.peer.instance &&
+      r.workspaceId===row.workspaceId && r.id===row.id);
+    const undo=action==='restore' && undoable.has(row) && (!current || (current.manageable && current.archived)) &&
+      state.groups.some(g=>g.peer.id===row.peer.id && g.peer.instance===row.peer.instance && !g.error);
+    if (!sources.has(row) || sources.get(row)!==state.devices?.instance ||
+        (!undo && (!current?.manageable || current.archived!==row.archived || current.pinned!==row.pinned))) {
+      throw Object.assign(new Error('OFFLINE'),{code:'OFFLINE'});
+    }
+    const key=JSON.stringify([row.peer.id,row.peer.instance,row.id]);
+    if (pending.has(key))throw Object.assign(new Error('BUSY'),{code:'BUSY'});
+    pending.add(key);
+    try {
+      const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+      const result=await call({op:'organize',requestId,action,target:row.peer.id,instance:row.peer.instance,
+        workspaceId:row.workspaceId,sessionId:row.id,...(action==='rename'?{title}:{}),
+        ...(action==='read'?{throughTurn:row.completedTurn}:{})});
+      if (result?.ok!==true)throw new Error('HOST_ERROR');
+      if(action==='archive')undoable.add(row);
+      if(action==='restore')undoable.delete(row);
+      if (state.devices?.instance===sources.get(row)) {
+        // The new copy is active even when the original is archived.
+        if (action==='fork' && result.sessionId && row.archived && filter==='archived') await setFilter('all');
+        else await refresh();
+      }
+      return result;
+    } finally {pending.delete(key)}
+  }
   return { get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    refresh, more, clear };
+    refresh, more, clear, setFilter, organize };
 }

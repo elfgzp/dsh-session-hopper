@@ -3,8 +3,8 @@
 import { createInbox } from './permissions.mjs';
 import { createHash } from 'node:crypto';
 
-const writes = new Set(['create', 'send', 'cancel']);
-const actions = new Set(['catalog', 'list', 'create', 'read', 'send', 'cancel']);
+const writes = new Set(['create', 'send', 'cancel', 'organize']);
+const actions = new Set(['catalog', 'list', 'read', ...writes]);
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 function id(x) {
   if (typeof x !== 'string' || !x.trim() || x.length > 256 || /[\0-\x1f]/.test(x)) fail('INVALID');
@@ -25,15 +25,28 @@ function command(p) {
   const cmd = {op:p.op};
   if (p.op==='list' && p.all===true && p.page===true) cmd.all=true;
   else if (p.op !== 'catalog') cmd.workspaceId = id(p.workspaceId);
-  if (['read','send','cancel'].includes(p.op)) cmd.sessionId = id(p.sessionId);
+  if (['read','send','cancel','organize'].includes(p.op)) cmd.sessionId = id(p.sessionId);
+  if (p.op==='organize') {
+    if (!['archive','restore','pin','unpin','rename','fork','read','unread'].includes(p.action)) fail('INVALID');
+    cmd.action=p.action;
+    if (p.action==='read') {
+      if (!Number.isSafeInteger(p.throughTurn) || p.throughTurn<0) fail('INVALID');
+      cmd.throughTurn=p.throughTurn;
+    }
+    if (p.action==='rename') {
+      cmd.title=id(p.title).trim();
+      if (cmd.title.length>160) fail('INVALID');
+    }
+  }
   if (p.op==='list' && p.page===true) {
     cmd.page=true;
+    if (p.filter==='all' || p.filter==='archived') cmd.filter=p.filter;
     if (p.after!=null && p.after!=='') cmd.after=id(p.after);
   }
   if (writes.has(p.op)) {
     if (!/^[a-zA-Z0-9_-]{16,80}$/.test(id(p.requestId))) fail('INVALID');
     cmd.requestId = p.requestId;
-    if (p.op !== 'cancel') {
+    if (p.op==='create' || p.op==='send') {
       if (typeof p.text !== 'string' || !p.text.trim()) fail('INVALID_TEXT');
       if (Buffer.byteLength(p.text) > 12288) fail('TOO_LARGE');
       cmd.text = p.text;
@@ -128,24 +141,28 @@ export function createSessionAccess({service,host,preferences,updater}) {
     const onDispatch=()=>{submitted=true;};
     async function dispatch() {
       const {op,workspaceId,sessionId,text}=cmd;
+      const native=()=>g===local || roster().peers.some(p=>p.id===g.from && p.instance===g.instance && p.native===true);
+      if ((op==='organize'||cmd.filter) && !native()) fail('DENIED');
+      const options=op==='list' && cmd.page && native() ? {metadata:true,...(cmd.filter?{filter:cmd.filter}:{})} : {};
       const authorized = () => {
-        try { check(g,h); return true; } catch { return false; }
+        try { check(g,h); return op!=='organize' || native(); } catch { return false; }
       };
       const spaces = await h.workspaces();
       check(g,h);
       if (op==='catalog') return {workspaces:spaces,all:true};
       if (op==='list' && cmd.all) {
         const registered=new Set(spaces.map(w=>w.id));
-        const rows=await h.list({});
+        const rows=await h.list(options);
         check(g,h);
         const ordered=rows.filter(row=>registered.has(row.workspaceId))
-          .sort((a,b)=>b.updatedAt-a.updatedAt || (a.id<b.id ? -1 : a.id>b.id ? 1 : 0));
+          .sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned) || (a.pinRank??0)-(b.pinRank??0) ||
+            b.updatedAt-a.updatedAt || (a.id<b.id ? -1 : a.id>b.id ? 1 : 0));
         return sessionPage(ordered,cmd.after);
       }
       if (!spaces.some(w=>w.id===workspaceId)) fail('DENIED');
       switch (op) {
         case 'list': {
-          const rows=(await h.list({workspaceId})).filter(s=>s.workspaceId===workspaceId);
+          const rows=(await h.list({workspaceId,...options})).filter(s=>s.workspaceId===workspaceId);
           return cmd.page ? sessionPage(rows,cmd.after) : rows;
         }
         case 'create': {
@@ -163,6 +180,8 @@ export function createSessionAccess({service,host,preferences,updater}) {
         }
         case 'send': return h.send({workspaceId,sessionId,text,authorized,onDispatch});
         case 'cancel': return h.cancel({workspaceId,sessionId,authorized,onDispatch});
+        case 'organize': return h.organize({workspaceId,sessionId,action:cmd.action,title:cmd.title,
+          throughTurn:cmd.throughTurn,authorized,onDispatch});
         default: fail('INVALID');
       }
     }
@@ -202,6 +221,16 @@ export function createSessionAccess({service,host,preferences,updater}) {
   }
 
   async function call(p) {
+    // Local, owner-only settings. Do not require an active relay or send this
+    // request to a peer. Versions from the group are informational only.
+    if (p?.op==='checkUpdate' || p?.op==='installUpdate') {
+      if (p.target!==undefined || p.instance!==undefined ||
+          (p.op==='installUpdate' && (p.confirm!==true || typeof p.expectedVersion!=='string')))fail('DENIED');
+      if (!updater?.settings)fail('UNAVAILABLE');
+      const live=service.sessionPeers?.();
+      const versions=(live?.peers||[]).filter(peer=>peer.id!==live.self && permitted(live,peer)).map(peer=>peer.version);
+      return updater.settings(versions,p.op==='installUpdate'?p.expectedVersion:undefined);
+    }
     if (p?.op==='devices') return devices();
     const r=roster();
     if (['inbox','acceptUpdate','decline','autoUpdate','dismissUpdate'].includes(p?.op)) return inbox.owner(r,p);
@@ -244,7 +273,7 @@ export function createSessionAccess({service,host,preferences,updater}) {
       // Owner-only aggregation stays outside the peer command set.
       if (p.op==='localList') {
         const after=p.after==null || p.after==='' ? undefined : id(p.after);
-        return execute(local,{op:'list',page:true,all:true,after});
+        return execute(local,command({op:'list',page:true,all:true,after,filter:p.filter}));
       }
       return execute(local,command(p));
     }
@@ -252,6 +281,7 @@ export function createSessionAccess({service,host,preferences,updater}) {
     if (!connected()) fail('OFFLINE');
     const peer=r.peers.find(x=>x.id===target && x.instance===instance);
     if (!peer.mutual) fail('DENIED');
+    if ((p.op==='organize'||p.filter) && !peer.native) fail('DENIED');
     if (p.op==='updateNotice') {
       if (!peer.maintenance) fail('UNAVAILABLE');
       const reply=await service.requestSession({id:target,instance,body:{op:p.op}});

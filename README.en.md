@@ -10,7 +10,9 @@ From your laptop, hop into a conversation on your development machine and pick u
 
 ## Quick start
 
-> Install this version using the full GitHub Release URL below. If you use DSH Relay, [disable it before installing DSH Session Hopper](#migrate-from-dsh-relay).
+**New computer · 0.9.1-setup.2 preview** — [Save DSH-Setup.ps1](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1). Run `pwsh -NoProfile -File .\DSH-Setup.ps1` on Windows or `sh ./DSH-Setup.ps1` on macOS or Linux. Enter a trusted HTTPS relay URL or press Enter to start locally. The installer includes the plugin. Continue with [pairing](#pair-two-computers).
+
+> For stable 0.9.0, use the full GitHub Release URL below. If you use DSH Relay, [disable it before installing DSH Session Hopper](#migrate-from-dsh-relay).
 
 **Desktop** — Open **Plugins → Add plugin**. Paste the URL below, install and enable the plugin. Save your drafts before restarting DSH. In the market, check for **elfgzp/dsh-session-hopper#plugin**.
 
@@ -30,7 +32,7 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 
 1. Install the plugin on both computers. Request enrollment on the same [self-hosted HTTPS relay](packages/server/README.md). Compare each full request fingerprint before approving in the relay admin console.
 2. From the computer icon beside **Workspace**, open device management on the first computer. Generate a single-use code and enter it on the second computer within five minutes. Web PINs and device codes are separate.
-3. Expand a computer and select a conversation or click **+** to start one. Switch to the flat list for recent activity across computers. Hover over a colored icon to see the computer name.
+3. Expand a computer to resume a conversation, or click **+** next to its name to start one. In the preview build, **+** opens a new chat directly. Use the workspace menu above the native composer to switch projects. Switch to the flat list for recent activity across computers. Hover over a colored icon to see the computer name.
 
 | Recent conversations | Grouped by computer |
 | --- | --- |
@@ -56,6 +58,10 @@ Full native access includes the target computer’s DSH Web settings, models, pl
 ```
 
 The relay and both DSH hosts must support native views. After enabling a new Web extension on the target, follow its restart instructions and reopen the conversation. Desktop-only features and separate service logins depend on the target environment. Save unsent drafts before refreshing.
+
+## Conversation tabs in the preview build
+
+Local and remote chats share a [tab strip](docs/session-list.md). Click a chat to open it or return to its existing tab. Use **Split Right** to put two chats side by side. Right-click a tab and choose **Pin Tab** to keep it on the left. Bulk close actions keep pinned tabs open. Choose **Unpin Tab** to return a tab to its original position. Closing the last tab leaves an empty workspace.
 
 ## Migrate from DSH Relay
 

@@ -20,6 +20,21 @@ test('Keep request content and websocket negotiation separate from the controlli
   assert.deepEqual(headers,{host:'127.0.0.1','content-type':'application/json'});
   assert.equal(nativeHeaders({'sec-websocket-key':'key'},true)['sec-websocket-key'],'key');
 });
+test('request gzip for native scripts before crossing the relay, never on RPC or ranges',()=>{
+  const input={'accept-encoding':'gzip, deflate, br, zstd',cookie:'private',authorization:'private'};
+  const asset='/plugins/??editor/client.js,other/client.js?v=42';
+  const headers=(path,method='GET',original=input,upgrade=false)=>nativeHeaders(original,upgrade,path,method);
+  for(const path of [asset,'/plugins/@sample/client.js','/assets/app-A23.js','/assets/app-B90.css?v=2']) {
+    assert.deepEqual(headers(path),{host:'127.0.0.1','accept-encoding':'gzip'});
+  }
+  for(const path of ['/api/list','/index.html','/dsh-relay/relay.session','/plugins/foo/settings','/assets/private.json']) {
+    assert.equal(headers(path)['accept-encoding'],undefined);
+  }
+  for(const h of [headers(asset,'POST'),headers(asset,'GET',input,true),headers(asset,'GET',{...input,range:'bytes=0-2'}),
+      ...['gzip;q=0, br','br','identity','x-gzip','gzip;q=0.0','*'].map(s=>headers(asset,'GET',{'accept-encoding':s}))]){
+    assert.equal(h['accept-encoding'],undefined);
+  }
+});
 test('No anonymous, secondary or nested access and removal of obsolete upgrade paths',async()=>{
   const routes=new Map();let now=roster;
   const register=r=>{routes.set(r.path,r);return ()=>routes.delete(r.path)};
@@ -52,4 +67,219 @@ test('Nested DSH plugins resolve root-relative requests only on their own mount'
   const top={fetch:x=>x,location:new URL(origin+'/')};
   nativeBrowser(top);
   assert.equal(top.fetch('/api'),'/api');
+});
+
+test('route failures record the stage, never URLs, session IDs, credentials or raw errors',async()=>{
+  const routes=new Map(),messages=[];
+  const register=r=>{routes.set(r.path,r);return ()=>routes.delete(r.path)};
+  const n=installNativeRoutes({register,registerUpgrade:register},{roster:()=>roster,
+    open:()=>assert.fail('secret-transport'),owns:()=>false,log:{warn:m=>messages.push(m)}});
+  n.recheck();
+  try {
+    const r=routes.get('/dsh-native');
+    for(let i=0;i<5;i++){
+      r.handler({url:base+'../private?token=secret',headers:{cookie:'private'},method:'GET'},
+        {writeHead(){return this},end(){}},{principal:{kind:'owner'}});
+    }
+    assert.equal(messages.length,1);
+    assert.match(messages[0],/route.*403/);
+    const {PassThrough}=await import('node:stream');
+    await new Promise(resolve=>{
+      const input=Object.assign(new PassThrough(),{url:base+'index.html?token=secret',headers:{},method:'GET'});
+      const output=Object.assign(new PassThrough(),{writeHead(){return this}});
+      output.once('finish',resolve);
+      r.handler(input,output,{principal:{kind:'owner'}});
+      input.end();
+    });
+    assert.equal(messages.length,2);
+    assert.match(messages[1],/page.*502/);
+    assert.doesNotMatch(messages.join(' '),/private|token|secret|index.html|a{32}/);
+  } finally {n.close()}
+});
+
+test('Desktop native frames use only the shell stream origin and their exact target mount',async()=>{
+  function boot(streamBaseUrl,options={}) {
+    const origin='dsh-app://app';
+    const win={location:{origin,protocol:'dsh-app:',pathname:base,href:origin+base+'#dsh-relay-native=1',hash:'#dsh-relay-native=1'},
+      parent:{location:{origin,pathname:'/'},__DSH_TRANSPORT__:{ownsHost:true,streamBaseUrl}},
+      XMLHttpRequest:class {open(){}},fetch:async url=>url,Request,...options};
+    win.top=win.parent;
+    nativeBrowser(win);
+    return win;
+  }
+  const host='http://127.0.0.1:48691';
+  const child=boot(host);
+  assert.deepEqual(child.__DSH_TRANSPORT__,{streamBaseUrl:host+base});
+  const url=new URL('api/remote.mux',child.__DSH_TRANSPORT__.streamBaseUrl);
+  url.protocol='ws:';
+  assert.equal(url.href,'ws://127.0.0.1:48691'+base+'api/remote.mux');
+  assert.notEqual(child.__DSH_TRANSPORT__,child.parent.__DSH_TRANSPORT__);
+  for(const bad of ['http://other.test:1234','http://127.0.0.1:1234/elsewhere',host+'?q=1','bad',undefined]){
+    assert.equal(boot(bad).__DSH_TRANSPORT__,undefined);
+  }
+  assert.equal(boot(host,{parent:{location:{origin:'https://other.test'},__DSH_TRANSPORT__:{ownsHost:true,streamBaseUrl:host}}}).__DSH_TRANSPORT__,undefined);
+  const original={streamBaseUrl:'https://configured.test/'};
+  assert.equal(boot(host,{__DSH_TRANSPORT__:original}).__DSH_TRANSPORT__,original);
+});
+
+test('A paired older target can start the desktop stream before its SDK, even across chunk boundaries',async()=>{
+  const {legacyDesktopPage}=await import('../src/native-source.mjs');
+  const {Readable}=await import('node:stream');
+  const {runInNewContext}=await import('node:vm');
+  const html='<!doctype html>\n<html><head><meta charset="UTF-8"><script>/*old SDK*/</script></head><body>中文</body></html>';
+  const headers={'content-length':String(Buffer.byteLength(html)),'content-type':'text/html; charset=utf-8'};
+  const parts=Array.from(Buffer.from(html),b=>Buffer.from([b]));
+  const output=await Readable.from(parts).pipe(legacyDesktopPage('0.8.0-rc.9','GET',200,headers)).toArray();
+  const result=Buffer.concat(output).toString();
+  const script=result.match(/<script>([^]*?)<\/script>/)[1];
+  assert.equal(result.replace('<script>'+script+'</script>',''),html);
+  assert.equal(headers['content-length'],undefined);
+  const large=html.replace('<html><head><meta charset="UTF-8">','<html lang="zh"><head><base href="/">')
+    .replace('中文','中文'.repeat(10000));
+  const joined=await Readable.from([Buffer.from(large)])
+    .pipe(legacyDesktopPage('0.8.0-rc.10','GET',200,headers)).toArray();
+  assert.equal(Buffer.concat(joined).toString().replace('<script>'+script+'</script>',''),large);
+  const origin='dsh-app://app',host='http://127.0.0.1:49521';
+  const parent={location:{origin,pathname:'/'},__DSH_TRANSPORT__:{ownsHost:true,streamBaseUrl:host}};
+  const window={location:{origin,pathname:base,hash:'#dsh-relay-native=1'},parent,top:parent};
+  runInNewContext(script,{window,URL});
+  assert.equal(window.__DSH_TRANSPORT__.streamBaseUrl,host+base);
+  assert.equal(window.fetch,undefined);
+  const web={location:new URL('https://desk.test'+base+'#dsh-relay-native=1'),parent,top:parent};
+  runInNewContext(script,{window:web,URL});
+  assert.equal(web.__DSH_TRANSPORT__,undefined);
+  assert.equal(web.fetch,undefined);
+  for(const hash of ['','#other']) {
+    const child={...window,__DSH_TRANSPORT__:undefined,location:{...window.location,hash}};
+    runInNewContext(script,{window:child,URL});
+    assert.equal(child.__DSH_TRANSPORT__,undefined);
+  }
+});
+
+test('Legacy transport applies only to known versions and unencoded complete HTML',async()=>{
+  const {legacyDesktopPage}=await import('../src/native-source.mjs');
+  const {Readable}=await import('node:stream');
+  const old='0.8.0-rc.10';
+  for(const [version,method,status,change] of [
+    [undefined],['0.8.0-rc.11'],['0.8.0-rc.9.extra'],[old,'HEAD'],[old,'POST'],[old,'GET',206],[old,'GET',302],
+    [old,'GET',200,{'content-type':'application/json'}],[old,'GET',200,{'content-encoding':'gzip'}],
+    [old,'GET',200,{'content-range':'bytes 0-100/512'}],[old,'GET',200,{'content-disposition':'attachment'}],
+  ]) {
+    const headers={'content-type':'text/html','content-length':'37',...change};
+    assert.equal(legacyDesktopPage(version,method||'GET',status||200,headers),undefined);
+    assert.equal(headers['content-length'],'37');
+  }
+  for (const text of ['no head','<script>bad</script><head>', ' '.repeat(9000)+'<head>']) {
+    const headers={'content-type':'text/html','content-security-policy':"script-src 'self'"};
+    const body=await Readable.from([Buffer.from(text)]).pipe(legacyDesktopPage(old,'GET',200,headers)).toArray();
+    assert.equal(Buffer.concat(body).toString(),text);
+    assert.equal(headers['content-security-policy'],"script-src 'self'");
+  }
+});
+
+async function assetHost(t) {
+  const {gzipSync}=await import('node:zlib');
+  const {createServer}=await import('node:http');
+  const {createConnection}=await import('node:net');
+  const {once}=await import('node:events');
+  const {WebSocket,WebSocketServer,createWebSocketStream}=await import('ws');
+  const methods=[];
+  const controls={status:200,headers:{'content-type':'text/javascript; charset=utf-8',
+    'cache-control':'public, max-age=31536000, immutable'}};
+  const listen=async server=>{
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    t.after(()=>{server.closeAllConnections();server.close()});
+    return server.address().port;
+  };
+  const port=await listen(createServer((req,res)=>{
+    methods.push(req.method);
+    const gzip=controls.compress && req.method==='GET' && req.headers['accept-encoding']==='gzip';
+    if(req.method==='HEAD' && controls.disconnect)return res.destroy();
+    res.writeHead(req.method==='HEAD' ? controls.status : 200,
+      gzip?{...controls.headers,'content-encoding':'gzip'}:controls.headers);
+    res.end(gzip?gzipSync('/* demo */'):'/* demo */');
+  }));
+  const bridge=new WebSocketServer({port:0,host:'127.0.0.1'});
+  await once(bridge,'listening');
+  t.after(()=>{for(const ws of bridge.clients)ws.terminate();bridge.close()});
+  bridge.on('connection',ws=>{
+    const tcp=createConnection({host:'127.0.0.1',port});
+    ws.send('{"ready":1}');
+    const pipe=createWebSocketStream(ws);
+    pipe.on('error',()=>tcp.destroy());pipe.on('close',()=>tcp.destroy());
+    tcp.on('error',()=>pipe.destroy());tcp.pipe(pipe).pipe(tcp);
+  });
+  let handle;
+  const api=installNativeRoutes({register(r){handle=r.handler;return ()=>{}},registerUpgrade:()=>()=>{}},
+    {roster:()=>controls.view,open:()=>new WebSocket('ws://127.0.0.1:'+bridge.address().port),owns:()=>false});
+  t.after(()=>api.close());
+  controls.view=roster;
+  controls.owner={principal:{kind:'owner'},signal:new AbortController().signal};
+  api.recheck();
+  const local=await listen(createServer((req,res)=>handle(req,res,controls.owner)));
+  const get=async(path,headers={})=>{
+    const r=await fetch('http://127.0.0.1:'+local+base+path,{headers:{'accept-encoding':'identity',...headers}});
+    assert.match(r.headers.get('cache-control'),/no-store/);
+    return [r.status,await r.text()];
+  };
+  return {api,controls,methods,get};
+}
+const combo='plugins/??@sample/one/client.js,two/client.js&rev=abcdef012345';
+test('immutable script hits check current target permission and isolate owners and generations',async t=>{
+  const {api,controls,methods,get}=await assetHost(t);
+  const expected=[200,'/* demo */'];
+  assert.deepEqual(await get(combo),expected);
+  assert.deepEqual(await get(combo),expected);
+  assert.deepEqual(methods,['GET','HEAD']);
+  controls.owner={principal:{kind:'owner'},signal:new AbortController().signal};
+  await get(combo);
+  assert.equal(methods.at(-1),'GET');
+  controls.status=403;
+  assert.deepEqual(await get(combo),[403,'']);
+  controls.status=200;
+  await get(combo);
+  assert.equal(methods.at(-1),'GET');
+  controls.view={...roster,instance:'c'.repeat(32)};api.recheck();
+  await get(combo);
+  assert.equal(methods.at(-1),'GET');
+  await get(combo.replace('abcdef','111111'));
+  assert.equal(methods.at(-1),'GET');
+  controls.view=null;api.recheck();
+  assert.deepEqual(await get(combo),[403,'']);
+});
+test('cache skips sensitive, mutable, partial and non-script responses and handles HEAD incompatibility',async t=>{
+  const {controls,methods,get}=await assetHost(t);
+  const chunk='plugins/@sample/ui/client.entry.js?rev=123456abcdef';
+  for(const path of ['index.html','api/sessions','plugins/a/client.js','plugins/a/client.entry.js?rev=bad',
+    chunk+'&extra=1',combo+'.map','plugins/??a/data.json&rev=0123456789ab']){
+    await get(path);await get(path);
+  }
+  const ok=controls.headers;
+  for(const extra of [{'cache-control':'private, no-store'},{'content-type':'text/html'},
+      {'set-cookie':'x=1'},{'content-disposition':'attachment'},{'content-range':'bytes 0-9/10'}]){
+    controls.headers={...ok,...extra};
+    await get(chunk);await get(chunk);
+  }
+  controls.headers=ok;
+  await get(chunk,{range:'bytes=0-9'});await get(chunk);
+  assert.ok(methods.every(m=>m==='GET'));
+  controls.status=405;
+  assert.deepEqual(await get(chunk),[200,'/* demo */']);
+  assert.deepEqual(methods.slice(-2),['HEAD','GET']);
+});
+
+test('HEAD cannot transfer bytes across gzip variants or a disconnected owner',async t=>{
+  const {controls,methods,get}=await assetHost(t);
+  const ac=new AbortController(), gzip={'accept-encoding':'gzip'};
+  controls.owner={principal:{kind:'owner'},signal:ac.signal};
+  controls.compress=true;
+  const expected=[200,'/* demo */'];
+  for(const headers of [gzip,{},gzip,{}])assert.deepEqual(await get(combo,headers),expected);
+  assert.deepEqual(methods,['GET','GET','HEAD','HEAD']);
+  controls.disconnect=true;
+  assert.deepEqual(await get(combo,gzip),expected);
+  assert.deepEqual(methods.slice(-2),['HEAD','GET']);
+  ac.abort();
+  assert.deepEqual(await get(combo,gzip),[403,'']);
 });

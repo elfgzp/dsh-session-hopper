@@ -1,6 +1,15 @@
 // The parent owns tab selection. Only the target DSH owns its Session,
 // composer, model, commands and plugin state. Never forward calls from a frame.
 const validId = x => typeof x === 'string' && !!x.trim() && x.length <= 256 && !/[\0-\x1f]/.test(x);
+// Only a blank native conversation has a workspace chip in its hero.
+export function blankWorkspaceChip(doc,id,expanded=false) {
+  const selector='button[aria-haspopup="menu"]:is([aria-label="选择工作区"],[aria-label="Choose workspace"])';
+  const chip=doc.querySelector(selector+(expanded?'[aria-expanded="true"]':''));
+  if(chip?.closest('[data-content-phase="hero"]')?.getAttribute('data-conversation-session')===id)return chip;
+}
+export function workspaceLabelMatches(name,label) {
+  return name===label || (name==='default-workspace' && ['默认工作区','Default workspace'].includes(label));
+}
 const frameCss = `
 html[inert] body {visibility:hidden!important}
 /* Span the left and center tracks without disturbing the native right panel. */
@@ -35,8 +44,21 @@ function mount(ctx,call,parent,origin,doc) {
   const cleanups=[];
   const observer=new window.MutationObserver(check);
   let switching, intentUntil=0, startupRetry, retries=0;
-  function intent(){ if(opened)intentUntil=Date.now()+8000; }
-  const timeout=window.setTimeout(()=>fail('TIMEOUT'),25000);
+  let picked;
+  function intent(event){
+    if(!opened || switching)return;
+    intentUntil=Date.now()+8000;
+    picked=undefined;
+    if(request.workspaceSwitch!==true || event?.type!=='click' || !event.isTrusted ||
+       sessions.list.getSnapshot().byId[selected]?.blank!==true)return;
+    const item=event.target.closest?.('button[role="menuitem"]');
+    if(!item || !blankWorkspaceChip(doc,selected,true))return;
+    // Native duplicate names are qualified by a path suffix in the menu.
+    const qualifier=item.querySelector?.('span[title]');
+    picked={label:(qualifier?.firstElementChild??item).textContent.trim(),path:qualifier?.title};
+  }
+  let pendingBlank=false, phase='CATALOG_TIMEOUT';
+  let timeout=window.setTimeout(()=>fail('TIMEOUT'),25000);
   const post=data=>parent.postMessage(data,origin);
   const matches=d=>d?.self===device.target && d.instance===device.instance;
   function stop() {
@@ -65,6 +87,9 @@ function mount(ctx,call,parent,origin,doc) {
     request=data;
     if(data.target!==device.target || data.instance!==device.instance)return fail('OFFLINE');
     if(!validId(data.workspaceId) || (data.sessionId!==undefined && !validId(data.sessionId)))return fail('INVALID');
+    // Warming up a device must not consume the user's navigation budget.
+    window.clearTimeout(timeout);
+    timeout=window.setTimeout(()=>fail(phase),40000);
     check();
   }
 
@@ -80,28 +105,38 @@ function mount(ctx,call,parent,origin,doc) {
     if(!ws)return fail('WORKSPACE_NOT_FOUND');
     // A native action (for example Branch) can select the new session before
     // both stores and the new React composer have committed. Keep that
-    // transition inert and only follow a verified member of this workspace.
+    // transition inert until the new membership and composer agree. A
+    // workspace picker on a new chat can also switch to another blank.
     const next=current.getSnapshot().key;
     if(opened && next!==selected) {
       doc.documentElement.inert=true;
-      const known=validId(next) && ws.sessionIds.includes(next) && Object.hasOwn(list.byId,next)
-        && !catalog.archivedSessionIds.includes(next);
       if(!switching && Date.now()>intentUntil)return fail('SESSION_NOT_FOUND');
       if(!switching) {
         switching=window.setTimeout(()=>fail('SESSION_NOT_FOUND'),8000);
         observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-composer-session']});
       }
       const card=doc.querySelector('[data-composer-card][data-composer-session]');
-      if(!known || card?.getAttribute('data-composer-session')!==next)return;
+      if(!validId(next) || !Object.hasOwn(list.byId,next) || catalog.archivedSessionIds.includes(next) ||
+          card?.getAttribute('data-composer-session')!==next)return;
+      const previousWorkspaceId=request.workspaceId;
+      if(!ws.sessionIds.includes(next)) {
+        if(!picked?.label || list.byId[next].blank!==true)return;
+        const dest=catalog.items.find(w=>w.sessionIds.includes(next));
+        if(!validId(dest?.workspaceId) || !workspaceLabelMatches(dest.title,picked.label) ||
+           (picked.path && picked.path!==dest.path))return;
+        request={...request,workspaceId:dest.workspaceId};
+      }
       const previous=selected;
       selected=next;
       lastTitle=list.byId[next].title;
-      post({type:'relay-native-navigated',...device,workspaceId:request.workspaceId,
+      post({type:'relay-native-navigated',...device,previousWorkspaceId,workspaceId:request.workspaceId,
         nonce:request.nonce,previous,sessionId:selected,title:lastTitle?.slice(0,200)});
     }
     if (switching) {
       window.clearTimeout(switching);
       switching=null;
+      intentUntil=0;
+      picked=undefined;
       observer.disconnect();
       doc.documentElement.inert=false;
       return;
@@ -123,6 +158,16 @@ function mount(ctx,call,parent,origin,doc) {
       return;
     }
     if(!selected || opened)return;
+    if(pendingBlank) {
+      // connectWorkspace gives us the exact id even if startup restoration
+      // wins navigation. Never guess from current or pick another blank.
+      if(list.byId[selected].blank!==true)return fail('BLANK_INTERRUPTED');
+      pendingBlank=false;
+      phase='COMPOSER_TIMEOUT';
+      try {uiWorkspace.openSession(selected);} catch {return fail('HOST_UNAVAILABLE');}
+      if(stopped || opened)return;
+    }
+    phase='COMPOSER_TIMEOUT';
     const card=doc.querySelector('[data-composer-card][data-composer-session]');
     if(current.getSnapshot().key!==selected || layout.panelInfo.getSnapshot().activePanelId!==null ||
         card?.getAttribute('data-composer-session')!==selected) {
@@ -158,19 +203,26 @@ function mount(ctx,call,parent,origin,doc) {
     observer.disconnect();
     doc.documentElement.inert=false;
     post({type:'relay-native-opened',...device,workspaceId:request.workspaceId,
+      ...(request.workspaceSwitch===true ? {workspaceSwitch:true} : {}),
       sessionId:selected,nonce:request.nonce});
   }
 
   async function navigate() {
     let id=request.sessionId;
+    phase='OPEN_TIMEOUT';
     if(id) uiWorkspace.openSession(id);
+    else if(typeof uiWorkspace.connectWorkspace==='function') {
+      pendingBlank=true;
+      id=await uiWorkspace.connectWorkspace(request.workspaceId);
+    }
     else await uiWorkspace.openWorkspace(request.workspaceId,blank=>{id=blank});
     // A superseded openWorkspace resolves without invoking its callback.
     if(stopped)return;
-    if(!validId(id))return fail('SESSION_NOT_FOUND');
+    if(!validId(id))return fail('BLANK_INTERRUPTED');
     const actual=await call({op:'devices'});
     if(stopped)return;
     if(!matches(actual))return fail('OFFLINE');
+    phase='CATALOG_TIMEOUT';
     selected=id;
     observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-composer-session']});
     check();

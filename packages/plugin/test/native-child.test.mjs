@@ -18,11 +18,12 @@ function fixture(t,{hash='#dsh-relay-native=1',top=false}={}) {
   const responses=[],calls=[],opens=[],effects=[];
   const events=new Map();
   const parent={location:{origin},postMessage(data,to){assert.equal(to,origin);responses.push(data);}};
-  let composer='previous',notify;
+  let composer='previous',notify,chip;
   const root={inert:false};
   const doc={
     documentElement:root,body:{},head:{append(){}},createElement:()=>({remove(){}}),
     querySelector(selector) {
+      if(selector.includes('aria-haspopup'))return chip;
       if (selector.includes('data-composer-session')) return {getAttribute:()=>composer};
       return null;
     },
@@ -60,6 +61,10 @@ function fixture(t,{hash='#dsh-relay-native=1',top=false}={}) {
   });
   return {responses,calls,opens,root,send,installed,sessions,spaces,current,device,uiWorkspace,
     click(){events.get('click')?.()},
+    pick(label,isTrusted=true){
+      chip={textContent:label,closest:()=>({getAttribute:()=>composer})};
+      events.get('click')?.({type:'click',isTrusted,target:{closest:()=>({textContent:label})}});
+    },
     render(id){composer=id;notify?.([])}};
 }
 
@@ -107,6 +112,41 @@ test('Follow an intentional native branch only after its composer and workspace 
   assert.equal(result.type,'relay-native-navigated');
   assert.equal(result.sessionId,'branch');
   assert.equal(result.previous,'chosen');
+});
+
+test('An intentional blank switch follows the workspace only after its composer and catalog agree',async t=>{
+  const f=fixture(t);
+  await tick(); f.send({...route,sessionId:undefined,workspaceSwitch:true});await tick();
+  const spaces=f.spaces.getSnapshot();
+  const a={workspaceId:'project',sessionIds:['blank']};
+  f.sessions.set({phase:'ready',byId:{blank:{blank:true},other:{blank:true}}});
+  f.spaces.set({...spaces,items:[a]});
+  assert.equal(f.responses.at(-1).type,'relay-native-opened');
+  f.pick('Other');f.current.set({key:'other'});f.render('other');
+  assert.equal(f.root.inert,true);
+  f.spaces.set({...spaces,items:[a,{workspaceId:'second',title:'Other',sessionIds:['other']}]});
+  assert.equal(f.root.inert,false);
+  const result=f.responses.at(-1);
+  assert.equal(result.type,'relay-native-navigated');
+  assert.equal(result.previous,'blank');
+  assert.equal(result.previousWorkspaceId,'project');
+  assert.equal(result.sessionId,'other');
+  assert.equal(result.workspaceId,'second');
+  f.sessions.set({phase:'ready',byId:{blank:{blank:true},other:{title:'New title'}}});
+  assert.equal(f.responses.at(-1).workspaceId,'second');
+});
+
+for(const reason of ['unrelated','synthetic','history','wrong workspace','old chat','archived'])test('A new native pane rejects a cross-project switch from '+reason,async t=>{
+  const f=fixture(t);
+  await tick();f.send({...route,sessionId:undefined,workspaceSwitch:true});await tick();
+  f.sessions.set({phase:'ready',byId:{blank:{blank:reason!=='old chat'},other:{blank:reason!=='history'}}});
+  f.spaces.set({phase:'ready',items:[{workspaceId:'project',sessionIds:['blank']},
+    {workspaceId:'second',title:'Other',sessionIds:['other']}],archivedSessionIds:reason==='archived'?['other']:[]});
+  if(reason==='unrelated')f.click();
+  else f.pick(reason==='wrong workspace'?'Elsewhere':'Other',reason!=='synthetic');
+  f.current.set({key:'other'});f.render('other');
+  assert.equal(f.root.inert,true);
+  assert.equal(f.responses.some(r=>r.type==='relay-native-navigated'),false);
 });
 
 test('Wait for both the catalog and native composer before exposing the conversation',async t=>{
@@ -192,4 +232,59 @@ test('Startup restoration cannot replace an explicitly requested session before 
   assert.equal(f.responses.at(-1).type,'relay-native-opened');
   assert.deepEqual(f.opens,['chosen','chosen']);
   assert.equal(f.root.inert,false);
+});
+
+test('A superseding startup selection cannot consume the blank callback on modern DSH',async t=>{
+  const f=fixture(t);
+  let attempts=0;
+  f.uiWorkspace.connectWorkspace=async workspace=>{
+    assert.equal(workspace,'project');
+    attempts++;
+    f.current.set({key:'previous'});
+    return 'new-id';
+  };
+  f.uiWorkspace.openWorkspace=async()=>assert.fail('must not launch a second workspace navigation');
+  await tick();f.send({...route,sessionId:undefined});await tick();
+  assert.equal(attempts,1);
+  assert.equal(f.root.inert,true);
+  assert.deepEqual(f.opens,[]);
+  f.sessions.set({phase:'ready',byId:{'new-id':{id:'new-id',blank:true}}});
+  f.spaces.set({...f.spaces.getSnapshot(),items:[{workspaceId:'project',sessionIds:['new-id']}]});
+  await tick();
+  assert.deepEqual(f.opens,['new-id']);
+  assert.equal(f.responses.at(-1).sessionId,'new-id');
+  assert.equal(f.root.inert,false);
+  assert.equal(attempts,1);
+});
+
+for (const mode of ['changed','archived','nonblank','rejected']) test('Never replay a blank or open a different chat after '+mode,async t=>{
+  const f=fixture(t);
+  let attempts=0;
+  f.uiWorkspace.connectWorkspace=async()=>{
+    attempts++;
+    if(mode==='rejected')throw Error('private host detail');
+    if(mode==='changed')f.device.instance='replacement';
+    f.sessions.set({phase:'ready',byId:{chosen:{id:'chosen',blank:mode!=='nonblank'}}});
+    if(mode==='archived')f.spaces.set({...f.spaces.getSnapshot(),archivedSessionIds:['chosen']});
+    return 'chosen';
+  };
+  await tick();f.send({...route,sessionId:undefined});await tick();
+  assert.equal(attempts,1);
+  assert.deepEqual(f.opens,[]);
+  assert.equal(f.root.inert,true);
+  assert.equal(f.responses.at(-1).type,'relay-native-error');
+  assert.ok(!JSON.stringify(f.responses).includes('private host detail'));
+});
+
+test('A click starts a new deadline independent of time spent warming the iframe',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=fixture(t);
+  await tick();
+  t.mock.timers.tick(17900);
+  f.send({...route,sessionId:undefined});await tick();
+  t.mock.timers.tick(11000);
+  assert.equal(f.responses.at(-1).type,'relay-native-ready');
+  t.mock.timers.tick(30000);
+  assert.equal(f.responses.at(-1).code,'CATALOG_TIMEOUT');
+  assert.deepEqual(f.opens,['project']);
 });

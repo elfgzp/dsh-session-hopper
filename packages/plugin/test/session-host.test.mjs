@@ -215,3 +215,72 @@ test('rc.1 summary title is a string or null for both cached and sequenced data'
   assert.deepEqual((await host.list()).map(r=>r.title),['Live title','Cached title','未命名会话']);
   assert.equal((await host.read(target)).title,'Cached title');
 });
+
+test('native row actions keep the workspace slot, reject busy sessions and never stop work',async()=>{
+ const {host,registry,controller,calls}=fixture();
+ registry.pinnedSessionIds=[];
+ registry.pinSession=async id=>registry.pinnedSessionIds.unshift(id);
+ registry.unpinSession=async id=>registry.pinnedSessionIds.splice(registry.pinnedSessionIds.indexOf(id),1);
+ registry.archiveSession=async(id,options)=>{assert.equal(options,undefined);registry.archivedSessionIds.push(id);registry.pinnedSessionIds=[]};
+ registry.unarchiveSession=async()=>{registry.archivedSessionIds=[]};
+ controller.rename=async args=>{calls.push(args);return {title:args.title}};
+ const act=(action,extra={})=>host.organize({...target,action,...extra});
+ await assert.rejects(act('archive',{sessionId:'live'}),error('BUSY'));
+ await assert.rejects(act('archive',{workspaceId:'other'}),error('SESSION_NOT_FOUND'));
+ await assert.rejects(act('archive',{authorized:()=>false}),error('DENIED'));
+ await assert.rejects(act('delete'),error('INVALID'));
+ await act('pin');assert.deepEqual(registry.pinnedSessionIds,['cold']);
+ await act('rename',{title:'renamed'});assert.deepEqual(calls,[{sessionId:'cold',title:'renamed'}]);
+ await act('archive');
+ assert.equal((await host.list()).some(x=>x.id==='cold'),false);
+ const [row]=await host.list({filter:'archived',metadata:true});
+ assert.equal(row.id,'cold');assert.equal(row.archived,true);
+ await assert.rejects(host.read(target),error('SESSION_NOT_FOUND'));
+ await act('restore');assert((await host.list()).some(x=>x.id==='cold'));
+});
+
+test('ordinary forks inherit history without exposing delegated, side or hidden seeded sessions',async()=>{
+  const {host,workspaces,controller,items}=fixture();
+  const ws=workspaces[0],headers=[{id:'cold'}];
+  ws.getSessionHeaders=()=>headers;
+  for(const h of [{delegationDepth:1},{origin:'side'},{parentSession:'cold'},{origin:'subagent'}]){
+    const id='skip-'+headers.length;
+    headers.push({id,isSeeded:true,...h});
+    items.push(summary(id));
+  }
+  controller.fork=async ({sessionId})=>{
+    assert.equal(sessionId,'cold');
+    headers.push({id:'copy',isSeeded:true,cwd:'/local-only'});
+    ws.sessionIds.push('copy');
+    items.push(summary('copy'));
+    return {sessionId:'copy'};
+  };
+  assert.deepEqual(await host.organize({...target,action:'fork'}),{ok:true,sessionId:'copy'});
+  assert.deepEqual((await host.list({workspaceId:'ws'})).map(r=>r.id),['cold','copy']);
+});
+
+test('session reading uses the native status service and never marks newer unseen turns read', async()=>{
+  const {ctx,host,registry}=fixture();
+  let closed=0;
+  const marks=[];
+  for (const name of ['pinSession','unpinSession','archiveSession','unarchiveSession'])registry[name]=()=>{};
+  ctx.sessionStatus={
+    async *follow(){
+      try{yield {type:'baseline',items:[{sessionId:'cold',completedTurn:8,readTurn:5}]};}
+      finally{closed++;}
+    },
+    mark:async (id,data)=>marks.push({id,...data}),
+  };
+  const rows=await host.list({metadata:true});
+  const entry=rows.find(r=>r.id==='cold');
+  assert.equal(entry.unread,true);
+  assert.equal(entry.completedTurn,8);
+  assert.equal(closed,1);
+  assert.equal((await host.list())[0].unread,undefined);
+  await host.organize({...target,action:'read',throughTurn:5});
+  await host.organize({...target,action:'unread'});
+  assert.deepEqual(marks,[{id:'cold',type:'read',throughTurn:5},{id:'cold',type:'unread'}]);
+  await assert.rejects(host.organize({...target,action:'read',throughTurn:-1}),error('INVALID'));
+  delete ctx.sessionStatus;
+  await assert.rejects(host.organize({...target,action:'unread'}),error('HOST_UNAVAILABLE'));
+});

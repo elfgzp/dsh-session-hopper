@@ -34,9 +34,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// ../../../../project/node_modules/ws/lib/constants.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/constants.js
 var require_constants = __commonJS({
-  "../../../../project/node_modules/ws/lib/constants.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/constants.js"(exports, module) {
     "use strict";
     var BINARY_TYPES = ["nodebuffer", "arraybuffer", "fragments"];
     var hasBlob = typeof Blob !== "undefined";
@@ -57,9 +57,9 @@ var require_constants = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/buffer-util.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/buffer-util.js
 var require_buffer_util = __commonJS({
-  "../../../../project/node_modules/ws/lib/buffer-util.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/buffer-util.js"(exports, module) {
     "use strict";
     var { EMPTY_BUFFER } = require_constants();
     var FastBuffer = Buffer[Symbol.species];
@@ -132,9 +132,9 @@ var require_buffer_util = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/limiter.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/limiter.js
 var require_limiter = __commonJS({
-  "../../../../project/node_modules/ws/lib/limiter.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/limiter.js"(exports, module) {
     "use strict";
     var kDone = Symbol("kDone");
     var kRun = Symbol("kRun");
@@ -182,9 +182,9 @@ var require_limiter = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/permessage-deflate.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/permessage-deflate.js
 var require_permessage_deflate = __commonJS({
-  "../../../../project/node_modules/ws/lib/permessage-deflate.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/permessage-deflate.js"(exports, module) {
     "use strict";
     var zlib = __require("zlib");
     var bufferUtil = require_buffer_util();
@@ -565,9 +565,9 @@ var require_permessage_deflate = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/validation.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/validation.js
 var require_validation = __commonJS({
-  "../../../../project/node_modules/ws/lib/validation.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/validation.js"(exports, module) {
     "use strict";
     var { isUtf8 } = __require("buffer");
     var { hasBlob } = require_constants();
@@ -766,9 +766,9 @@ var require_validation = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/receiver.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/receiver.js
 var require_receiver = __commonJS({
-  "../../../../project/node_modules/ws/lib/receiver.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/receiver.js"(exports, module) {
     "use strict";
     var { Writable } = __require("stream");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -1389,9 +1389,9 @@ var require_receiver = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/sender.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/sender.js
 var require_sender = __commonJS({
-  "../../../../project/node_modules/ws/lib/sender.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/sender.js"(exports, module) {
     "use strict";
     var { Duplex } = __require("stream");
     var { randomFillSync } = __require("crypto");
@@ -1882,9 +1882,9 @@ var require_sender = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/event-target.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/event-target.js
 var require_event_target = __commonJS({
-  "../../../../project/node_modules/ws/lib/event-target.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/event-target.js"(exports, module) {
     "use strict";
     var { kForOnEventAttribute, kListener } = require_constants();
     var kCode = Symbol("kCode");
@@ -2111,9 +2111,9 @@ var require_event_target = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/extension.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/extension.js
 var require_extension = __commonJS({
-  "../../../../project/node_modules/ws/lib/extension.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/extension.js"(exports, module) {
     "use strict";
     var { tokenChars } = require_validation();
     function push(dest, name2, elem) {
@@ -2264,9 +2264,9 @@ var require_extension = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/websocket.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/websocket.js
 var require_websocket = __commonJS({
-  "../../../../project/node_modules/ws/lib/websocket.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/websocket.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events");
     var https = __require("https");
@@ -2274,7 +2274,7 @@ var require_websocket = __commonJS({
     var net2 = __require("net");
     var tls = __require("tls");
     var { randomBytes: randomBytes2, createHash: createHash4 } = __require("crypto");
-    var { Duplex, Readable } = __require("stream");
+    var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
     var Receiver2 = require_receiver();
@@ -3173,9 +3173,9 @@ var require_websocket = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/stream.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/stream.js
 var require_stream = __commonJS({
-  "../../../../project/node_modules/ws/lib/stream.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/stream.js"(exports, module) {
     "use strict";
     var WebSocket2 = require_websocket();
     var { Duplex } = __require("stream");
@@ -3271,9 +3271,9 @@ var require_stream = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/subprotocol.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/subprotocol.js
 var require_subprotocol = __commonJS({
-  "../../../../project/node_modules/ws/lib/subprotocol.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/subprotocol.js"(exports, module) {
     "use strict";
     var { tokenChars } = require_validation();
     function parse2(header) {
@@ -3316,9 +3316,9 @@ var require_subprotocol = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/ws/lib/websocket-server.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/websocket-server.js
 var require_websocket_server = __commonJS({
-  "../../../../project/node_modules/ws/lib/websocket-server.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/lib/websocket-server.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events");
     var http = __require("http");
@@ -3717,18 +3717,18 @@ var require_websocket_server = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/can-promise.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/can-promise.js
 var require_can_promise = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/can-promise.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/can-promise.js"(exports, module) {
     module.exports = function() {
       return typeof Promise === "function" && Promise.prototype && Promise.prototype.then;
     };
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/utils.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/utils.js
 var require_utils = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/utils.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/utils.js"(exports) {
     var toSJISFunction;
     var CODEWORDS_COUNT = [
       0,
@@ -3805,9 +3805,9 @@ var require_utils = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/error-correction-level.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/error-correction-level.js
 var require_error_correction_level = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/error-correction-level.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/error-correction-level.js"(exports) {
     exports.L = { bit: 1 };
     exports.M = { bit: 0 };
     exports.Q = { bit: 3 };
@@ -3850,9 +3850,9 @@ var require_error_correction_level = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/bit-buffer.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/bit-buffer.js
 var require_bit_buffer = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/bit-buffer.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/bit-buffer.js"(exports, module) {
     function BitBuffer() {
       this.buffer = [];
       this.length = 0;
@@ -3885,9 +3885,9 @@ var require_bit_buffer = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/bit-matrix.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/bit-matrix.js
 var require_bit_matrix = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/bit-matrix.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/bit-matrix.js"(exports, module) {
     function BitMatrix(size) {
       if (!size || size < 1) {
         throw new Error("BitMatrix size must be defined and greater than 0");
@@ -3914,9 +3914,9 @@ var require_bit_matrix = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/alignment-pattern.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/alignment-pattern.js
 var require_alignment_pattern = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/alignment-pattern.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/alignment-pattern.js"(exports) {
     var getSymbolSize = require_utils().getSymbolSize;
     exports.getRowColCoords = function getRowColCoords(version) {
       if (version === 1) return [];
@@ -3949,9 +3949,9 @@ var require_alignment_pattern = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/finder-pattern.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/finder-pattern.js
 var require_finder_pattern = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/finder-pattern.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/finder-pattern.js"(exports) {
     var getSymbolSize = require_utils().getSymbolSize;
     var FINDER_PATTERN_SIZE = 7;
     exports.getPositions = function getPositions(version) {
@@ -3968,9 +3968,9 @@ var require_finder_pattern = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/mask-pattern.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/mask-pattern.js
 var require_mask_pattern = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/mask-pattern.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/mask-pattern.js"(exports) {
     exports.Patterns = {
       PATTERN000: 0,
       PATTERN001: 1,
@@ -4110,9 +4110,9 @@ var require_mask_pattern = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/error-correction-code.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/error-correction-code.js
 var require_error_correction_code = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/error-correction-code.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/error-correction-code.js"(exports) {
     var ECLevel = require_error_correction_level();
     var EC_BLOCKS_TABLE = [
       // L  M  Q  H
@@ -4471,9 +4471,9 @@ var require_error_correction_code = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/galois-field.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/galois-field.js
 var require_galois_field = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/galois-field.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/galois-field.js"(exports) {
     var EXP_TABLE = new Uint8Array(512);
     var LOG_TABLE = new Uint8Array(256);
     (function initTables() {
@@ -4504,9 +4504,9 @@ var require_galois_field = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/polynomial.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/polynomial.js
 var require_polynomial = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/polynomial.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/polynomial.js"(exports) {
     var GF = require_galois_field();
     exports.mul = function mul(p1, p2) {
       const coeff = new Uint8Array(p1.length + p2.length - 1);
@@ -4540,9 +4540,9 @@ var require_polynomial = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/reed-solomon-encoder.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/reed-solomon-encoder.js
 var require_reed_solomon_encoder = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/reed-solomon-encoder.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/reed-solomon-encoder.js"(exports, module) {
     var Polynomial = require_polynomial();
     function ReedSolomonEncoder(degree) {
       this.genPoly = void 0;
@@ -4572,18 +4572,18 @@ var require_reed_solomon_encoder = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/version-check.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/version-check.js
 var require_version_check = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/version-check.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/version-check.js"(exports) {
     exports.isValid = function isValid(version) {
       return !isNaN(version) && version >= 1 && version <= 40;
     };
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/regex.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/regex.js
 var require_regex = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/regex.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/regex.js"(exports) {
     var numeric = "[0-9]+";
     var alphanumeric = "[A-Z $%*+\\-./:]+";
     var kanji = "(?:[u3000-u303F]|[u3040-u309F]|[u30A0-u30FF]|[uFF00-uFFEF]|[u4E00-u9FAF]|[u2605-u2606]|[u2190-u2195]|u203B|[u2010u2015u2018u2019u2025u2026u201Cu201Du2225u2260]|[u0391-u0451]|[u00A7u00A8u00B1u00B4u00D7u00F7])+";
@@ -4609,9 +4609,9 @@ var require_regex = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/mode.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/mode.js
 var require_mode = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/mode.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/mode.js"(exports) {
     var VersionCheck = require_version_check();
     var Regex = require_regex();
     exports.NUMERIC = {
@@ -4690,9 +4690,9 @@ var require_mode = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/version.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/version.js
 var require_version = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/version.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/version.js"(exports) {
     var Utils = require_utils();
     var ECCode = require_error_correction_code();
     var ECLevel = require_error_correction_level();
@@ -4785,9 +4785,9 @@ var require_version = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/format-info.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/format-info.js
 var require_format_info = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/format-info.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/format-info.js"(exports) {
     var Utils = require_utils();
     var G15 = 1 << 10 | 1 << 8 | 1 << 5 | 1 << 4 | 1 << 2 | 1 << 1 | 1 << 0;
     var G15_MASK = 1 << 14 | 1 << 12 | 1 << 10 | 1 << 4 | 1 << 1;
@@ -4803,9 +4803,9 @@ var require_format_info = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/numeric-data.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/numeric-data.js
 var require_numeric_data = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/numeric-data.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/numeric-data.js"(exports, module) {
     var Mode = require_mode();
     function NumericData(data) {
       this.mode = Mode.NUMERIC;
@@ -4838,9 +4838,9 @@ var require_numeric_data = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/alphanumeric-data.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/alphanumeric-data.js
 var require_alphanumeric_data = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/alphanumeric-data.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/alphanumeric-data.js"(exports, module) {
     var Mode = require_mode();
     var ALPHA_NUM_CHARS = [
       "0",
@@ -4917,9 +4917,9 @@ var require_alphanumeric_data = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/byte-data.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/byte-data.js
 var require_byte_data = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/byte-data.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/byte-data.js"(exports, module) {
     var Mode = require_mode();
     function ByteData(data) {
       this.mode = Mode.BYTE;
@@ -4947,9 +4947,9 @@ var require_byte_data = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/kanji-data.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/kanji-data.js
 var require_kanji_data = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/kanji-data.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/kanji-data.js"(exports, module) {
     var Mode = require_mode();
     var Utils = require_utils();
     function KanjiData(data) {
@@ -4986,9 +4986,9 @@ var require_kanji_data = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/dijkstrajs/dijkstra.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/dijkstrajs/dijkstra.js
 var require_dijkstra = __commonJS({
-  "../../../../project/node_modules/dijkstrajs/dijkstra.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/dijkstrajs/dijkstra.js"(exports, module) {
     "use strict";
     var dijkstra = {
       single_source_shortest_paths: function(graph, s, d) {
@@ -5087,9 +5087,9 @@ var require_dijkstra = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/segments.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/segments.js
 var require_segments = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/segments.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/segments.js"(exports) {
     var Mode = require_mode();
     var NumericData = require_numeric_data();
     var AlphanumericData = require_alphanumeric_data();
@@ -5273,9 +5273,9 @@ var require_segments = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/core/qrcode.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/qrcode.js
 var require_qrcode = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/core/qrcode.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/core/qrcode.js"(exports) {
     var Utils = require_utils();
     var ECLevel = require_error_correction_level();
     var BitBuffer = require_bit_buffer();
@@ -5534,9 +5534,9 @@ var require_qrcode = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/chunkstream.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/chunkstream.js
 var require_chunkstream = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/chunkstream.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/chunkstream.js"(exports, module) {
     "use strict";
     var util = __require("util");
     var Stream = __require("stream");
@@ -5672,9 +5672,9 @@ var require_chunkstream = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/interlace.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/interlace.js
 var require_interlace = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/interlace.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/interlace.js"(exports) {
     "use strict";
     var imagePasses = [
       {
@@ -5755,9 +5755,9 @@ var require_interlace = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/paeth-predictor.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/paeth-predictor.js
 var require_paeth_predictor = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/paeth-predictor.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/paeth-predictor.js"(exports, module) {
     "use strict";
     module.exports = function paethPredictor(left, above, upLeft) {
       let paeth = left + above - upLeft;
@@ -5775,9 +5775,9 @@ var require_paeth_predictor = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/filter-parse.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/filter-parse.js
 var require_filter_parse = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/filter-parse.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/filter-parse.js"(exports, module) {
     "use strict";
     var interlaceUtils = require_interlace();
     var paethPredictor = require_paeth_predictor();
@@ -5916,9 +5916,9 @@ var require_filter_parse = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/filter-parse-async.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/filter-parse-async.js
 var require_filter_parse_async = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/filter-parse-async.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/filter-parse-async.js"(exports, module) {
     "use strict";
     var util = __require("util");
     var ChunkStream = require_chunkstream();
@@ -5942,9 +5942,9 @@ var require_filter_parse_async = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/constants.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/constants.js
 var require_constants2 = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/constants.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/constants.js"(exports, module) {
     "use strict";
     module.exports = {
       PNG_SIGNATURE: [137, 80, 78, 71, 13, 10, 26, 10],
@@ -5977,9 +5977,9 @@ var require_constants2 = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/crc.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/crc.js
 var require_crc = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/crc.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/crc.js"(exports, module) {
     "use strict";
     var crcTable = [];
     (function() {
@@ -6017,9 +6017,9 @@ var require_crc = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/parser.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/parser.js
 var require_parser = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/parser.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/parser.js"(exports, module) {
     "use strict";
     var constants = require_constants2();
     var CrcCalculator = require_crc();
@@ -6238,9 +6238,9 @@ var require_parser = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/bitmapper.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/bitmapper.js
 var require_bitmapper = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/bitmapper.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/bitmapper.js"(exports) {
     "use strict";
     var interlaceUtils = require_interlace();
     var pixelBppMapper = [
@@ -6486,9 +6486,9 @@ var require_bitmapper = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/format-normaliser.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/format-normaliser.js
 var require_format_normaliser = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/format-normaliser.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/format-normaliser.js"(exports, module) {
     "use strict";
     function dePalette(indata, outdata, width, height, palette) {
       let pxPos = 0;
@@ -6567,9 +6567,9 @@ var require_format_normaliser = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/parser-async.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/parser-async.js
 var require_parser_async = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/parser-async.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/parser-async.js"(exports, module) {
     "use strict";
     var util = __require("util");
     var zlib = __require("zlib");
@@ -6693,9 +6693,9 @@ var require_parser_async = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/bitpacker.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/bitpacker.js
 var require_bitpacker = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/bitpacker.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/bitpacker.js"(exports, module) {
     "use strict";
     var constants = require_constants2();
     module.exports = function(dataIn, width, height, options) {
@@ -6843,9 +6843,9 @@ var require_bitpacker = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/filter-pack.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/filter-pack.js
 var require_filter_pack = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/filter-pack.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/filter-pack.js"(exports, module) {
     "use strict";
     var paethPredictor = require_paeth_predictor();
     function filterNone(pxData, pxPos, byteWidth, rawData, rawPos) {
@@ -6985,9 +6985,9 @@ var require_filter_pack = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/packer.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/packer.js
 var require_packer = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/packer.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/packer.js"(exports, module) {
     "use strict";
     var constants = require_constants2();
     var CrcStream = require_crc();
@@ -7085,9 +7085,9 @@ var require_packer = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/packer-async.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/packer-async.js
 var require_packer_async = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/packer-async.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/packer-async.js"(exports, module) {
     "use strict";
     var util = __require("util");
     var Stream = __require("stream");
@@ -7127,9 +7127,9 @@ var require_packer_async = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/sync-inflate.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/sync-inflate.js
 var require_sync_inflate = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/sync-inflate.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/sync-inflate.js"(exports, module) {
     "use strict";
     var assert = __require("assert").ok;
     var zlib = __require("zlib");
@@ -7264,9 +7264,9 @@ var require_sync_inflate = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/sync-reader.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/sync-reader.js
 var require_sync_reader = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/sync-reader.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/sync-reader.js"(exports, module) {
     "use strict";
     var SyncReader = module.exports = function(buffer) {
       this._buffer = buffer;
@@ -7302,9 +7302,9 @@ var require_sync_reader = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/filter-parse-sync.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/filter-parse-sync.js
 var require_filter_parse_sync = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/filter-parse-sync.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/filter-parse-sync.js"(exports) {
     "use strict";
     var SyncReader = require_sync_reader();
     var Filter = require_filter_parse();
@@ -7326,9 +7326,9 @@ var require_filter_parse_sync = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/parser-sync.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/parser-sync.js
 var require_parser_sync = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/parser-sync.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/parser-sync.js"(exports, module) {
     "use strict";
     var hasSyncZlib = true;
     var zlib = __require("zlib");
@@ -7417,9 +7417,9 @@ var require_parser_sync = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/packer-sync.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/packer-sync.js
 var require_packer_sync = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/packer-sync.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/packer-sync.js"(exports, module) {
     "use strict";
     var hasSyncZlib = true;
     var zlib = __require("zlib");
@@ -7462,9 +7462,9 @@ var require_packer_sync = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/png-sync.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/png-sync.js
 var require_png_sync = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/png-sync.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/png-sync.js"(exports) {
     "use strict";
     var parse2 = require_parser_sync();
     var pack = require_packer_sync();
@@ -7477,9 +7477,9 @@ var require_png_sync = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/pngjs/lib/png.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/png.js
 var require_png = __commonJS({
-  "../../../../project/node_modules/pngjs/lib/png.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/pngjs/lib/png.js"(exports) {
     "use strict";
     var util = __require("util");
     var Stream = __require("stream");
@@ -7614,9 +7614,9 @@ var require_png = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/utils.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/utils.js
 var require_utils2 = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/utils.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/utils.js"(exports) {
     function hex2rgba(hex) {
       if (typeof hex === "number") {
         hex = hex.toString();
@@ -7694,9 +7694,9 @@ var require_utils2 = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/png.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/png.js
 var require_png2 = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/png.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/png.js"(exports) {
     var fs = __require("fs");
     var PNG = require_png().PNG;
     var Utils = require_utils2();
@@ -7761,9 +7761,9 @@ var require_png2 = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/utf8.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/utf8.js
 var require_utf8 = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/utf8.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/utf8.js"(exports) {
     var Utils = require_utils2();
     var BLOCK_CHAR = {
       WW: " ",
@@ -7823,9 +7823,9 @@ var require_utf8 = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/terminal/terminal.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/terminal/terminal.js
 var require_terminal = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/terminal/terminal.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/terminal/terminal.js"(exports) {
     exports.render = function(qrData, options, cb) {
       const size = qrData.modules.size;
       const data = qrData.modules.data;
@@ -7851,9 +7851,9 @@ var require_terminal = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/terminal/terminal-small.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/terminal/terminal-small.js
 var require_terminal_small = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/terminal/terminal-small.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/terminal/terminal-small.js"(exports) {
     var backgroundWhite = "\x1B[47m";
     var backgroundBlack = "\x1B[40m";
     var foregroundWhite = "\x1B[37m";
@@ -7910,9 +7910,9 @@ var require_terminal_small = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/terminal.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/terminal.js
 var require_terminal2 = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/terminal.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/terminal.js"(exports) {
     var big = require_terminal();
     var small = require_terminal_small();
     exports.render = function(qrData, options, cb) {
@@ -7924,9 +7924,9 @@ var require_terminal2 = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/svg-tag.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/svg-tag.js
 var require_svg_tag = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/svg-tag.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/svg-tag.js"(exports) {
     var Utils = require_utils2();
     function getColorAttrib(color, attrib) {
       const alpha = color.a / 255;
@@ -7982,9 +7982,9 @@ var require_svg_tag = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/svg.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/svg.js
 var require_svg = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/svg.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
     exports.renderToFile = function renderToFile(path, qrData, options, cb) {
@@ -8000,9 +8000,9 @@ var require_svg = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/renderer/canvas.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/canvas.js
 var require_canvas = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/renderer/canvas.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/renderer/canvas.js"(exports) {
     var Utils = require_utils2();
     function clearCanvas(ctx, canvas, size) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -8053,9 +8053,9 @@ var require_canvas = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/browser.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/browser.js
 var require_browser = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/browser.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/browser.js"(exports) {
     var canPromise = require_can_promise();
     var QRCode2 = require_qrcode();
     var CanvasRenderer = require_canvas();
@@ -8123,9 +8123,9 @@ var require_browser = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/server.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/server.js
 var require_server = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/server.js"(exports) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/server.js"(exports) {
     var canPromise = require_can_promise();
     var QRCode2 = require_qrcode();
     var PngRenderer = require_png2();
@@ -8243,9 +8243,9 @@ var require_server = __commonJS({
   }
 });
 
-// ../../../../project/node_modules/qrcode/lib/index.js
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/index.js
 var require_lib = __commonJS({
-  "../../../../project/node_modules/qrcode/lib/index.js"(exports, module) {
+  "../../../dsh-lists-Lc7zgQrI/project/node_modules/qrcode/lib/index.js"(exports, module) {
     module.exports = require_server();
   }
 });
@@ -8389,8 +8389,9 @@ function createNativeTarget(ctx, { roster, preferences, host, port }) {
 
 // src/native-source.mjs
 import { Agent, request } from "node:http";
+import { Readable, Transform } from "node:stream";
 
-// ../../../../project/node_modules/ws/wrapper.mjs
+// ../../../dsh-lists-Lc7zgQrI/project/node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
 var import_extension = __toESM(require_extension(), 1);
 var import_permessage_deflate = __toESM(require_permessage_deflate(), 1);
@@ -8420,9 +8421,13 @@ function nativeRoute(roster, url) {
   if (path.includes("//") || /[\\\x00-\x1f%]/.test(path) || path.split("/").some((s) => s === "." || s === "..") || /^\/(?:__relay|_|dsh-native|dsh-relay)(\/|$)/i.test(path) && path !== "/dsh-relay/relay.session") return null;
   return { peer, path: m[2] + (m[3] || "") };
 }
-function nativeHeaders(original, upgrade) {
+function nativeHeaders(original, upgrade, path = "", method = "") {
   const headers = { host: "127.0.0.1" };
   const allowed = ["accept", "accept-language", "content-type", "content-length", "range", "if-range", "user-agent"];
+  const asset = path.startsWith("/plugins/??") || /^\/(?:plugins|assets)\/[^?]+\.(?:js|mjs|css)(?:\?|$)/.test(path);
+  if (!upgrade && method === "GET" && asset && original.range === void 0 && original["accept-encoding"]?.split(",").some((s) => s.trim().toLowerCase() === "gzip")) {
+    headers["accept-encoding"] = "gzip";
+  }
   if (upgrade) {
     headers.upgrade = "websocket";
     headers.connection = "Upgrade";
@@ -8437,6 +8442,34 @@ function responseHeaders(original) {
     if (original[name2] !== void 0) headers[name2] = original[name2];
   }
   return headers;
+}
+function legacyDesktopPage(version, method, status, headers) {
+  if (!["0.8.0-rc.9", "0.8.0-rc.10", "0.9.0"].includes(version) || method !== "GET" || status !== 200 || headers["content-encoding"] || headers["content-range"] || headers["content-disposition"] || !/^text\/html(?:;\s*charset=utf-8)?$/i.test(headers["content-type"] || "")) return;
+  delete headers["content-length"];
+  const prefix = Buffer.allocUnsafe(1024);
+  let used = 0, done = false;
+  return new Transform({
+    transform(chunk, _, cb) {
+      if (done) return cb(null, chunk);
+      const n = chunk.copy(prefix, used);
+      used += n;
+      const start = prefix.toString("latin1", 0, used);
+      const match = /^\s*<!doctype html>\s*<html(?:\s[^<>]*)?>\s*<head>\s*(?:<base\s[^<>]*>\s*)?(?:<meta\s+charset=[^<>]*>\s*)?(?=<script[\s>])/i.exec(start);
+      if (!match && used < prefix.length) return cb();
+      done = true;
+      if (match) {
+        const pos = match[0].length;
+        this.push(prefix.subarray(0, pos));
+        this.push("<script>(" + nativeBrowser.toString() + ")(window,true);</script>");
+        this.push(prefix.subarray(pos, used));
+      } else this.push(prefix.subarray(0, used));
+      cb(null, chunk.subarray(n));
+    },
+    flush(cb) {
+      if (!done) this.push(prefix.subarray(0, used));
+      cb();
+    }
+  });
 }
 function tunnelAgent(open, peer) {
   const agent = new Agent({ keepAlive: true, maxSockets: 8, maxFreeSockets: 3, timeout: 3e4 });
@@ -8479,7 +8512,10 @@ function tunnelAgent(open, peer) {
       let timeout;
       stream.setTimeout = (ms, cb) => {
         clearTimeout(timeout);
-        if (cb) stream.once("timeout", cb);
+        if (cb) {
+          if (ms > 0) stream.once("timeout", cb);
+          else stream.removeListener("timeout", cb);
+        }
         if (ms > 0) {
           timeout = setTimeout(() => stream.emit("timeout"), ms);
           timeout.unref?.();
@@ -8498,63 +8534,219 @@ function tunnelAgent(open, peer) {
     for (const ws of live) ws.terminate();
   } };
 }
-function installNativeRoutes(web, { roster, open, owns }) {
+function moduleGet(req, path) {
+  const h = req.headers;
+  if (req.method !== "GET" || path.length > 3072 || h.range !== void 0 || h["transfer-encoding"] || h["content-length"] && h["content-length"] !== "0" || /no-store/i.test(h["cache-control"] || "") || Object.keys(h).some((k) => k.startsWith("if-"))) return false;
+  if (/^\/plugins\/(?:@[\w.-]+\/)?[\w.-]+\/client\.(?!node\.)[A-Za-z0-9][\w.-]*\.js\?rev=[a-f0-9]{12}$/.test(path)) return true;
+  const combo = /^\/plugins\/\?\?([^?&]+)&rev=[a-f0-9]{12}$/.exec(path);
+  return !!combo && combo[1].split(",").every((s) => /^(?:@[\w.-]+\/)?[\w.-]+\/client\.js$/.test(s));
+}
+function immutableModule(h) {
+  return /^(?:text|application)\/javascript(?:;\s*charset=utf-8)?$/i.test(h["content-type"] || "") && /^public,\s*max-age=31536000,\s*immutable$/i.test(h["cache-control"] || "") && (!h.vary || /^accept-encoding$/i.test(h.vary)) && !["set-cookie", "content-disposition", "content-range", "trailer"].some((k) => k in h);
+}
+function moduleStore() {
+  const items = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new WeakMap();
+  let serial = 0, bytes = 0;
+  function drop(item) {
+    if (items.get(item.key) !== item) return;
+    items.delete(item.key);
+    bytes -= item.size;
+    clearTimeout(item.timer);
+    item.chunks.length = 0;
+  }
+  function clear(agent) {
+    for (const item of items.values()) if (!agent || item.agent === agent) drop(item);
+  }
+  function key(peer, opts) {
+    if (!peer.signal?.addEventListener) return;
+    let owner = owners.get(peer);
+    if (!owner) {
+      owner = ++serial;
+      owners.set(peer, owner);
+      peer.signal.addEventListener("abort", () => {
+        for (const item of items.values()) if (item.owner === owner) drop(item);
+      }, { once: true });
+    }
+    return JSON.stringify([owner, opts.source, opts.target, opts.targetVersion, opts.path, opts.headers["accept-encoding"]]);
+  }
+  function collect(id2, peer, opts, reply) {
+    const headers = reply.headers;
+    const encoding = headers["content-encoding"];
+    if (!id2 || peer.signal.aborted || items.has(id2) || reply.statusCode !== 200 || !immutableModule(headers) || encoding !== void 0 && (encoding !== "gzip" || opts.headers["accept-encoding"] !== "gzip")) return;
+    if (items.size >= 64) drop(items.values().next().value);
+    const item = { key: id2, agent: opts.agent, owner: owners.get(peer), chunks: [], size: 0, encoding, type: headers["content-type"] };
+    items.set(id2, item);
+    item.timer = setTimeout(() => drop(item), 6e4);
+    item.timer.unref?.();
+    reply.on("data", (chunk) => {
+      if (items.get(id2) !== item) return;
+      if (item.size + chunk.length > 8 * 1024 * 1024 || bytes + chunk.length > 24 * 1024 * 1024 || item.chunks.length >= 2048) return drop(item);
+      item.chunks.push(Buffer.from(chunk));
+      item.size += chunk.length;
+      bytes += chunk.length;
+    });
+    reply.once("end", () => {
+      if (!reply.complete || !item.size || Object.keys(reply.trailers).length) return drop(item);
+      item.ready = true;
+    });
+    reply.once("close", () => {
+      if (!item.ready) drop(item);
+    });
+  }
+  return { key, collect, clear, drop, find(id2, opts) {
+    const item = items.get(id2);
+    if (item?.ready && item.agent === opts.agent) return item;
+  } };
+}
+function nativeResponseOpen(res) {
+  return !res.headersSent && !res.writableEnded && !res.destroyed && !res.closed;
+}
+function installNativeRoutes(web, { roster, open, owns, log }) {
   const routes = /* @__PURE__ */ new Map();
+  const scripts = moduleStore();
+  const lastWarning = /* @__PURE__ */ new Map();
+  function warn(stage, status) {
+    const now = Date.now();
+    if (lastWarning.has(stage) && now - lastWarning.get(stage) < 1e4) return;
+    lastWarning.set(stage, now);
+    log?.warn?.("DSH native view " + stage + " failed (" + status + ")");
+  }
   const authorized = (req, peer) => peer?.principal?.kind === "owner" && !peer.signal?.aborted && !owns(peer) && !["cross-site", "same-site"].includes(req.headers["sec-fetch-site"]);
+  function begin(res, status, headers) {
+    if (!nativeResponseOpen(res)) return false;
+    try {
+      res.writeHead(status, headers);
+      return true;
+    } catch {
+      warn("headers", status);
+      res.destroy();
+      return false;
+    }
+  }
+  function respond(res, code) {
+    if (begin(res, code, { "cache-control": "no-store" })) res.end();
+  }
   function prepare(req, peer, upgrade2) {
     if (!authorized(req, peer)) return;
-    const route = nativeRoute(roster(), req.url);
+    const active = roster();
+    const route = nativeRoute(active, req.url);
     if (!route || !["GET", "POST", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS"].includes(req.method)) return;
     const mounted = routes.get(route.peer.instance);
-    if (!mounted || mounted.id !== route.peer.id || upgrade2 && route.path.split("?")[0] !== mux) return;
+    if (!mounted || mounted.source !== active.instance || mounted.id !== route.peer.id || upgrade2 && route.path.split("?")[0] !== mux) return;
     return {
       host: "127.0.0.1",
       port: 80,
       agent: mounted.agent,
       path: route.path === "/" ? "/index.html" : route.path,
       method: req.method,
-      headers: nativeHeaders(req.headers, upgrade2)
+      source: active.instance,
+      target: route.peer.instance,
+      targetVersion: route.peer.version,
+      headers: nativeHeaders(req.headers, upgrade2, route.path, req.method)
     };
   }
   function handle(req, res, peer) {
-    let answered = false, streaming;
-    const ended = () => res.destroyed || res.closed || res.writableEnded;
-    const canReply = () => !answered && !ended() && !res.headersSent;
-    function begin(status, headers) {
-      if (!canReply()) return false;
-      answered = true;
-      try {
-        res.writeHead(status, headers);
-        return true;
-      } catch {
-        res.destroy();
-        return false;
-      }
-    }
-    function respond(code) {
-      if (begin(code, { "cache-control": "no-store" })) res.end();
-    }
     const opts = prepare(req, peer, false);
-    if (!opts) return respond(403);
-    const upstream = request(opts, (reply) => {
+    if (!opts) {
+      warn("route", 403);
+      return respond(res, 403);
+    }
+    const id2 = moduleGet(req, opts.path) && scripts.key(peer, opts);
+    const hit = id2 && scripts.find(id2, opts);
+    if (!hit) return forward(req, res, peer, opts, id2);
+    let settled = false;
+    function fallback() {
+      scripts.drop(hit);
+      if (!nativeResponseOpen(res)) return;
+      const fresh = prepare(req, peer, false);
+      if (!fresh || fresh.agent !== opts.agent) return respond(res, 403);
+      forward(req, res, peer, fresh, id2);
+    }
+    const probe = request({ ...opts, method: "HEAD" }, (reply) => {
       reply.on("error", () => {
-        if (streaming === reply && !ended()) res.destroy();
       });
-      if (!canReply()) return reply.destroy();
+      reply.resume();
+      if (settled || !nativeResponseOpen(res)) return;
+      settled = true;
       const status = reply.statusCode || 502;
-      if (status >= 300 && status < 400) {
-        reply.resume();
-        return respond(502);
+      const fresh = prepare(req, peer, false);
+      if (!fresh || fresh.agent !== opts.agent) return respond(res, 403);
+      if (status === 200 && fresh.targetVersion === opts.targetVersion && immutableModule(reply.headers) && hit.type === reply.headers["content-type"] && scripts.find(id2, fresh) === hit) {
+        const headers = responseHeaders(reply.headers);
+        headers["content-length"] = String(hit.size);
+        delete headers["content-encoding"];
+        if (hit.encoding) headers["content-encoding"] = hit.encoding;
+        if (!begin(res, 200, headers)) return;
+        return Readable.from(hit.chunks.slice(), { objectMode: false }).pipe(res);
       }
-      if (!begin(status, responseHeaders(reply.headers))) return reply.destroy();
-      streaming = reply;
+      if (status === 401 || status === 403) {
+        scripts.clear(opts.agent);
+        return respond(res, status);
+      }
+      fallback();
+    });
+    probe.on("error", () => {
+      if (settled) return;
+      settled = true;
+      fallback();
+    });
+    function stopProbe() {
+      if (settled) return;
+      settled = true;
+      probe.destroy();
+    }
+    res.once("close", stopProbe);
+    req.on("error", () => {
+      if (settled) return;
+      stopProbe();
+      if (nativeResponseOpen(res)) res.destroy();
+    });
+    req.resume();
+    probe.end();
+  }
+  function forward(req, res, peer, opts, id2) {
+    const stage = /^\/(?:index\.html)?(?:\?|$)/.test(opts.path) ? "page" : "resource";
+    let forwarding = false;
+    const upstream = request(opts, (reply) => {
+      if (!nativeResponseOpen(res)) {
+        reply.on("error", () => {
+        });
+        reply.destroy();
+        return;
+      }
+      const status = reply.statusCode || 502;
+      if (status === 401 || status === 403) scripts.clear(opts.agent);
+      if (status >= 300 && status < 400) {
+        warn(stage, status);
+        reply.on("error", () => {
+        });
+        reply.resume();
+        return respond(res, 502);
+      }
+      if (status >= 500 || status >= 400 && (stage === "page" || status === 403 || status === 401)) warn(stage, status);
+      const headers = responseHeaders(reply.headers);
+      const prelude = stage === "page" && legacyDesktopPage(opts.targetVersion, opts.method, status, headers);
+      reply.on("error", () => {
+        if (forwarding && !res.writableEnded) res.destroy();
+      });
+      if (!begin(res, status, headers)) {
+        if (prelude) prelude.destroy();
+        reply.destroy();
+        return;
+      }
+      forwarding = true;
       res.once("close", () => reply.destroy());
-      reply.pipe(res);
+      if (id2 && prepare(req, peer, false)?.agent === opts.agent) scripts.collect(id2, peer, opts, reply);
+      if (prelude) {
+        prelude.on("error", () => res.destroy());
+        reply.pipe(prelude).pipe(res);
+      } else reply.pipe(res);
     });
     upstream.on("error", () => {
-      if (ended()) return;
-      if (streaming) res.destroy();
-      else respond(502);
+      if (res.destroyed || res.writableEnded) return;
+      warn(stage, 502);
+      if (forwarding) res.destroy();
+      else respond(res, 502);
     });
     res.once("close", () => {
       if (!res.writableEnded) upstream.destroy();
@@ -8565,6 +8757,7 @@ function installNativeRoutes(web, { roster, open, owns }) {
   function upgrade(req, socket, head, peer) {
     const opts = prepare(req, peer, true);
     if (!opts || req.headers.upgrade?.toLowerCase() !== "websocket") {
+      warn("upgrade", 403);
       socket.destroy();
       return;
     }
@@ -8575,8 +8768,12 @@ function installNativeRoutes(web, { roster, open, owns }) {
     };
     socket.once("close", stop);
     socket.on("error", stop);
-    upstream.on("error", stop);
+    upstream.on("error", () => {
+      if (!socket.destroyed) warn("channel", 502);
+      stop();
+    });
     upstream.once("response", (res) => {
+      warn("channel", res.statusCode || 502);
       res.destroy();
       stop();
     });
@@ -8604,6 +8801,7 @@ function installNativeRoutes(web, { roster, open, owns }) {
     const r = roster();
     for (const [key, item] of routes) {
       if (item.source === r?.instance && r.peers.some((p) => eligible(p) && p.id === item.id && p.instance === key)) continue;
+      scripts.clear(item.agent);
       routes.delete(key);
       item.unregister();
       item.dispose();
@@ -8615,6 +8813,7 @@ function installNativeRoutes(web, { roster, open, owns }) {
     }
   }
   return { recheck, close() {
+    scripts.clear();
     off();
     for (const item of routes.values()) {
       item.unregister();
@@ -8623,12 +8822,27 @@ function installNativeRoutes(web, { roster, open, owns }) {
     routes.clear();
   } };
 }
-function nativeBrowser(win) {
+function nativeBrowser(win, streamOnly = false) {
   const { pathname: base, origin, href } = win.location;
   if (!/^\/dsh-native\/[a-f0-9]{32}\/$/.test(base)) return;
+  const desktop = origin === "dsh-app://app";
+  if (desktop && !win.__DSH_TRANSPORT__ && win.location.hash === "#dsh-relay-native=1" && win.parent !== win && win.parent === win.top) {
+    try {
+      const parent = win.parent;
+      const transport = parent.__DSH_TRANSPORT__;
+      if (parent.location.origin === origin && ["/", "/index.html"].includes(parent.location.pathname) && transport?.ownsHost === true && typeof transport.streamBaseUrl === "string") {
+        const host = new URL(transport.streamBaseUrl);
+        if (host.hostname === "127.0.0.1" && /^https?:$/.test(host.protocol) && host.port && host.origin === transport.streamBaseUrl) {
+          win.__DSH_TRANSPORT__ = { streamBaseUrl: host.origin + base };
+        }
+      }
+    } catch {
+    }
+  }
+  if (streamOnly) return;
   const scoped = (input) => {
     const url = new URL(input, href);
-    if (url.origin !== origin || !/^https?:$/.test(url.protocol) || url.pathname.startsWith(base)) return;
+    if (url.origin !== origin || !desktop && !/^https?:$/.test(url.protocol) || url.pathname.startsWith(base)) return;
     url.pathname = base + url.pathname.slice(1);
     return url.href;
   };
@@ -9340,7 +9554,7 @@ function backoffMs(attempt, cap) {
 function tokenEqualStr(a, b) {
   return a === b;
 }
-var SESSION_OPS = /* @__PURE__ */ new Set(["catalog", "list", "create", "read", "send", "cancel"]);
+var SESSION_OPS = /* @__PURE__ */ new Set(["catalog", "list", "create", "read", "send", "cancel", "organize"]);
 var validVersion = (value) => typeof value === "string" && value.length <= 64 && /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(value);
 var sessionError = (code) => Object.assign(new Error(code), { code });
 var instanceId = (value) => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
@@ -10729,8 +10943,8 @@ function createInbox({ preferences, updater, roster }) {
 
 // src/session-access.mjs
 import { createHash as createHash3 } from "node:crypto";
-var writes = /* @__PURE__ */ new Set(["create", "send", "cancel"]);
-var actions = /* @__PURE__ */ new Set(["catalog", "list", "create", "read", "send", "cancel"]);
+var writes = /* @__PURE__ */ new Set(["create", "send", "cancel", "organize"]);
+var actions = /* @__PURE__ */ new Set(["catalog", "list", "read", ...writes]);
 var fail2 = (code) => {
   throw Object.assign(new Error(code), { code });
 };
@@ -10764,15 +10978,28 @@ function command(p) {
   const cmd = { op: p.op };
   if (p.op === "list" && p.all === true && p.page === true) cmd.all = true;
   else if (p.op !== "catalog") cmd.workspaceId = id(p.workspaceId);
-  if (["read", "send", "cancel"].includes(p.op)) cmd.sessionId = id(p.sessionId);
+  if (["read", "send", "cancel", "organize"].includes(p.op)) cmd.sessionId = id(p.sessionId);
+  if (p.op === "organize") {
+    if (!["archive", "restore", "pin", "unpin", "rename", "fork", "read", "unread"].includes(p.action)) fail2("INVALID");
+    cmd.action = p.action;
+    if (p.action === "read") {
+      if (!Number.isSafeInteger(p.throughTurn) || p.throughTurn < 0) fail2("INVALID");
+      cmd.throughTurn = p.throughTurn;
+    }
+    if (p.action === "rename") {
+      cmd.title = id(p.title).trim();
+      if (cmd.title.length > 160) fail2("INVALID");
+    }
+  }
   if (p.op === "list" && p.page === true) {
     cmd.page = true;
+    if (p.filter === "all" || p.filter === "archived") cmd.filter = p.filter;
     if (p.after != null && p.after !== "") cmd.after = id(p.after);
   }
   if (writes.has(p.op)) {
     if (!/^[a-zA-Z0-9_-]{16,80}$/.test(id(p.requestId))) fail2("INVALID");
     cmd.requestId = p.requestId;
-    if (p.op !== "cancel") {
+    if (p.op === "create" || p.op === "send") {
       if (typeof p.text !== "string" || !p.text.trim()) fail2("INVALID_TEXT");
       if (Buffer.byteLength(p.text) > 12288) fail2("TOO_LARGE");
       cmd.text = p.text;
@@ -10866,10 +11093,13 @@ function createSessionAccess({ service, host, preferences, updater }) {
     };
     async function dispatch() {
       const { op, workspaceId, sessionId, text } = cmd;
+      const native = () => g === local || roster().peers.some((p) => p.id === g.from && p.instance === g.instance && p.native === true);
+      if ((op === "organize" || cmd.filter) && !native()) fail2("DENIED");
+      const options = op === "list" && cmd.page && native() ? { metadata: true, ...cmd.filter ? { filter: cmd.filter } : {} } : {};
       const authorized = () => {
         try {
           check(g, h);
-          return true;
+          return op !== "organize" || native();
         } catch {
           return false;
         }
@@ -10879,15 +11109,15 @@ function createSessionAccess({ service, host, preferences, updater }) {
       if (op === "catalog") return { workspaces: spaces, all: true };
       if (op === "list" && cmd.all) {
         const registered = new Set(spaces.map((w) => w.id));
-        const rows = await h.list({});
+        const rows = await h.list(options);
         check(g, h);
-        const ordered = rows.filter((row) => registered.has(row.workspaceId)).sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        const ordered = rows.filter((row) => registered.has(row.workspaceId)).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (a.pinRank ?? 0) - (b.pinRank ?? 0) || b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
         return sessionPage(ordered, cmd.after);
       }
       if (!spaces.some((w) => w.id === workspaceId)) fail2("DENIED");
       switch (op) {
         case "list": {
-          const rows = (await h.list({ workspaceId })).filter((s) => s.workspaceId === workspaceId);
+          const rows = (await h.list({ workspaceId, ...options })).filter((s) => s.workspaceId === workspaceId);
           return cmd.page ? sessionPage(rows, cmd.after) : rows;
         }
         case "create": {
@@ -10907,6 +11137,16 @@ function createSessionAccess({ service, host, preferences, updater }) {
           return h.send({ workspaceId, sessionId, text, authorized, onDispatch });
         case "cancel":
           return h.cancel({ workspaceId, sessionId, authorized, onDispatch });
+        case "organize":
+          return h.organize({
+            workspaceId,
+            sessionId,
+            action: cmd.action,
+            title: cmd.title,
+            throughTurn: cmd.throughTurn,
+            authorized,
+            onDispatch
+          });
         default:
           fail2("INVALID");
       }
@@ -10949,6 +11189,13 @@ function createSessionAccess({ service, host, preferences, updater }) {
     }
   }
   async function call(p) {
+    if (p?.op === "checkUpdate" || p?.op === "installUpdate") {
+      if (p.target !== void 0 || p.instance !== void 0 || p.op === "installUpdate" && (p.confirm !== true || typeof p.expectedVersion !== "string")) fail2("DENIED");
+      if (!updater?.settings) fail2("UNAVAILABLE");
+      const live = service.sessionPeers?.();
+      const versions = (live?.peers || []).filter((peer2) => peer2.id !== live.self && permitted(live, peer2)).map((peer2) => peer2.version);
+      return updater.settings(versions, p.op === "installUpdate" ? p.expectedVersion : void 0);
+    }
     if (p?.op === "devices") return devices();
     const r = roster();
     if (["inbox", "acceptUpdate", "decline", "autoUpdate", "dismissUpdate"].includes(p?.op)) return inbox.owner(r, p);
@@ -10991,7 +11238,7 @@ function createSessionAccess({ service, host, preferences, updater }) {
       if (instance !== r.instance) fail2("OFFLINE");
       if (p.op === "localList") {
         const after = p.after == null || p.after === "" ? void 0 : id(p.after);
-        return execute(local, { op: "list", page: true, all: true, after });
+        return execute(local, command({ op: "list", page: true, all: true, after, filter: p.filter }));
       }
       return execute(local, command(p));
     }
@@ -10999,6 +11246,7 @@ function createSessionAccess({ service, host, preferences, updater }) {
     if (!connected()) fail2("OFFLINE");
     const peer = r.peers.find((x) => x.id === target && x.instance === instance);
     if (!peer.mutual) fail2("DENIED");
+    if ((p.op === "organize" || p.filter) && !peer.native) fail2("DENIED");
     if (p.op === "updateNotice") {
       if (!peer.maintenance) fail2("UNAVAILABLE");
       const reply2 = await service.requestSession({ id: target, instance, body: { op: p.op } });
@@ -11070,8 +11318,8 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
   const spec = release?.spec;
   const unsupported = Object.freeze({ state: "unsupported" });
   let running = false;
-  async function check(manager) {
-    const next = parse(version), current = parse(currentVersion);
+  async function check(manager, version2) {
+    const next = parse(version2), current = parse(currentVersion);
     if (!next || !current || typeof manager?.listBundles !== "function" || typeof manager.updateBundle !== "function") return unsupported;
     if (!newer(next, current)) return { state: "current", version: currentVersion };
     const rows = await manager.listBundles({ names: [name2] });
@@ -11082,39 +11330,89 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
     } else if (bundle.update === "git") {
       if (!gitOrigin(spec) || gitOrigin(spec) !== gitOrigin(bundle.source) || bundle.source === spec) return unsupported;
     } else return unsupported;
-    return { state: "available", version };
+    return { state: "available", version: version2 };
   }
-  async function execute(apply2) {
+  async function execute(apply2, version2, registry) {
     if (running) return { state: "busy" };
     if (apply2) running = true;
     try {
       const manager = ctx.get?.("pluginManager") ?? ctx.pluginManager;
-      const status = await check(manager);
+      const status = await check(manager, version2);
       if (status.state !== "available") return status;
-      if (!await idle(ctx)) return { state: "busy", version };
+      if (!await idle(ctx)) return { state: "busy", version: version2 };
       if (!apply2) return status;
-      const receipt = await manager.updateBundle(name2, version, {
+      const receipt = await manager.updateBundle(name2, version2, {
         requestId: randomUUID2(),
-        ...spec === void 0 ? {} : { spec }
+        ...spec === void 0 ? {} : { spec },
+        ...registry === void 0 ? {} : { registry }
       });
       const result = receipt?.result;
-      if (receipt?.from !== currentVersion || receipt.to !== version || receipt.step !== "install" || receipt.restore || result?.changed !== true || result.error || result.enabled === false || !["install", "enable"].includes(result.stage)) return { state: "failed" };
-      if (result.application === "applied") return { state: "applied", version };
+      if (receipt?.from !== currentVersion || receipt.to !== version2 || receipt.step !== "install" || receipt.restore || result?.changed !== true || result.error || result.enabled === false || !["install", "enable"].includes(result.stage)) return { state: "failed" };
+      if (result.application === "applied") return { state: "applied", version: version2 };
       if (result.application !== "restart-required") return { state: "failed" };
       if (typeof restart === "function" && await idle(ctx)) {
         try {
-          if (await restart() === true) return { state: "restarting", version };
+          if (await restart() === true) return { state: "restarting", version: version2 };
         } catch {
         }
       }
-      return { state: "restart-required", version };
+      return { state: "restart-required", version: version2 };
     } catch {
       return { state: "failed" };
     } finally {
       if (apply2) running = false;
     }
   }
-  return { inspect: () => execute(false), run: () => execute(true) };
+  async function settings2(peers = [], expectedVersion) {
+    const info = { currentVersion, source: "unknown" };
+    const current = parse(currentVersion);
+    if (!current) return { ...info, state: "unsupported" };
+    try {
+      const manager = ctx.get?.("pluginManager") ?? ctx.pluginManager;
+      const rows = await manager?.listBundles?.({ names: [name2] });
+      const bundle = rows?.find((b) => b.name === name2);
+      const file = /^(?:[^@]+@)?(?:file:|link:|\/|[A-Za-z]:[\\/])/.test(bundle?.source || "");
+      if (file) info.source = "file";
+      else if (["git", "registry"].includes(bundle?.update)) info.source = bundle.update;
+      if (parse(bundle?.version) && newer(parse(bundle.version), current)) {
+        return { ...info, state: "restart-required", latestVersion: bundle.version };
+      }
+      if (file || !release && info.source !== "registry") {
+        info.peerCount = 0;
+        for (const label of peers) {
+          const other = parse(label);
+          if (other) info.peerCount++;
+          if (other && newer(other, parse(info.latestVersion) || current)) {
+            info.latestFrom = "peer";
+            info.latestVersion = label;
+          }
+        }
+        return { ...info, state: file ? "manual" : "unconfigured" };
+      }
+      let registry;
+      if (release) {
+        if (!parse(version)) return { ...info, state: "unconfigured" };
+        info.latestFrom = "configured";
+        info.latestVersion = version;
+      } else {
+        if (!manager?.listVersions) return { ...info, state: "unsupported" };
+        const listing = await manager.listVersions(name2, {}, AbortSignal.timeout(12e3));
+        if (listing?.status !== "listed" || listing.installed !== currentVersion || !Array.isArray(listing.versions))
+          return { ...info, state: "failed" };
+        info.latestFrom = "registry";
+        const candidate = listing.versions.find((v) => v.bundle === true && v.prerelease === false && !v.incompatible && v.deprecated === void 0 && Array.isArray(v.tags) && v.tags.includes("latest") && parse(v.version)?.length === 3 && newer(parse(v.version), current));
+        if (!candidate) return { ...info, state: listing.omitted ? "unsupported" : "current" };
+        info.latestVersion = candidate.version;
+        registry = listing.registry;
+      }
+      if (expectedVersion !== void 0 && expectedVersion !== info.latestVersion) return { ...info, state: "failed" };
+      const result = await execute(expectedVersion !== void 0, info.latestVersion, registry);
+      return { ...info, state: result.state, ...result.state === "applied" ? { currentVersion: info.latestVersion } : {} };
+    } catch {
+      return { ...info, state: "failed" };
+    }
+  }
+  return { inspect: () => execute(false, version), run: () => execute(true, version), settings: settings2 };
 }
 
 // src/session-host.mjs
@@ -11133,7 +11431,7 @@ function visible(item, created) {
 }
 function members(ws) {
   if (typeof ws.getSessionHeaders !== "function") return ws.sessionIds;
-  return ws.getSessionHeaders().filter((header) => !header.parentSession && !header.origin && !header.delegationDepth && !header.isSeeded).map((header) => header.id);
+  return ws.getSessionHeaders().filter((header) => !header.parentSession && !header.origin && !header.delegationDepth).map((header) => header.id);
 }
 function metadata(item, workspaceId) {
   const value = item.projections?.values?.title;
@@ -11179,8 +11477,20 @@ function transcript(page) {
   }
   return { messages: messages.reverse(), truncated };
 }
-function createSessionHost(ctx) {
+function createSessionHost(ctx, getReading = () => ctx.sessionStatus) {
   const created = /* @__PURE__ */ new Set();
+  async function readingBaseline(signal) {
+    const service = getReading();
+    if (!service?.follow || !service.mark) return;
+    try {
+      for await (const frame of service.follow(signal)) {
+        if (frame.type === "baseline") return new Map(frame.items.map((r) => [r.sessionId, r]));
+        break;
+      }
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
   function available() {
     try {
       const controller = ctx.sessionController;
@@ -11203,29 +11513,39 @@ function createSessionHost(ctx) {
     if (!selected) throw new HostError("WORKSPACE_NOT_FOUND");
     return selected;
   }
-  async function catalog(controller, registry, signal, workspaceId) {
+  async function catalog(controller, registry, signal, workspaceId, filter = "active", details = false) {
     if (workspaceId !== void 0) workspace(registry, workspaceId);
-    const { items } = await controller.list({}, signal);
+    const [{ items }, reading] = await Promise.all([controller.list({}, signal), details ? readingBaseline(signal) : null]);
     const workspaces = workspaceId === void 0 ? registry.list() : [workspace(registry, workspaceId)];
     const membership = /* @__PURE__ */ new Map();
     for (const ws of workspaces) {
       for (const id2 of members(ws)) membership.set(id2, ws.id);
     }
     const archived = new Set(registry.archivedSessionIds);
+    const pins = new Map((registry.pinnedSessionIds ?? []).map((id2, i) => [id2, i]));
+    const manageable = details && ["archiveSession", "unarchiveSession", "pinSession", "unpinSession"].every((method) => typeof registry[method] === "function");
     const results = [];
     for (const item of items) {
       const id2 = item.sessionId;
       if (!item.blank) created.delete(id2);
-      if (membership.has(id2) && !archived.has(id2) && visible(item, created)) {
-        results.push({ info: metadata(item, membership.get(id2)), busy: item.running === true });
+      const hidden = archived.has(id2);
+      if (membership.has(id2) && (filter === "all" || hidden === (filter === "archived")) && visible(item, created)) {
+        const info = metadata(item, membership.get(id2));
+        if (manageable) Object.assign(info, { manageable: true, archived: hidden, pinned: pins.has(id2), pinRank: pins.get(id2) });
+        if (manageable && !hidden && reading) {
+          const record = reading.get(id2);
+          info.completedTurn = record?.completedTurn ?? 0;
+          info.unread = record?.manualUnread === true || info.completedTurn > (record?.readTurn ?? 0);
+        }
+        results.push({ info, busy: item.running === true });
       }
     }
     return results;
   }
-  function withSession({ workspaceId, sessionId, authorized }, action) {
+  function withSession({ workspaceId, sessionId, authorized }, action, filter = "active") {
     return run(async (controller, registry, signal) => {
       if (workspaceId === void 0) throw new HostError("WORKSPACE_NOT_FOUND");
-      const entries = await catalog(controller, registry, signal, workspaceId);
+      const entries = await catalog(controller, registry, signal, workspaceId, filter);
       const entry = entries.find((row) => row.info.id === sessionId);
       if (!entry) throw new HostError("SESSION_NOT_FOUND");
       if (authorized && !authorized()) throw new HostError("DENIED");
@@ -11235,7 +11555,59 @@ function createSessionHost(ctx) {
   return {
     available,
     workspaces: () => run((_, registry) => registry.list().map((ws) => ({ id: ws.id, name: ws.title }))),
-    list: ({ workspaceId } = {}) => run(async (controller, registry, signal) => (await catalog(controller, registry, signal, workspaceId)).map((entry) => entry.info)),
+    list: ({ workspaceId, filter, metadata: metadata2 } = {}) => run(async (controller, registry, signal) => (await catalog(controller, registry, signal, workspaceId, filter, metadata2)).map((entry) => entry.info)),
+    organize: (request2 = {}) => withSession(request2, async (controller, _signal, { info, busy }, registry) => {
+      const { action, title } = request2;
+      const sessionId = info.id;
+      if (action === "archive" && busy) throw new HostError("BUSY");
+      const runWrite = (fn) => {
+        request2.onDispatch?.();
+        return fn();
+      };
+      try {
+        switch (action) {
+          // The registry performs a final activity check. Do not stop running work.
+          case "archive":
+            await runWrite(() => registry.archiveSession(sessionId));
+            break;
+          case "restore":
+            await runWrite(() => registry.unarchiveSession(sessionId));
+            break;
+          case "pin":
+            await runWrite(() => registry.pinSession(sessionId));
+            break;
+          case "unpin":
+            await runWrite(() => registry.unpinSession(sessionId));
+            break;
+          case "read":
+          case "unread": {
+            const status = getReading();
+            if (!status?.mark) throw new HostError("HOST_UNAVAILABLE");
+            const { throughTurn } = request2;
+            if (action === "read" && (!Number.isSafeInteger(throughTurn) || throughTurn < 0)) throw new HostError("INVALID");
+            await runWrite(() => status.mark(sessionId, action === "read" ? { type: "read", throughTurn } : { type: "unread" }));
+            break;
+          }
+          case "rename":
+            if (typeof title !== "string" || !title.trim() || title.length > 160) throw new HostError("INVALID");
+            await runWrite(() => controller.rename({ sessionId, title: title.trim() }));
+            break;
+          case "fork": {
+            const result = await runWrite(() => controller.fork({ sessionId, allowMigration: false }));
+            if (!workspace(registry, info.workspaceId).sessionIds.includes(result.sessionId))
+              throw new HostError("SESSION_NOT_FOUND");
+            return { ok: true, sessionId: result.sessionId };
+          }
+          default:
+            throw new HostError("INVALID");
+        }
+      } catch (e) {
+        if (e?.name === "WorkspaceActiveSessionError" || e?.constructor?.name === "WorkspaceActiveSessionError")
+          throw new HostError("BUSY");
+        throw e;
+      }
+      return { ok: true };
+    }, request2.action === "restore" ? "archived" : ["rename", "fork"].includes(request2.action) ? "all" : "active"),
     create: ({ workspaceId } = {}) => run(async (controller, registry) => {
       workspace(registry, workspaceId);
       const { sessionId } = await controller.create({ workspaceId });
@@ -11589,7 +11961,7 @@ function apply(ctx, config = {}, internals = {}) {
       const roster = () => service.sessionPeers();
       try {
         target = createNativeTarget(scope, { roster, preferences, port: dshPort, host: dshHost });
-        routes = installNativeRoutes(ctx.webServer, { roster, open: (p) => service.openNative(p), owns: (p) => target?.owns(p) });
+        routes = installNativeRoutes(ctx.webServer, { roster, open: (p) => service.openNative(p), owns: (p) => target?.owns(p), log: logger });
         const script = "(" + nativeBrowser.toString() + ")(window);";
         scope.on("webserver/index-inject", (table, peer) => {
           if (target?.owns(peer)) table.unshift({ kind: "script", placement: "head", text: script });
@@ -11616,8 +11988,15 @@ function apply(ctx, config = {}, internals = {}) {
     void sessions.tick();
   }, 15e3);
   maintenance.unref?.();
+  let reading = null;
+  ctx.inject?.(["sessionStatus"], (scope) => {
+    const current = reading = scope.sessionStatus;
+    scope.effect(() => () => {
+      if (reading === current) reading = null;
+    }, "dsh-relay: session reading status");
+  });
   ctx.inject?.(["sessionController", "workspaceRegistry"], (scope) => {
-    const adapter = createSessionHost(scope);
+    const adapter = createSessionHost(scope, () => reading);
     sessionHost = adapter;
     scope.effect(() => () => {
       if (sessionHost === adapter) {

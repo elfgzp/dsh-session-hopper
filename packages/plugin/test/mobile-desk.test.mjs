@@ -12,12 +12,12 @@ function render(){
       if(typeof type==='function')return type({...props,children});
       const node={type,props:props||{},children};nodes.push(node);return node;
     },
-    useEffect(){},useRef:current=>({current}),useState:v=>[v,()=>{}],useSyncExternalStore:(_,get)=>get(),
+    useEffect(){},useLayoutEffect(){},useRef:current=>({current}),useState:v=>[v,()=>{}],useSyncExternalStore:(_,get)=>get(),
   };
   new Function('module','require','window',outputFiles[0].text)(module,()=>react,{matchMedia:()=>({matches:true})});
   const panes=['one','two'].map(key=>({key,target:key,name:key,title:'Test chat',messages:[],draft:''}));
   const desk={get:()=>({panes,visible:['one','two'],focused:'two',devices:{peers:[]}}),
-    preferences(){},focus:key=>calls.push(key)};
+    preferences(){},activate:key=>calls.push(key)};
   module.exports.SessionDesk({desk,request:{entry:{}}});
   return {nodes,calls};
 }

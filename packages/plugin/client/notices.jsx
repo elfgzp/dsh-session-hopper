@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { PluginUpdate } from './plugin-update.jsx';
 
 const lang = t => t('localeTag')==='en' ? (_,en)=>en : zh=>zh;
 export function createNotices(call,t) {
@@ -46,6 +47,7 @@ export function UpdatePolicy({call,text}) {
     return ()=>{live=false;};
   },[call]);
   return <div style={{margin:'18px 0'}}>
+    <PluginUpdate call={call} text={text}/>
     <label>{text('收到升级通知时','Update notices')}　<select data-relay-policy="" disabled={auto===null} value={auto?'auto':'manual'}
       onChange={async e=>{
         const enabled=e.target.value==='auto';
@@ -64,7 +66,7 @@ export function UpdatePolicy({call,text}) {
 function resultText(state,text) {
   return ({
     busy:text('有任务正在运行，空闲后重试。','Busy. Will retry when idle.'),
-    unsupported:text('此安装方式或版本不支持自动升级。请在本机更新 DSH 串门 并重启。','Automatic installation unavailable. Update DSH Session Hopper locally and restart.'),
+    unsupported:text('请到设置里的「插件版本」检查更新和安装来源。','Check the version and installation source in plugin settings.'),
     current:text('已是本机指定的版本。','Already at the configured version.'),
     applied:text('已升级并生效。','Update applied.'),
     'restart-required':text('已安装，请在本机重启 DSH。','Installed. Restart DSH locally.'),
@@ -115,7 +117,7 @@ export function NoticeArea({call,notices,t}) {
         {!q.accepted && <button data-relay-upgrade="" disabled={busy} onClick={()=>decide('acceptUpdate')}>{text('空闲时升级并重启','Update and restart when idle')}</button>}
       </footer>
     </div> : box?.result && <div data-relay-update-state={box.result.state}>
-      {resultText(box.result.state,text)}
+      {box.result.state==='unsupported'?<PluginUpdate call={call} text={text}/>:resultText(box.result.state,text)}
       <footer><button disabled={busy} onClick={()=>decide('dismissUpdate')}>{text('知道了','Dismiss')}</button></footer>
     </div>}
   </aside>,document.body);
@@ -129,7 +131,7 @@ body[data-ds-dark-theme] [data-relay-notices]{color-scheme:dark}
 [data-relay-notices] button,[data-relay-notices] select{cursor:pointer;color:inherit;font:inherit;border:1px solid #8885;border-radius:7px;padding:5px 10px;background:transparent}
 [data-relay-notices] select{width:100%}
 [data-relay-notices] option{background:Canvas;color:CanvasText}
-[data-relay-notices] button:last-child:not(:only-child){background:#2460bc;color:white;border-color:transparent}
+[data-relay-notices] footer > button:last-child:not(:only-child){background:#2460bc;color:white;border-color:transparent}
 [data-relay-notices] :disabled{opacity:.55;cursor:default}
 [data-relay-notices] [data-relay-dismiss-toast]{display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;border:0;padding:0;text-align:start;overflow-wrap:anywhere}
 [data-relay-dismiss-toast] [aria-hidden]{font-size:20px;line-height:1}

@@ -78,7 +78,7 @@ function backoffMs(attempt, cap) {
 
 function tokenEqualStr(a, b) { return a === b; }
 
-const SESSION_OPS = new Set(['catalog', 'list', 'create', 'read', 'send', 'cancel']);
+const SESSION_OPS = new Set(['catalog', 'list', 'create', 'read', 'send', 'cancel','organize']);
 const validVersion = value => typeof value === 'string' && value.length <= 64
   && /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(value);
 const sessionError = code => Object.assign(new Error(code), { code });

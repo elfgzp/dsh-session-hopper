@@ -39,6 +39,38 @@ export function savePosition(key, value, storage) {
   } catch { /* Storage may be unavailable. */ }
 }
 
+// Pins outlive the selected position, including while the native local chat is open.
+// Keep only route identifiers. The live workspace index supplies names and connections.
+function pinRoutes(items) {
+  const unique=new Map();
+  for(const item of items){
+    const entry=route(item);
+    if(entry)unique.set(JSON.stringify(entry),entry);
+    if(unique.size>=100)break;
+  }
+  return [...unique.values()];
+}
+
+export function loadPins(scope,storage) {
+  if(!scope)return [];
+  try {
+    const raw=(storage || window.localStorage).getItem(scope+'.pins');
+    if(!raw || raw.length>96*1024)return [];
+    const items=JSON.parse(raw);
+    return Array.isArray(items) ? pinRoutes(items) : [];
+  } catch {return []}
+}
+
+export function savePins(scope,panes,storage) {
+  if(!scope)return;
+  try {
+    const store=storage || window.localStorage;
+    const pins=pinRoutes(panes);
+    if(pins.length)store.setItem(scope+'.pins',JSON.stringify(pins));
+    else store.removeItem(scope+'.pins');
+  } catch { /* In-memory pinning still works without browser storage. */ }
+}
+
 // Workspace membership, not a page of titles, gates the host's exact read.
 export function resolvePosition(position, index, self) {
   if (!position || index.loading || index.error || index.devices?.self !== self || !index.devices.instance) return null;

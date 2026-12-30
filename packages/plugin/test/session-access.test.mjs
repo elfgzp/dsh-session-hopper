@@ -122,7 +122,7 @@ test('the local owner pages registered workspaces together by recency then id',a
   }));
   rows.unshift({id:'z-newest',workspaceId:'other',updatedAt:20});
   hosts.laptop.list=async args=>{
-    assert.deepEqual(args,{});
+    assert.deepEqual(args,{metadata:true});
     return [{id:'removed',workspaceId:'deleted',updatedAt:100},...rows.slice().reverse()];
   };
   const first=await nodes.laptop.call(request);
@@ -209,4 +209,38 @@ test('all-workspace paging uses a single listing, ignores deleted workspaces and
   await assert.rejects(nodes.laptop.call(request),denied);
   assert.equal(lists,2);
   assert.equal((await nodes.cloud.receive({from:'laptop',instance:target('laptop').instance,body:{op:'catalog',mutual:true}})).ok,false);
+});
+
+test('only a paired native peer can organize rows and replayed writes are deduplicated',async()=>{
+ const {nodes,hosts,grant,target,remove}=fixture();
+ const payload={op:'organize',...target('cloud'),...base,action:'archive',sessionId:'one',requestId:randomUUID(),stopActivity:true};
+ grant('cloud');
+ await assert.rejects(nodes.laptop.call(payload),denied);
+ let n=0;
+ hosts.laptop.organize=async args=>{assert.equal(args.stopActivity,undefined);n++;return {ok:true}};
+ const local={...payload,...target('laptop')};
+ await nodes.laptop.call(local);await nodes.laptop.call(local);assert.equal(n,1);
+ await assert.rejects(nodes.laptop.call({...local,action:'delete'}),{code:'INVALID'});
+ await assert.rejects(nodes.laptop.call({...local,action:'rename',title:' '}),{code:'INVALID'});
+ remove('cloud');
+ await assert.rejects(nodes.laptop.call(payload),denied);
+});
+
+test('owner settings work offline, ignore unpaired releases and require explicit confirmation for install',async()=>{
+  const calls=[];
+  let live;
+  const access=createSessionAccess({service:{sessionPeers:()=>live},updater:{settings:async(...a)=>{calls.push(a);return {state:'manual'}}}});
+  await access.call({op:'checkUpdate'});
+  assert.deepEqual(calls[0][0],[]);
+  live={self:'laptop',instance:'x',peers:[{id:'a',mutual:true,version:'1.0.0'},{id:'b',version:'3.0.0'}]};
+  await access.call({op:'checkUpdate'});
+  assert.deepEqual(calls[1][0],['1.0.0']);
+  await assert.rejects(access.call({op:'installUpdate',expectedVersion:'1.0.0'}),denied);
+  await assert.rejects(access.call({op:'installUpdate',confirm:true,target:'a',expectedVersion:'1.0.0'}),denied);
+  assert.equal(calls.length,2);
+  await access.call({op:'installUpdate',confirm:true,expectedVersion:'1.0.0'});
+  assert.equal(calls[2][1],'1.0.0');
+  const rejected=await access.receive({from:'a',instance:'remote',body:{op:'installUpdate',confirm:true,expectedVersion:'1.0.0'}});
+  assert.equal(rejected.ok,false);
+  assert.equal(calls.length,3);
 });

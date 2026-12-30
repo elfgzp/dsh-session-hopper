@@ -33,5 +33,5 @@
     "url": "git+https://github.com/elfgzp/dsh-session-hopper.git",
     "directory": "packages/server"
   },
-  "version": "0.9.1-setup.1"
+  "version": "0.9.1-setup.2"
 }

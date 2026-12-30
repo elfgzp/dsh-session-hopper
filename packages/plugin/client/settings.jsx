@@ -4,7 +4,8 @@ import { RELAY_RPC_CHANNEL, RELAY_ENDPOINTS, redactStatus, relayLocationEntries,
 
 import { DeviceSettings } from './device-settings.jsx';
 import { createNotices, NoticeArea } from './notices.jsx';
-import { WorkspaceList } from './workspace-list.jsx';
+import { PluginUpdate } from './plugin-update.jsx';
+import { WorkspaceList, createWorkspaceNavigation } from './workspace-list.jsx';
 import { createMachineIndex } from './machine-index.js';
 import {installNativeChild} from './native-child.js';
 import { createSessionDesk, SessionDesk } from './session-desk.jsx';
@@ -585,7 +586,7 @@ function Switch(on, onClick, compact, label) {
       h('span', { style: { position: 'absolute', top: 2, left: on ? 19 : 2, width: 16, height: 16, borderRadius: '50%', background: '#fff' } })));
 }
 
-function RelaySettingsTab({ rpcCall, t }) {
+function RelaySettingsTab({ rpcCall, t, sessionCall }) {
   const compact = useCompact();
   const S = compact ? phoneStyles : desktopStyles;
   const tf = (key, vars) => { let s = t(key); if (vars) for (const [k, v] of Object.entries(vars)) s = String(s).split(`{${k}}`).join(String(v)); return s; };
@@ -820,6 +821,7 @@ function RelaySettingsTab({ rpcCall, t }) {
       bannerStop),
     h('div', { style: S.body },
       h('div', { style: { ...S.muted, marginTop: -6, marginBottom: 4 } }, t('appSub')),
+      sessionCall && h(PluginUpdate,{call:sessionCall,text:localeEn?(_,en)=>en:zh=>zh}),
       mode === 'relay' && phase === 'reconnecting' && rs.attempts ? h('div', { style: { ...S.warn, marginBottom: 6 } }, tf('retryInfo', { n: rs.attempts, s: rs.nextRetryAt ? Math.max(0, Math.ceil((rs.nextRetryAt - Date.now()) / 1000)) : '—' })) : null,
       error ? h('div', { style: { ...S.err, marginBottom: 6 } }, t('errPrefix') + errText(error)) : null,
       Array.isArray(st?.sessionDevices) ? h('button', {
@@ -862,7 +864,7 @@ export function apply(ctx) {
   } catch { /* 回退中文 */ }
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register(
-      { name: 'settings.section', id: 'dsh-relay', order: 2, label: () => t('appTitle'), inject: () => ({ rpcCall, t }) },
+      { name: 'settings.section', id: 'dsh-relay', order: 2, label: () => t('appTitle'), inject: () => ({ rpcCall, t, sessionCall:call }) },
       RelaySettingsTab,
     ));
 
@@ -903,7 +905,55 @@ export function apply(ctx) {
 
   // One store per client. DSH unmounts the selected main slot when the user
   // opens a local conversation. Keep drafts in memory, never in localStorage.
-  const desk = createSessionDesk(call);
+  const index = createMachineIndex(call);
+  let localChanged=()=>{};
+  const openLocal=id=>{
+    ctx.uiWorkspace.openSession(id);
+    localChanged();
+  };
+  const desk = createSessionDesk(call,(tab,splitWith)=>{
+    if(tab?.local && !splitWith && tab.sessionId && !tab.retired)return openLocal(tab.sessionId);
+    const devices=index.get().devices;
+    const peer=devices?.peers.find(p=>p.id===tab?.target && p.instance===tab.instance);
+    const entry=tab ? {tab:tab.key,splitWith,peer,source:peer && {self:devices.self,instance:devices.instance}} : {empty:true};
+    desk.begin(entry);
+    openDesk('',false,entry);
+  });
+  // Read the real selection after DSH commits a local switch (including a
+  // workspace picker change on a new chat). Never create or fetch a shadow chat.
+  ctx.inject?.(['sessions','workspaces','uiSession'],scope=>scope.effect(()=>{
+    const current=scope.uiSession.adapter.current;
+    const panels=scope.layout.panelInfo;
+    const sessions=scope.sessions.list;
+    const workspaces=scope.workspaces.list;
+    let frame,requested=false;
+    const commit=()=>{
+      frame=undefined;
+      const state=desk.get();
+      if(panels.getSnapshot().activePanelId!==null || state.inView){requested=false;return}
+      const devices=index.get().devices ?? state.devices;
+      const sessionId=current.getSnapshot().key;
+      const row=sessions.getSnapshot().byId?.[sessionId];
+      const catalog=workspaces.getSnapshot();
+      if(!devices || !sessionId || !row || catalog.phase!=='ready' || catalog.archivedSessionIds.includes(sessionId))return;
+      const ws=catalog.items.find(w=>w.sessionIds.includes(sessionId));
+      if(!ws || (!requested && !state.panes.length))return;
+      requested=false;
+      desk.rememberLocal(devices,{sessionId,workspaceId:ws.workspaceId,title:row.title});
+    };
+    const check=()=>{if(frame===undefined)frame=requestAnimationFrame(commit)};
+    localChanged=()=>{requested=true;check()};
+    const stops=[current,panels,sessions,workspaces,index].map(store=>store.subscribe(check));
+    return ()=>{localChanged=()=>{};cancelAnimationFrame(frame);for(const stop of stops)stop()};
+  },'dsh-relay: native local tab selection'));
+  ctx.effect(()=>{
+    const clear=()=>{desk.retained.clear();desk.warmup.clear()};
+    const visibility=()=>{if(document.hidden)clear()};
+    globalThis.document?.addEventListener('visibilitychange',visibility);
+    return ()=>{globalThis.document?.removeEventListener('visibilitychange',visibility);clear()};
+  },'dsh-relay: release inactive pages');
+  const navigation = createWorkspaceNavigation();
+  ctx.effect(() => navigation.attach(globalThis.document), 'dsh-relay: native list navigation');
   const notices = createNotices(call,t);
   ctx.slots.inject('shell.overlay', () => ctx.slots.register(
     {name:'shell.overlay',id:'dsh-relay.requests',order:101,locale:'dsh-relay'},
@@ -913,14 +963,17 @@ export function apply(ctx) {
     },
   ));
   const navigate = key => ctx.layout?.selectPanel(key);
-  const back = () => navigate(null);
+  const back = () => {navigate(null);localChanged()};
   ctx.effect(() => {
     locationStore.navigate = navigate;
     return () => {
       if (locationStore.navigate === navigate) locationStore.navigate = null;
     };
   }, 'dsh-relay: panel navigation');
-  const index = createMachineIndex(call);
+  const openFromList=(target,preferences,entry,resume)=>{
+    if(entry)desk.begin(entry);
+    openDesk(target,preferences,entry,resume);
+  };
   ctx.slots.inject('main', () => ctx.slots.register(
     { name: 'main', key: DEVICE_PANEL, locale: 'dsh-relay' },
     () => {
@@ -933,10 +986,14 @@ export function apply(ctx) {
     ({busy}) => {
       const entries = useLocationEntries();
       if (!entries?.desk || !entries?.hasRelay) return null;
-      return h(WorkspaceList, {desk,index,busy,t,onOpen:openDesk,self:entries.self,relayOrigin:entries.origin,
+      return h(WorkspaceList, {desk,index,navigation,busy,t,onOpen:openFromList,self:entries.self,relayOrigin:entries.origin,
         renderUpdate:notices.renderUpdate,
-        onLocal: id => ctx.uiWorkspace.openSession(id),
-        onLocalNew: id => ctx.uiWorkspace.openWorkspace(id),
+        onLocal:openLocal,
+        onLocalNew: async (id,fallback) => {
+          if(id===undefined && typeof ctx.uiWorkspace.startSession==='function')await ctx.uiWorkspace.startSession();
+          else await ctx.uiWorkspace.openWorkspace(id ?? fallback);
+          localChanged();
+        },
       });
     },
   ));

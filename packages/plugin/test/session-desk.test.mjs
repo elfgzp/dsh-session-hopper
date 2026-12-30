@@ -13,10 +13,10 @@ new Function('module', 'require', outputFiles[0].text)(deskModule, id => {
   assert.equal(id, 'react');
   return {};
 });
-const { createSessionDesk } = deskModule.exports;
+const { createSessionDesk, orderedTabs } = deskModule.exports;
 
 function error(code) { return Object.assign(new Error(code), { code }); }
-function fixture() {
+function fixture(navigate) {
   const peers = ['a', 'b', 'c'].map(id => ({ id, name: id, instance: id + '1', local: id === 'a', capable: true, online: true }));
   const workspaces = [{ id: 'work', name: 'Work' }];
   const devices = { self: 'a', instance: 'a1', peers, workspaces };
@@ -31,7 +31,7 @@ function fixture() {
     create: () => ({ ...row, id: 'created' }),
     cancel: () => ({ ok: true }),
   };
-  const desk = createSessionDesk(async p => { calls.push({ ...p }); return rpc[p.op](p); });
+  const desk = createSessionDesk(async p => { calls.push({ ...p }); return rpc[p.op](p); },navigate);
   return { desk, devices, calls, rpc, row };
 }
 function hold() {
@@ -59,6 +59,127 @@ test('A native new chat only bookmarks its confirmed workspace and session',asyn
   assert.equal(desk.nativeOpened(p.key,{...data,workspaceId:'wrong'}),false);
   assert.equal(desk.nativeOpened(p.key,data),true);
   assert.equal(desk.get().panes[0].sessionId,'created');
+});
+test('A confirmed native workspace change updates its pane and rejects stale or unknown routes',async()=>{
+  const {desk,devices}=fixture();
+  devices.peers[1].native=true;
+  devices.workspaces.push({id:'second',name:'Second project'});
+  await desk.open('b');await desk.show();
+  const p=desk.get().panes[0];
+  const next={type:'relay-native-navigated',target:p.target,instance:p.instance,previousWorkspaceId:'work',
+    previous:'first',workspaceId:'second',sessionId:'second-blank'};
+  assert.equal(desk.nativeOpened(p.key,next),false);
+  assert.equal(desk.nativeOpened(p.key,{...p,sessionId:'first',title:'First'}),true);
+  for(const bad of [{instance:'changed'},{target:'c'},{type:'relay-native-title'},{previous:'stale'},
+     {previousWorkspaceId:'elsewhere'},{workspaceId:'missing'}])assert.equal(desk.nativeOpened(p.key,{...next,...bad}),false);
+  assert.equal(desk.nativeOpened(p.key,next),true);
+  const pane=desk.get().panes[0];
+  assert.equal(pane.key,p.key);
+  assert.equal(pane.workspaceId,'second');
+  assert.equal(pane.workspace,'Second project');
+  assert.equal(pane.sessionId,'second-blank');
+  assert.ok(!pane.title);
+  assert.equal(desk.nativeOpened(p.key,next),false);
+});
+
+test('On older hosts only a real workspace choice can reopen the exact new blank', t=>{
+  let click,observe,changed,disconnected=false;
+  let hero=true;
+  const chip={getAttribute:()=> '选择工作区',textContent:'First',closest:()=>hero?{getAttribute:()=>card.id}:null};
+  const card={id:'old',getAttribute(){return this.id}};
+  const doc={documentElement:{inert:false},querySelector:q=>q.includes('data-composer-session')?card:chip,
+    addEventListener:(k,fn)=>{if(k==='click')click=fn},removeEventListener:()=>{click=undefined},
+    defaultView:{MutationObserver:class {
+      constructor(fn){changed=fn}
+      observe(){observe=true}
+      disconnect(){disconnected=true}
+    }}};
+  const choices=[{id:'old-w',name:'First'},{id:'new-w',name:'Second'},{id:'x',name:'Same'},{id:'y',name:'Same'}];
+  const reopened=[];
+  const stop=deskModule.exports.followLegacyPicker(doc,choices,{sessionId:'old',workspaceId:'old-w'},v=>reopened.push(v));
+  t.after(stop);
+  const choose=(textContent,isTrusted=true)=>click({isTrusted,target:{closest:()=>({textContent})}});
+  choose('Second',false);choose('First');choose('Same');choose('Unknown');
+  assert.ok(!observe);
+  choose('Second');
+  assert.ok(observe);
+  changed();
+  chip.textContent='Second';card.id='new';changed();
+  assert.deepEqual(reopened,[]);
+  hero=false;doc.documentElement.inert=true;changed();
+  assert.deepEqual(reopened,[]);
+  hero=true;changed();
+  assert.equal(disconnected,true);
+  assert.deepEqual(reopened,[{workspaceId:'new-w',sessionId:'new',previous:'old',previousWorkspaceId:'old-w'}]);
+  stop();
+  assert.equal(click,undefined);
+});
+
+test('indexed native opens validate the workspace without waiting for the legacy list',async()=>{
+  const {desk,devices,calls,row,rpc}=fixture();
+  const peer=devices.peers[1];
+  peer.native=true;
+  const entry={...row,peer};
+  desk.sidebar(true);
+  await desk.open('',{entry});
+  assert.deepEqual(calls.map(c=>c.op),['devices','catalog']);
+  const [p]=desk.get().panes;
+  assert.ok(p.native);
+  assert.equal(p.sessionId,row.id);
+  calls.length=0;
+  await desk.open('',{entry});
+  assert.equal(desk.get().panes.length,1);
+  assert.equal(desk.get().focused,p.key);
+  assert.deepEqual(calls.map(c=>c.op),['devices','catalog']);
+  rpc.catalog=()=>({all:true,workspaces:[{id:'different'}]});
+  await desk.open('',{entry:{...entry,id:undefined}});
+  assert.equal(desk.get().panes.length,1);
+  assert.equal(desk.get().panes[0].blocked,'DENIED');
+});
+
+test('an indexed native candidate overlaps fresh checks and does not follow a reconnect',async()=>{
+  const {desk,devices,calls,rpc,row}=fixture();
+  const pending=hold();
+  const peer={...devices.peers[1],native:true,mutual:true};
+  devices.peers[1]=peer;
+  const entry={...row,peer,source:{self:devices.self,instance:devices.instance}};
+  desk.sidebar(true);
+  rpc.devices=()=>pending.promise;
+  const opened=desk.open('',{entry});
+  assert.deepEqual(calls.map(c=>c.op),['devices','catalog']);
+  assert.equal(desk.get().panes.length,0);
+  pending.resume({...devices,instance:'another-source'});
+  await opened;
+  assert.equal(desk.get().panes.length,0);
+});
+
+test('native phone opens require a fresh catalog but do not block on unrelated history',async()=>{
+  const {desk,devices,calls,row}=fixture();
+  const peer=devices.peers[1];peer.native=peer.mutual=true;
+  await desk.open('',{entry:{...row,peer,source:{self:devices.self,instance:devices.instance}}});
+  assert.equal(desk.get().panes[0].sessionId,row.id);
+  assert.deepEqual(calls.map(c=>c.op),['devices','catalog']);
+  desk.browse();
+  assert.equal(calls.filter(c=>c.op==='list').length,1);
+});
+test('a removed workspace locks the native tab even if another workspace remains available',async()=>{
+  const {desk,devices,rpc,row}=fixture();
+  const peer=devices.peers[1];peer.native=peer.mutual=true;
+  desk.sidebar(true);
+  await desk.open('',{entry:{...row,peer}});
+  rpc.catalog=()=>({all:true,workspaces:[{id:'different'}]});
+  await desk.verifyNative();
+  assert.equal(desk.get().panes[0].blocked,'DENIED');
+});
+test('narrowing an indexed desktop loads the native browser list only once',async()=>{
+  const {desk,devices,calls,row}=fixture();
+  const peer=devices.peers[1];
+  peer.native=true;
+  desk.sidebar(true);
+  await desk.open('',{entry:{...row,peer}});
+  desk.sidebar(false);
+  desk.sidebar(false);
+  assert.equal(calls.filter(c=>c.op==='list').length,1);
 });
 
 test('No background probing. Local Host can also be selected.', async () => {
@@ -111,7 +232,7 @@ test('Same ID on different Hosts stays separate, drafts survive dismissal and re
   const left = desk.get().panes[0];
   desk.draft(left.key, 'left');
   await desk.select('c');
-  await desk.show(row);
+  await desk.show(row,false,true);
   const right = desk.get().panes[1];
   desk.draft(right.key, 'right');
   assert.notEqual(left.key, right.key);
@@ -316,7 +437,7 @@ test('An archived chat does not block other chats or clear the list on that devi
   rpc.list = () => [row, second];
   await desk.open('b');
   await desk.show(row);
-  await desk.show(second);
+  await desk.show(second,false,true);
   const [left, right] = desk.get().panes;
   rpc.read = () => { throw error('SESSION_NOT_FOUND'); };
   await desk.refresh(left.key);
@@ -328,6 +449,213 @@ test('An archived chat does not block other chats or clear the list on that devi
   assert.equal(desk.get().error, null);
 });
 
+test('single click opens one tab, explicit split keeps both, merge and close respect last activation',async()=>{
+  const {desk,row,devices}=fixture();
+  const peer=devices.peers[1];peer.native=true;
+  for(const id of ['one','two','three','one'])await desk.open('',{entry:{...row,id,peer}});
+  const [a,b,c]=desk.get().panes.map(p=>p.key);
+  assert.equal(desk.get().panes.length,3);
+  assert.deepEqual(desk.get().visible,[a]);
+  await desk.split();
+  assert.deepEqual(desk.get().visible,[c,a]);
+  await desk.split();
+  assert.deepEqual(desk.get().visible,[a]);
+  desk.close(b);
+  assert.equal(desk.get().focused,a);
+  desk.close(a);
+  assert.equal(desk.get().focused,c);
+  desk.close(c);
+  assert.deepEqual(desk.get().visible,[]);
+  assert.equal(desk.get().inView,true);
+  assert.equal(desk.get().focused,undefined);
+});
+test('pin order is independent of pane order, split, focus and activation history',async()=>{
+  const {desk,devices,row,calls}=fixture();
+  const peer=devices.peers[1];peer.native=true;
+  for(const id of ['a','b','c'])await desk.open('',{entry:{...row,id,peer}});
+  await desk.split();
+  const {panes,visible,focused}=desk.get(), [a,b,c]=panes;
+  const before=calls.length;
+  desk.togglePin(c.key);
+  desk.togglePin(a.key);
+  const order=()=>orderedTabs(desk.get()).map(p=>p.sessionId);
+  assert.deepEqual(order(),['c','a','b']);
+  assert.equal(desk.get().panes,panes);
+  assert.equal(desk.get().visible,visible);
+  assert.equal(desk.get().focused,focused);
+  assert.equal(calls.length,before);
+  desk.togglePin(c.key);
+  assert.deepEqual(order(),['a','b','c']);
+  await desk.split();
+  desk.close(c.key);
+  assert.equal(desk.get().focused,b.key);
+});
+
+test('bulk close works in visible order and explicit close removes the pin',async()=>{
+  for(const [which,anchor,expected] of [
+    ['left','c',['b','c']],['right','b',['b']],['others','a',['b','a']],['all','a',['b']],
+  ]){
+    const {desk,devices,row}=fixture();
+    const peer=devices.peers[1];peer.native=true;
+    for(const id of ['a','b','c'])await desk.open('',{entry:{...row,id,peer}});
+    const key=id=>desk.get().panes.find(p=>p.sessionId===id).key;
+    desk.togglePin(key('b'));
+    desk.close(key(anchor),which);
+    assert.deepEqual(orderedTabs(desk.get()).map(p=>p.sessionId),expected,which);
+    desk.close(key('b'));
+    assert.deepEqual(desk.get().pinnedKeys,[]);
+  }
+});
+
+test('a local pin survives a title update and is separate from the same ID on another host',async()=>{
+  const {desk,devices,row}=fixture();
+  const here=title=>desk.rememberLocal(devices,{workspaceId:'work',sessionId:row.id,title});
+  here('Local');
+  desk.togglePin(desk.get().focused);
+  await desk.open('b');await desk.show(row);
+  desk.hide();here('Updated');
+  assert.deepEqual(orderedTabs(desk.get()).map(p=>[p.target,p.pinned]),[['a',true],['b',false]]);
+  desk.close(desk.get().focused,'all');
+  assert.deepEqual(desk.get().panes.map(p=>p.title),['Updated']);
+});
+
+test('restored pins use fresh indexed rows without loading background editors or changing focus',async()=>{
+  const {desk,devices,row,calls}=fixture();
+  const [here,remote,denied]=devices.peers;
+  remote.native=true;
+  denied.mutual=false;
+  const rows=[here,remote,denied].map(peer=>({...row,peer}));
+  const entries=['b','c','a'].map(target=>({target,workspaceId:'work',sessionId:row.id}));
+  await desk.open('',{entry:{...row,peer:remote}});
+  const current=desk.get().focused, count=calls.length;
+  desk.restorePins(entries,{devices,rows:[]});
+  assert.deepEqual(desk.get().pinnedKeys,[]);
+  desk.restorePins(entries,{devices,rows});
+  desk.restorePins(entries,{devices,rows});
+  assert.deepEqual(orderedTabs(desk.get()).map(p=>p.target),['b','a']);
+  assert.deepEqual(desk.get().pinnedKeys,[current,desk.get().panes[1].key]);
+  assert.equal(desk.get().panes[1].blocked,'HIDDEN');
+  assert.equal(desk.get().focused,current);
+  assert.deepEqual(desk.get().visible,[current]);
+  assert.equal(calls.length,count);
+});
+
+test('closing a side, others or all works in tab order, without deleting any conversation',async()=>{
+  for(const [which,expected] of [['left',['b','c']],['right',['a','b']],['others',['b']],['all',[]]]){
+    const {desk,row,devices,calls}=fixture();
+    const peer=devices.peers[1];peer.native=true;
+    for(const id of ['a','b','c'])await desk.open('',{entry:{...row,id,peer}});
+    const [,b,c]=desk.get().panes;
+    desk.close(b.key,which);
+    assert.deepEqual(desk.get().panes.map(p=>p.sessionId),expected);
+    assert.equal(desk.get().focused,expected.length ? expected.includes('c')?c.key:b.key : undefined);
+    assert.ok(calls.every(c=>['devices','catalog'].includes(c.op)));
+  }
+});
+test('local and remote tabs share order, closing the active tab crosses the native boundary once',async()=>{
+  const navigation=[];
+  const {desk,row,devices,calls}=fixture(tab=>navigation.push(tab?.key));
+  const peer=devices.peers[1];peer.native=true;
+  const here=()=>desk.rememberLocal(devices,{workspaceId:row.workspaceId,sessionId:row.id,title:'Local'});
+  here();here();
+  assert.equal(calls.length,0);
+  const local=desk.get().focused;
+  await desk.open('',{entry:{...row,peer}});
+  const remote=desk.get().focused;
+  assert.notEqual(local,remote);
+  assert.deepEqual(desk.get().visible,[remote]);
+  desk.hide();here();
+  assert.equal(desk.get().panes.length,2);
+  desk.close(local);
+  assert.deepEqual(navigation,[remote]);
+  await desk.open('',{entry:{tab:remote}});
+  assert.equal(desk.get().panes[0].title,row.title);
+  desk.hide();here();
+  desk.close(desk.get().focused,'all');
+  assert.deepEqual(navigation,[remote,undefined]);
+  assert.equal(desk.get().panes.length,0);
+});
+test('early reads belong to one click and are never reused on the next open',async()=>{
+  const {desk,devices,calls,row}=fixture();
+  const peer=devices.peers[1];peer.native=peer.mutual=true;
+  const entry={...row,peer,source:{self:devices.self,instance:devices.instance}};
+  desk.begin(entry);
+  assert.deepEqual(calls.map(p=>p.op),['devices','catalog']);
+  await desk.open('',{entry});
+  assert.equal(calls.length,2);
+  await desk.open('',{entry});
+  assert.equal(calls.length,4);
+});
+test('after native local selection the indexed remote route needs one fresh catalog',async()=>{
+  const {desk,row,calls,devices,rpc}=fixture();
+  const peer=devices.peers[1];peer.native=peer.mutual=true;
+  const entry={...row,peer,source:{self:devices.self,instance:devices.instance}};
+  await desk.open('',{entry});
+  desk.hide();desk.rememberLocal(devices,{workspaceId:'work',sessionId:'local'});
+  calls.length=0;
+  desk.begin(entry);
+  await desk.open('',{entry});
+  assert.deepEqual(calls.map(c=>c.op),['devices','catalog']);
+  assert.equal(desk.get().panes[0].blocked,null);
+  assert.equal(desk.get().panes[0].title,row.title);
+  desk.hide();desk.rememberLocal(devices,{workspaceId:'work',sessionId:'local'});
+  rpc.catalog=()=>({workspaces:[],all:false});
+  await desk.open('',{entry});
+  assert.equal(desk.get().panes[0].blocked,'DENIED');
+  assert.equal(desk.get().panes[0].title,'');
+});
+test('late catalog cannot refocus another tab or reopen a closed tab',async()=>{
+  for(const action of ['activate','close']){
+    const {desk,devices,row,rpc}=fixture();
+    const peer=devices.peers[1];peer.native=true;
+    const entry={...row,peer};
+    await desk.open('',{entry});
+    await desk.open('',{entry:{...entry,id:'other'}});
+    const [a,b]=desk.get().panes;
+    const pending=hold();
+    rpc.catalog=()=>pending.promise;
+    const opening=desk.open('',{entry});
+    await new Promise(resolve=>setImmediate(resolve));
+    if(action==='activate')desk.activate(b.key);
+    else desk.close(a.key);
+    pending.resume({workspaces:devices.workspaces});
+    await opening;
+    assert.equal(desk.get().focused,b.key);
+    assert.equal(desk.get().panes.length,action==='activate'?2:1);
+  }
+});
+test('a host reusing its blank never leaves two editors on the same session',async()=>{
+  const {desk,devices}=fixture();
+  devices.peers[1].native=true;
+  await desk.open('b');
+  await desk.show();
+  const [first]=desk.get().panes;
+  assert.ok(desk.nativeOpened(first.key,{...first,sessionId:'blank'}));
+  await desk.show();
+  const second=desk.get().panes[1];
+  desk.togglePin(second.key);
+  assert.ok(desk.nativeOpened(second.key,{...second,sessionId:'blank'}));
+  assert.deepEqual(desk.get().pinnedKeys,[first.key]);
+  assert.equal(desk.get().panes.length,1);
+  assert.deepEqual(desk.get().visible,[first.key]);
+});
+test('bulk close honors legacy draft cancellation and skips writes still in progress',async()=>{
+  const {desk,rpc,row}=fixture();
+  await desk.open('b');await desk.show(row);
+  const [first]=desk.get().panes;
+  desk.draft(first.key,'test');
+  desk.close(first.key,'all',()=>false);
+  assert.equal(desk.get().panes.length,1);
+  const sent=hold();
+  rpc.send=()=>sent.promise;
+  const sending=desk.submit(first.key);
+  desk.close(first.key,'all');
+  assert.equal(desk.get().panes.length,1);
+  sent.resume({ok:true});
+  await sending;
+  desk.close(first.key,'all');
+  assert.equal(desk.get().panes.length,0);
+});
 test('machine categories are exclusive, available first, and do not change routing order',()=>{
  const devices=[
   {id:'b',online:false,capable:true},
@@ -436,4 +764,15 @@ test('Bound full web clients without silently discarding another tab or its draf
   assert.equal(desk.get().atLimit,false);
   await desk.show({...row,id:'session6'},true);
   assert.equal(desk.get().panes.at(-1).sessionId,'session6');
+});
+
+test('Native error messages distinguish page, selection and startup, discarding raw host strings',()=>{
+  const code=deskModule.exports.nativeFailure;
+  assert.equal(code('TIMEOUT',false,false),'PAGE_TIMEOUT');
+  assert.equal(code('TIMEOUT',true,false),'OPEN_TIMEOUT');
+  assert.equal(code('SESSION_NOT_FOUND',true,false),'BLANK_INTERRUPTED');
+  assert.equal(code('SESSION_NOT_FOUND',true,true),'SESSION_NOT_FOUND');
+  assert.equal(code('WORKSPACE_NOT_FOUND',true,false),'WORKSPACE_NOT_FOUND');
+  assert.equal(code('private host detail',true,false),'OPEN_FAILED');
+  assert.equal(code('__proto__',false,false),'PAGE_FAILED');
 });

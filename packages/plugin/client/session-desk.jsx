@@ -1,5 +1,8 @@
 import * as React from 'react';
+import {SessionTabs,tabCss,shouldCloseTab} from './session-tabs.jsx';
+import {createNativeWarmup, createRetainedViews, nativePage} from './native-warm.js';
 import {deviceColors} from './device-colors.js';
+import {blankWorkspaceChip, workspaceLabelMatches} from './native-child.js';
 
 const failure = e => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : 'UNAVAILABLE';
 const blocked = code => ['DENIED', 'OFFLINE', 'UNAVAILABLE', 'NOT_FOUND', 'HOST_UNAVAILABLE', 'SESSION_NOT_FOUND', 'WORKSPACE_NOT_FOUND'].includes(code);
@@ -13,15 +16,26 @@ function requestId() {
 
 // Each pane owns its route, draft and outstanding write. The sidebar selection never
 // decides where an open pane sends a message. Only a separate route bookmark is persisted.
-export function createSessionDesk(call) {
+export function createSessionDesk(call, navigate) {
+  const warmup = createNativeWarmup();
+  const retained = createRetainedViews();
   const listeners = new Set();
   const emptyPages = () => ({ sessions: [], cursors: new Set(), next: null, loadingMore: false, refreshing: false, moreError: null });
-  let state = { devices: null, panes: [], ...emptyPages(), workspaces: [], visible: [], selection: null };
+  let state = { devices: null, panes: [], pinnedKeys: [], ...emptyPages(), workspaces: [], visible: [], selection: null };
   let active = false, clock = 0, sequence = 0, scan = 0, selection = 0, listing = 0;
   const reads = new Map();
   const writes = new Map();
+  let recent=[], closing;
+  let intent=0;
   const update = fields => {
     state = { ...state, ...fields };
+    if (fields.panes) {
+      const keys = new Set(state.panes.map(p => p.key));
+      recent=recent.filter(key=>keys.has(key));
+      const pinnedKeys=state.pinnedKeys.filter(key=>keys.has(key));
+      if(pinnedKeys.length!==state.pinnedKeys.length)state={...state,pinnedKeys};
+    }
+    if (fields.focused) recent=[fields.focused,...recent.filter(k=>k!==fields.focused)];
     listeners.forEach(fn => fn());
   };
   const pane = key => state.panes.find(p => p.key === key);
@@ -38,6 +52,8 @@ export function createSessionDesk(call) {
 
   // Invalidate any reads started before revocation, including reads in a second pane.
   function lock(route, reason) {
+    warmup.clear();
+    for(const p of state.panes)if(sameDevice(p,route))retained.drop(p.key);
     if (reason === 'SESSION_NOT_FOUND' && route.key) {
       reads.delete(route.key);
       writes.delete(route.key);
@@ -59,12 +75,14 @@ export function createSessionDesk(call) {
     });
     update(fields);
   }
-  async function sync() {
+  async function sync(started) {
     if (!active) return;
     const ticket = ++scan;
     try {
-      const devices = await call({ op: 'devices' });
+      const devices = started ? await started : await call({ op: 'devices' });
       if (ticket !== scan || !active) return;
+      warmup.check(devices);
+      retained.check(devices);
       const previous = state.devices;
       if (previous && (previous.self !== devices.self || previous.instance !== devices.instance)) {
         // Do not rebind open drafts to another connection.
@@ -83,6 +101,8 @@ export function createSessionDesk(call) {
       }
     } catch (e) {
       if (ticket !== scan || !active) return;
+      warmup.clear();
+      retained.clear();
       update({ problem: failure(e) });
       for (const route of [state.selection, ...state.panes]) if (route) lock(route, failure(e));
     }
@@ -123,7 +143,7 @@ export function createSessionDesk(call) {
   function more() {
     if (state.next && state.selection) return list(state.selection.workspaceId, false, state.next);
   }
-  async function select(id, preferred) {
+  async function select(id, preferred, indexed = false, pendingCatalog) {
     const d = peer(id);
     const route = { target: id, instance: d?.instance };
     const ticket = ++selection;
@@ -132,12 +152,21 @@ export function createSessionDesk(call) {
     if (!enabled(route)) return lock(route, unavailable(route));
     update({ loading: true });
     try {
-      const { workspaces, all } = await call({ op: 'catalog', ...route });
+      const catalog = pendingCatalog && await pendingCatalog;
+      if (catalog?.error) throw catalog.error;
+      const { workspaces, all } = catalog ? catalog.result : await call({ op: 'catalog', ...route });
       if (ticket !== selection || !enabled(route)) return;
       const first = workspaces.find(w => w.id === preferred) ?? workspaces[0];
       if (!first) return lock(route, all === true ? 'WORKSPACE_NOT_FOUND' : 'DENIED');
-      update({ workspaces });
-      await list(first.id);
+      // The desktop index already renders the rows. The target's native
+      // UI checks the requested session against its own workspace store.
+      if (indexed && d.native && !d.local) {
+        if (first.id !== preferred) return lock(route,'DENIED');
+        update({workspaces, selection:{...route,workspaceId:first.id},loading:false,indexed:true});
+      } else {
+        update({ workspaces, indexed:false });
+        await list(first.id);
+      }
       if (ticket !== selection || state.error || !enabled(route)) return;
       for (const p of state.panes) {
         const w = workspaces.find(w => w.id === p.workspaceId);
@@ -154,7 +183,11 @@ export function createSessionDesk(call) {
     const ticket=clock;
     const hosts=new Map(state.panes.filter(p=>p.native && !p.local && !p.blocked && enabled(p)).map(p=>[p.target,p]));
     await Promise.all([...hosts.values()].map(async p=>{
-      try { await call({op:'catalog',target:p.target,instance:p.instance}); }
+      try {
+        const {workspaces}=await call({op:'catalog',target:p.target,instance:p.instance});
+        if(ticket===clock && active && state.panes.some(x=>!x.blocked && !x.retired && sameDevice(x,p) &&
+          !workspaces.some(w=>w.id===x.workspaceId)))lock(p,'DENIED');
+      }
       catch(e) { if(ticket===clock && active && blocked(failure(e)))lock(p,failure(e)); }
     }));
   }
@@ -176,8 +209,12 @@ export function createSessionDesk(call) {
       if (reads.get(key) === ticket) reads.delete(key);
     }
   }
-  function focus(key) {
-    const visible = state.visible.includes(key) ? state.visible : [...state.visible.slice(0, 1), key];
+  function focus(key,split=false) {
+    if(!pane(key))return;
+    const previous=state.focused;
+    const visible = state.visible.includes(key) ? state.visible :
+      split && previous && previous!==key && pane(previous) ? [previous,key] :
+      state.visible.length===2 ? state.visible.map(k=>k===previous?key:k) : [key];
     const panes = state.panes.map(p => {
       if (p.native || visible.includes(p.key) || p.blocked) return p;
       reads.delete(p.key);
@@ -186,35 +223,122 @@ export function createSessionDesk(call) {
     update({ panes, visible, focused: key });
     return resume(key);
   }
-  async function show(row, indexed = false) {
+  async function show(row, indexed = false, split = false) {
     const route = state.selection;
     if (!route || !enabled(route) || state.error || state.loading || !route.workspaceId) return;
     if (row && ((!indexed && !state.sessions.some(r => r.id === row.id)) || row.workspaceId !== route.workspaceId)) return;
     const found = state.panes.find(p => !p.retired && sameWorkspace(p, route) && p.sessionId === row?.id);
-    if (found) return focus(found.key);
+    if (found) {
+      if(row?.title && !found.blocked && found.title!==row.title)patch(found.key,{title:row.title});
+      return focus(found.key,split);
+    }
     const key = String(++sequence);
     const machine=peer(route.target);
     const native=!!(machine.native || machine.local);
     // Each live frame owns an independent DSH runtime and may have unsent
     // drafts, uploads or plugin dialogs. Never evict one behind the user.
-    if (native && state.panes.filter(p=>p.native && !p.retired).length>=6) {
+    if (native && state.panes.filter(p=>p.native && !p.retired && (!p.local || state.visible.includes(p.key))).length>=6) {
       update({atLimit:true});
       return;
     }
     const item = { ...route, key, native, local:!!machine.local, title: row?.title, sessionId: row?.id, loading: !!row && !native,
       name: peer(route.target).name, workspace: state.workspaces.find(w => w.id === route.workspaceId)?.name,
+      // A second pane may point at another host. Never borrow its catalog.
+      workspaceChoices:native && !row ? state.workspaces : undefined,
       messages: [], draft: '' };
     update({ panes: [...state.panes, item] });
+    return focus(key,split);
+  }
+  // Local tabs are references to the top-level DSH selection. They need an
+  // embedded runtime only while explicitly displayed alongside another tab.
+  function rememberLocal(devices,{sessionId,workspaceId,title}) {
+    const here=devices?.peers.find(d=>d.local && d.id===devices.self);
+    if(active || !here || !sessionId || !workspaceId)return;
+    const route={target:here.id,instance:here.instance,workspaceId};
+    const prior=state.panes.find(p=>p.local && !p.retired && sameDevice(p,route) && p.sessionId===sessionId);
+    if(prior && state.focused===prior.key && title===prior.title && workspaceId===prior.workspaceId && !state.visible.length)return;
+    const tab={...route,key:prior?.key ?? String(++sequence),name:here.name,sessionId,title,local:true,native:true,
+      messages:[],draft:'',blocked:'HIDDEN'};
+    const panes=prior?state.panes.map(p=>p===prior?tab:p):[...state.panes,tab];
+    update({devices:state.devices??devices,panes,visible:[],focused:tab.key});
+  }
+  function activate(key) {
+    const tab=pane(key);
+    if(!tab)return;
+    intent++;
+    if(!active || (tab.local && state.visible.length<2 && tab.sessionId && !tab.retired))return navigate?.(tab);
+    if(state.preferences)update({preferences:false});
     return focus(key);
   }
-  function close(key) {
-    if (pane(key)?.pending) return;
-    reads.delete(key); writes.delete(key);
-    const panes = state.panes.filter(p => p.key !== key);
-    const visible = state.visible.filter(k => k !== key);
-    if (!visible.length && panes.length) visible.push(panes[0].key);
-    update({ panes, visible, atLimit:false, focused: visible[0] });
-    for (const k of visible) void resume(k);
+  async function split(){
+    const key=state.focused;
+    const other=recent.find(k=>k!==key && !pane(k)?.retired) ?? state.panes.find(p=>p.key!==key && !p.retired)?.key;
+    if(!key || !other)return;
+    intent++;
+    if(state.visible.length===2){
+      update({visible:[key]});
+      return activate(key);
+    }
+    if(!active)return navigate?.(pane(key),other);
+    update({visible:[other,key]});
+    await resume(other);
+  }
+  function restorePins(entries,{devices,rows}) {
+    if(!devices || (state.devices && (devices.self!==state.devices.self ||
+        devices.instance!==state.devices.instance)))return;
+    const panes=[...state.panes], pins=new Set();
+    for(const entry of entries){
+      const row=rows.find(r=>!r.archived && r.id===entry.sessionId &&
+        r.peer.id===entry.target && r.workspaceId===entry.workspaceId);
+      const d=row?.peer;
+      if(!d?.online || !d.capable || !d.instance ||
+        (!d.local && (d.mutual===false || (d.pairing && !d.mutual))))continue;
+      let tab=panes.find(p=>!p.retired && p.target===d.id && p.instance===d.instance &&
+        p.workspaceId===row.workspaceId && p.sessionId===row.id);
+      if(!tab){
+        // As with a local detour, defer all reads and native frames until activation.
+        if(d.native && !d.local && panes.filter(p=>p.native && !p.retired && !p.local).length>=6)continue;
+        tab={key:String(++sequence),target:d.id,instance:d.instance,workspaceId:row.workspaceId,
+          sessionId:row.id,title:row.title,name:d.name,native:!!(d.native || d.local),local:!!d.local,
+          messages:[],draft:'',blocked:'HIDDEN'};
+        panes.push(tab);
+      }
+      pins.add(tab.key);
+    }
+    if(!pins.size)return;
+    for(const key of state.pinnedKeys)pins.add(key);
+    const pinnedKeys=[...pins];
+    if(pinnedKeys.length===state.pinnedKeys.length && pinnedKeys.every((k,i)=>state.pinnedKeys[i]===k))return;
+    update({devices:state.devices??devices,panes,pinnedKeys});
+  }
+  function togglePin(key) {
+    if (!pane(key)) return;
+    const pinned = state.pinnedKeys;
+    update({ pinnedKeys: pinned.includes(key) ? pinned.filter(k => k !== key) : [...pinned, key] });
+  }
+  function close(key,which='one',confirmDraft=()=>true) {
+    const order=orderedTabs(state);
+    const at=order.findIndex(p=>p.key===key);
+    if(at<0)return;
+    const remove=order.filter((p,i)=>shouldCloseTab(p,i,at,which));
+    if(!remove.length || (remove.some(p=>!p.native && p.draft) && !confirmDraft()))return;
+    intent++;
+    const keys=new Set(remove.map(p=>p.key));
+    const current=pane(state.focused);
+    closing=which==='one' && active && !remove[0].blocked && remove[0].native ? remove[0] : undefined;
+    for(const k of keys){retained.drop(k);reads.delete(k);writes.delete(k)}
+    const panes=state.panes.filter(p=>!keys.has(p.key));
+    const visible=state.visible.filter(k=>!keys.has(k));
+    const change=!current || keys.has(current.key);
+    const focused=change ? visible[0] ?? recent.find(k=>!keys.has(k)) ?? panes[0]?.key : current.key;
+    const next=panes.find(p=>p.key===focused);
+    const leave=change && (!active || (next?.local && next.sessionId && !next.retired));
+    if(!leave && !visible.length && focused && active)visible.push(focused);
+    if(!panes.length){clock++;selection++;listing++;warmup.clear()}
+    update({panes,visible,atLimit:false,focused,empty:!panes.length,
+      ...(!panes.length?{selection:null,loading:false,error:null,...emptyPages()}:{})});
+    if(leave)navigate?.(next);
+    else if(change && focused)void resume(focused);
   }
   function draft(key, text) {
     const p = pane(key);
@@ -261,12 +385,14 @@ export function createSessionDesk(call) {
       if (blocked(failure(e))) lock(p, failure(e));
     }
   }
-  async function resume(key) {
+  async function resume(key,started) {
     const p = pane(key);
     if (!p || !enabled(p) || p.blocked !== 'HIDDEN') return refresh(key);
     const ticket = clock;
     try {
-      const { workspaces } = await call({ op: 'catalog', target: p.target, instance: p.instance });
+      const catalog=started && await started;
+      if(catalog?.error)throw catalog.error;
+      const { workspaces } = catalog ? catalog.result : await call({ op: 'catalog', target: p.target, instance: p.instance });
       if (clock !== ticket || !enabled(p) || pane(key)?.blocked !== 'HIDDEN') return;
       const w = workspaces.find(entry => entry.id === p.workspaceId);
       if (!w) return lock(p, 'DENIED');
@@ -302,14 +428,54 @@ export function createSessionDesk(call) {
     const focused = panes.includes(verified[position.focus]) ? verified[position.focus] : panes[0];
     update({ panes, visible:panes.map(p => p.key), focused:focused.key });
   }
+  const opening=new WeakMap();
+  const fetchCatalog=candidate=>call({op:'catalog',target:candidate.id,instance:candidate.instance})
+    .then(result=>({result}),error=>({error}));
+  const nativeEntry=entry=>entry?.source && entry.peer?.native && entry.peer.mutual && !entry.peer.local && entry.peer.instance;
+  // Start both reads on the actual click, before the host swaps the main slot.
+  // Only this request can consume them, once. Never cache a prior grant.
+  function begin(entry){
+    if(!nativeEntry(entry))return;
+    const devices=call({op:'devices'});
+    devices.catch(()=>{});
+    opening.set(entry,{at:Date.now(),devices,catalog:fetchCatalog(entry.peer)});
+  }
   async function open(target, { preview = false, preferences = false, entry = null, resume:position = null } = {}) {
     active = true;
-    update({ inView: true, preview, preferences });
+    const requested=++intent;
+    update({ inView: true, preview, preferences, empty:!!entry?.empty });
     const ticket = ++clock;
-    await sync();
-    if (ticket !== clock || !active || state.problem || preferences) return;
+    if(entry?.empty){update({visible:[],focused:undefined,selection:null});return}
+    const started=opening.get(entry);
+    opening.delete(entry);
+    const early=started && !preferences && Date.now()-started.at<500 ? started : null;
+    const syncing = sync(early?.devices);
+    // For paired native rows the index provides both connection generations.
+    // Check the exact catalog and roster in parallel. Neither result alone
+    // authorizes a pane. A superseded read must not leak an unhandled rejection.
+    const pendingCatalog = nativeEntry(entry) && !preferences ? early?.catalog ?? fetchCatalog(entry.peer) : null;
+    await syncing;
+    if (ticket !== clock || requested!==intent || !active || state.problem || preferences) return;
+    if (entry?.source && (entry.source.self !== state.devices?.self ||
+        entry.source.instance !== state.devices?.instance)) {
+      warmup.clear();
+      retained.clear();
+      update({error:'OFFLINE'});
+      return;
+    }
     if (position && !target && !entry && !preview && !state.panes.length) {
       return restore(position, ticket);
+    }
+    if(entry?.tab){
+      const current=pane(entry.tab);
+      if(!current)return;
+      const visible=pane(entry.splitWith) ? [entry.splitWith,current.key] : [current.key];
+      update({visible,focused:current.key});
+      await Promise.all(visible.map(k=>{
+        const p=pane(k);
+        return resume(k,p?.target===entry.peer?.id && p?.instance===entry.peer?.instance ? pendingCatalog : undefined);
+      }));
+      return;
     }
     // The native picker names a destination. Never leave an unrelated
     // composer as the active input when that destination has no open tab.
@@ -323,41 +489,94 @@ export function createSessionDesk(call) {
       // The index may contain a later page. Do not substitute the first row
       // or follow a reconnect to a different instance. Host rechecks membership.
       if (!enabled(route)) return lock(route, unavailable(route));
-      await select(route.target,route.workspaceId);
-      if (ticket !== clock || !active || state.error || !enabled(route)) return;
+      await select(route.target,route.workspaceId,true,pendingCatalog);
+      if (ticket !== clock || requested!==intent || !active || state.error || !enabled(route)) return;
       if (!state.selection || !sameWorkspace(route,state.selection)) return lock(route,'DENIED');
+      // select just checked this exact source, destination and workspace.
+      // A local detour leaves no visible pane for select's refresh loop.
+      const returning=state.panes.find(p=>p.native && p.blocked==='HIDDEN' && !p.retired &&
+        sameWorkspace(p,route) && p.sessionId===entry.id);
+      if(returning)patch(returning.key,{blocked:null,error:null,
+        workspace:state.workspaces.find(w=>w.id===route.workspaceId)?.name,title:entry.title || returning.title});
       const row = entry.id ? { id:entry.id, workspaceId:route.workspaceId, title:entry.title } : undefined;
-      await show(row, true);
-      if (ticket === clock && active) await Promise.all(state.visible.map(resume));
+      await show(row, true, entry.split);
+      if (ticket === clock && requested===intent && active) await Promise.all(state.visible.map(k=>resume(k)));
       return;
     }
     const selected = state.selection;
     if (target || selected) await select(target || selected.target, selected?.workspaceId);
-    if (!preview && ticket === clock && active) await Promise.all(state.visible.map(resume));
+    if (!preview && ticket === clock && requested===intent && active) await Promise.all(state.visible.map(k=>resume(k)));
   }
   function hide() {
+    warmup.clear();
     active = false;
     clock++; scan++; selection++; listing++;
     reads.clear();
     update({ inView: false, preview: false, preferences: false, ...emptyPages(), workspaces: [], panes: state.panes.map(p => ({
-      ...p, title: '', workspace: '', messages: [], busy: false, blocked: p.blocked || 'HIDDEN', loading: false,
+      ...p, title: p.native ? p.title : '', workspace: '', messages: [], busy: false, blocked: p.blocked || 'HIDDEN', loading: false,
     })) });
   }
-  return { get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    verifyNative,
+  function browse(){
+    if(!state.sidebar && active && state.indexed && state.selection?.workspaceId){
+      update({indexed:false});
+      void list(state.selection.workspaceId);
+    }
+  }
+  return { warmup, retained, begin, browse, get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    verifyNative,rememberLocal,activate,split,togglePin,restorePins,
+    consumeClosed(key){if(closing?.key===key){const p=closing;closing=undefined;return p}},
     nativeOpened(key,data) {
       const p=pane(key);
-      if (!p?.native || p.blocked || !enabled(p) || !sameWorkspace(p,data) ||
-          typeof data.sessionId!=='string' || !data.sessionId || data.sessionId.length>256 ||
-          (p.sessionId && p.sessionId!==data.sessionId &&
-            !(data.type==='relay-native-navigated' && data.previous===p.sessionId))) return false;
+      if (!p?.native || p.blocked || !enabled(p) || !sameDevice(p,data) ||
+          typeof data.sessionId!=='string' || !data.sessionId || data.sessionId.length>256) return false;
+      const moved=data.type==='relay-native-navigated';
+      if(moved ? !p.sessionId || data.previous!==p.sessionId :
+          (p.sessionId && p.sessionId!==data.sessionId))return false;
+      // A host may reuse its existing blank. Do not leave two editors
+      // writing the same draft or replace its original Document.
+      if(!p.sessionId && data.workspaceId===p.workspaceId){
+        const existing=state.panes.find(q=>q.key!==key && !q.retired && sameWorkspace(q,p) &&
+          q.sessionId===data.sessionId && (!q.blocked || q.blocked==='HIDDEN'));
+        if(existing){
+          const selected=state.focused===key;
+          const pins=state.pinnedKeys;
+          if(pins.includes(key) && !pins.includes(existing.key))
+            update({pinnedKeys:pins.map(k=>k===key?existing.key:k)});
+          if(selected)void focus(existing.key);
+          close(key,'duplicate');
+          return true;
+        }
+      }
+      if(data.workspaceId!==p.workspaceId) {
+        if(!moved || data.previousWorkspaceId!==p.workspaceId || data.sessionId===p.sessionId)return false;
+        const workspace=p.workspaceChoices?.find(w=>w.id===data.workspaceId);
+        if(!workspace)return false;
+        patch(key,{sessionId:data.sessionId,workspaceId:workspace.id,workspace:workspace.name,
+          title:undefined,loading:false});
+        return true;
+      }
       patch(key,{sessionId:data.sessionId,loading:false,
         ...(typeof data.title==='string' && data.title.trim() ? {title:data.title.slice(0,200)} : {})});
       return true;
     },
     markFocused(key) { if (state.focused !== key && state.visible.includes(key)) update({focused:key}); },
-    sidebar: wide => update({ sidebar: wide }), preferences: preferences => update({ preferences }),
+    sidebar(wide) {
+      update({ sidebar: wide });
+      if(!wide)browse();
+    },
+    preferences: preferences => update({ preferences }),
     open, hide, select, list, more, show, focus, close, draft, submit, refresh, sync };
+}
+
+// Sort labels only. Moving native panes would reload the embedded editors.
+export function orderedTabs({panes,pinnedKeys=[]}) {
+  const byKey=new Map(panes.map(p=>[p.key,p]));
+  const tabs=[];
+  for(const key of pinnedKeys){
+    if(byKey.has(key))tabs.push({...byKey.get(key),pinned:true});
+    byKey.delete(key);
+  }
+  return tabs.concat(Array.from(byKey.values(),p=>({...p,pinned:false})));
 }
 
 export function machineGroups(peers) {
@@ -385,6 +604,14 @@ function errorRenderer(text) {
     HOST_UNAVAILABLE: text('目标设备暂时无法处理会话。', 'Session service unavailable on this device.'),
     HOST_TIMEOUT: text('目标设备响应超时，请先核对会话。', 'Host timed out. Check the chat before retrying.'),
     HIDDEN: text('正在核对访问权限…', 'Checking access…'),
+    PAGE_TIMEOUT: text('目标机的 DSH 页面加载超时，尚未打开会话。','The DSH page timed out before starting a chat.'),
+    PAGE_FAILED: text('未能加载目标机的 DSH 页面，请检查目标机的 DSH 是否在运行。','Could not load DSH. Check that the app is running on the target.'),
+    PAGE_DENIED: text('目标机拒绝了页面访问，请检查设备管理中的连接状态。','Page access was denied. Check the connection in Device management.'),
+    CATALOG_TIMEOUT: text('目标机的工作区或会话列表同步超时。','The target workspace or session list did not sync in time.'),
+    COMPOSER_TIMEOUT: text('已选中目标会话，但原生输入框未就绪。','The session was selected but its native composer did not load.'),
+    BLANK_INTERRUPTED: text('目标机未能选中新会话，请先查看工作区中是否已创建。','The new conversation was not selected. Check the workspace before trying again.'),
+    OPEN_TIMEOUT: text('目标机打开会话超时，请先查看工作区再重试。','Opening the chat timed out. Check the workspace before retrying.'),
+    OPEN_FAILED: text('目标机未能打开会话，请从列表重新选择。','The chat could not be opened. Select it from the list again.'),
     BUSY: text('会话正在运行，请稍后重试。', 'This session is busy. Try again shortly.'),
   };
   const error = code => code ? <div className="rdError" role="alert">{errors[code] || text('操作未完成，请重试。', 'Request failed. Please retry.')}</div> : null;
@@ -460,6 +687,21 @@ function DeviceTree({desk,state,text,onShow,colors}) {
   </nav>;
 }
 
+function tabTitle(p,text) {
+  return p.blocked && p.blocked!=='HIDDEN' ? text('暂停访问','Access paused') :
+    p.title || text('新会话','New session');
+}
+
+export function ChatTabs({desk,state,text,colors,switching,onPick,available}) {
+  const close=(key,which)=>desk.close(key,which,()=>window.confirm(text(
+    '关闭所选标签并丢弃其中未发送的旧版草稿？','Close the selected tabs and discard their unsent legacy drafts?')));
+  const tabs=orderedTabs(state).map(p=>({...p,title:available && !available(p) ? text('暂停访问','Access paused') : tabTitle(p,text)}));
+  return <SessionTabs tabs={tabs} active={state.focused} split={state.visible.length===2} switching={switching}
+    text={text} colors={colors} onSplit={()=>void desk.split()} onClose={close}
+    onTogglePin={desk.togglePin}
+    onActivate={key=>{onPick?.();void desk.activate(key)}}/>;
+}
+
 export function SessionDesk({ desk, t, request, onClose, policy }) {
   const text = translate(t);
   const state = React.useSyncExternalStore(desk.subscribe, desk.get);
@@ -488,7 +730,7 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
     };
   },[]);
   const [browse, setBrowse] = React.useState(!request?.entry && !request?.resume);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     let stopped = false, timer, tick = 0;
     const poll = async () => {
       if (stopped) return;
@@ -497,7 +739,7 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
         if (stopped) return;
         const s = desk.get();
         if (++tick % 2 === 0) void desk.verifyNative();
-        if (tick % 5 === 0 && !s.loading && !s.error && s.selection?.workspaceId) {
+        if (tick % 5 === 0 && !s.indexed && !s.loading && !s.error && s.selection?.workspaceId) {
           void desk.list(s.selection.workspaceId, true);
         }
         for (const key of s.visible) {
@@ -516,11 +758,10 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
       clearTimeout(timer);
     };
   }, [request, desk]);
-  React.useEffect(()=>()=>desk.hide(),[desk]);
+  React.useLayoutEffect(()=>()=>desk.hide(),[desk]);
+  React.useEffect(()=>{if(browse && !state.sidebar && state.indexed)desk.browse()},[browse,state.sidebar,state.indexed,desk]);
   const error = errorRenderer(text);
-  const paneName = p => p.blocked === 'HIDDEN' ? text('已收起', 'Collapsed') :
-    p.blocked ? text('暂停访问', 'Access paused') : p.title || text('新会话', 'New session');
-  const activate = key => {desk.preferences(false);setBrowse(false);void desk.focus(key);};
+  const paneName = p => tabTitle(p,text);
   const current = state.panes.findIndex(p=>p.key===state.focused);
   const switching = preferences || (!state.sidebar && browse) || current<0;
   return <section ref={panel} data-dsh-session-desk="" aria-label={text('多端会话', 'Device sessions')}
@@ -529,23 +770,8 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
     <header className="rdTop">
       <button className="rdClose" aria-label={text('返回本机会话','Back to local chat')} title={text('返回本机会话','Back to local chat')} onClick={onClose}>←</button>
       {!state.sidebar && <button className="rdBrowseToggle" aria-pressed={browse} onClick={()=>{desk.preferences(false);setBrowse(v=>!v);}}><Computer/>{text('设备','Devices')}</button>}
-      <div className="rdTabs">
-        {state.panes.map(p => <button key={p.key} title={paneName(p)} aria-pressed={!preferences && state.visible.includes(p.key)}
-          onClick={() => activate(p.key)}>
-          {p.name || p.target} · {paneName(p)}</button>)}
-      </div>
-      <div className="rdCompact">
-        {state.panes.length>0 && <label>
-          <span className={switching ? undefined : 'rdCountLabel'}>{text('会话','Chats')}</span>
-          {!switching && (current+1)+'/'+state.panes.length}
-          <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>
-          <select data-desk-switch="" aria-label={text('切换会话','Switch chat')} value={switching?'':state.focused}
-            onChange={e=>{if(e.target.value)activate(e.target.value);}}>
-            {switching && <option disabled value="">{text('选择会话','Choose a chat')}</option>}
-            {state.panes.map(p=><option key={p.key} value={p.key}>{p.name || p.target} · {paneName(p)}</option>)}
-          </select>
-        </label>}
-      </div>
+      <ChatTabs desk={desk} state={state} text={text} colors={colors} switching={switching}
+        onPick={()=>{desk.preferences(false);setBrowse(false)}}/>
       <button data-desk-settings="" aria-pressed={preferences} onClick={() => desk.preferences(!preferences)}>{text('设备管理', 'Device management')}</button>
     </header>
     {error(state.problem)}
@@ -554,18 +780,19 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
       <h2>{text('设备管理', 'Device management')}</h2>
       {policy?.(text)}
     </section> : null}
-      <div hidden={preferences} className={'rdBody' + (!state.sidebar && (browse || !state.visible.length) ? ' rdBrowse' : '')}>
-        {!state.sidebar && (browse || !state.visible.length) && <aside className="rdNav">
+      <div hidden={preferences} className={'rdBody' + (!state.sidebar && (browse || (!state.empty && !state.visible.length)) ? ' rdBrowse' : '')}>
+        {!state.sidebar && (browse || (!state.empty && !state.visible.length)) && <aside className="rdNav">
           <DeviceTree desk={desk} state={state} colors={colors} text={text} onShow={()=>setBrowse(false)}/>
         </aside>}
         <div className="rdMain">
           {!state.visible.length && <div className="rdEmpty">
             <Computer size={30}/>
-            <strong>{text('选择机器，打开会话', 'Choose a device to get started')}</strong>
-            <p>{text('展开左侧的机器可新建或继续会话。打开第二条会话即可并排查看。', 'Choose a device on the left to start or resume a chat. Open another to view both side by side.')}</p>
+            <strong>{text('选择会话', 'Choose a chat')}</strong>
+            <p>{state.sidebar ? text('从侧栏打开已有会话，或点「＋」新建。', 'Select a chat in the sidebar or use + to start one.') :
+              text('点「设备」查看会话。','Open Devices to browse chats.')}</p>
           </div>}
           <div className="rdPanes">
-            {state.panes.filter(p=>state.visible.includes(p.key) || (p.native && !p.blocked)).map(p=>{
+            {state.panes.filter(p=>state.visible.includes(p.key) || (p.native && !p.local && !p.blocked)).map(p=>{
               const Component=p.native ? NativePane : Pane;
               return <Component key={p.key} p={p} title={paneName(p)} desk={desk} text={text} error={error}
                 hidden={!state.visible.includes(p.key)} focused={state.focused===p.key} color={colors.get(p.target)}/>;
@@ -576,61 +803,175 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
   </section>;
 }
 
+// Only known failure types travel to the UI. Never surface raw host errors.
+export function nativeFailure(code,sent,existing) {
+  if (code==='TIMEOUT')return sent?'OPEN_TIMEOUT':'PAGE_TIMEOUT';
+  if (code==='SESSION_NOT_FOUND' && !existing)return 'BLANK_INTERRUPTED';
+  if (['OFFLINE','SESSION_NOT_FOUND','WORKSPACE_NOT_FOUND','HOST_UNAVAILABLE',
+    'CATALOG_TIMEOUT','COMPOSER_TIMEOUT','BLANK_INTERRUPTED','OPEN_TIMEOUT','PAGE_DENIED'].includes(code))return code;
+  return sent?'OPEN_FAILED':'PAGE_FAILED';
+}
+
+// Older embedded clients lock their view to the initial workspace. A pick
+// still creates a real DSH blank, but the old frame then stays inert. Reopen
+// that exact ID with a fresh handshake. Never click, create or send for it.
+export function followLegacyPicker(doc,choices,from,reopen) {
+  let observer,timer;
+  function clear(){observer?.disconnect();clearTimeout(timer)}
+  function click(e) {
+    if(!e.isTrusted || !blankWorkspaceChip(doc,from.sessionId,true))return;
+    const item=e.target.closest?.('button[role="menuitem"]');
+    if(!item)return;
+    clear();
+    const label=item.textContent.trim();
+    const matches=choices.filter(w=>workspaceLabelMatches(w.name,label));
+    if(!label || matches.length!==1 || matches[0].id===from.workspaceId)return;
+    observer=new doc.defaultView.MutationObserver(()=>{
+      if(!doc.documentElement.inert)return;
+      const sessionId=doc.querySelector('[data-composer-card][data-composer-session]')?.getAttribute('data-composer-session');
+      if(!sessionId || sessionId.length>256 || sessionId===from.sessionId ||
+          blankWorkspaceChip(doc,sessionId)?.textContent.trim()!==label)return;
+      clear();
+      reopen({workspaceId:matches[0].id,sessionId,previous:from.sessionId,previousWorkspaceId:from.workspaceId});
+    });
+    observer.observe(doc.documentElement,{childList:true,subtree:true,attributes:true,
+      attributeFilter:['inert','data-composer-session','data-conversation-session','data-content-phase'],characterData:true});
+    timer=setTimeout(clear,7500);
+  }
+  doc.addEventListener('click',click,true);
+  return ()=>{clear();doc.removeEventListener('click',click,true)};
+}
+
 function NativePane({p,title,desk,text,error,focused,color,hidden}) {
-  const frame=React.useRef(null);
+  const mount=React.useRef(null);
   const [large,enlarge]=React.useState(false);
   const [state,setState]=React.useState('loading');
   const [attempt,retry]=React.useState(0);
-  React.useEffect(()=>{
-    if(p.blocked || !frame.current)return;
-    const el=frame.current;
+  const pendingSwitch=React.useRef(null);
+  // Layout cleanup runs before React disconnects the iframe's ancestors.
+  React.useLayoutEffect(()=>{
+    if(p.blocked || !mount.current){pendingSwitch.current=null;return}
+    const switching=pendingSwitch.current;
+    let stopPicker;
     const origin=location.origin;
-    const nonce=requestId();
-    let done=false;
-    const fail=()=>{done=true;setState('failed');};
-    const timeout=window.setTimeout(fail,45000);
+    const url=nativePage(document,origin,p);
+    if (!url) { setState('PAGE_FAILED');return; }
+    if(attempt)desk.warmup.clear();
+    const retained=!attempt && desk.retained.take(desk.get().devices,p,mount.current);
+    const spare=!retained && !attempt && desk.warmup.take(desk.get().devices,p,mount.current);
+    const el=retained?.frame ?? spare?.frame ?? document.createElement('iframe');
+    el.referrerPolicy='no-referrer';
+    el.dataset.nativeView=p.target;
+    el.style.visibility='hidden';
+    el.title=(p.name||p.target)+' · '+title;
+    const nonce=retained?.nonce ?? requestId();
+    let done=false,sent=false,failed=false,workspaceSwitch=false;
+    const fail=code=>{
+      if(failed)return;
+      failed=true;
+      dispose();
+      setState(nativeFailure(code,sent,done || !!p.sessionId));
+    };
+    const send=()=>{
+      if(sent || failed || !el.contentWindow)return;
+      sent=true;
+      window.clearTimeout(timeout);
+      timeout=window.setTimeout(()=>fail('TIMEOUT'),45000);
+      el.contentWindow.postMessage({type:'relay-native-open',nonce,...address(p),
+        workspaceId:switching?.workspaceId ?? p.workspaceId,sessionId:switching?.sessionId ?? p.sessionId,
+        workspaceSwitch:!!p.workspaceChoices},origin);
+    };
+    let timeout=window.setTimeout(()=>fail('TIMEOUT'),45000);
     const matches=data=>data?.target===p.target && data.instance===p.instance;
+    const watchPicker=data=>{
+      stopPicker?.();
+      stopPicker=followLegacyPicker(el.contentDocument,p.workspaceChoices,data,next=>{
+        if(failed || !done || !el.isConnected)return;
+        pendingSwitch.current=next;
+        retry(n=>n+1);
+      });
+    };
     const receive=event=>{
-      if(event.origin!==origin || !el.contentWindow || event.source!==el.contentWindow)return;
+      if(failed || event.origin!==origin || !el.contentWindow || event.source!==el.contentWindow)return;
       const data=event.data;
-      if(data?.type==='relay-native-error' && (!data.nonce || data.nonce===nonce))return fail();
+      if(data?.type==='relay-native-error' && (!data.nonce || data.nonce===nonce))return fail(data.code);
       if(!matches(data))return;
       if(['relay-native-title','relay-native-navigated'].includes(data.type) && data.nonce===nonce && done) {
         if(!desk.nativeOpened(p.key,data))fail();
+        else if(stopPicker && data.type==='relay-native-navigated')watchPicker(data);
         return;
       }
       if(done)return;
       if(data.type==='relay-native-ready'){
-        el.contentWindow.postMessage({type:'relay-native-open',nonce,...address(p),sessionId:p.sessionId},origin);
-      } else if(data.type==='relay-native-opened' && data.nonce===nonce){
-        if (!desk.nativeOpened(p.key,data))return fail();
+        send();
+      } else if(sent && data.type==='relay-native-opened' && data.nonce===nonce){
+        if(switching && (data.sessionId!==switching.sessionId || data.workspaceId!==switching.workspaceId))return fail();
+        if(!desk.nativeOpened(p.key,switching ? {...data,...switching,type:'relay-native-navigated'} : data))return fail();
+        pendingSwitch.current=null;
+        workspaceSwitch=data.workspaceSwitch===true;
+        if(p.workspaceChoices && !workspaceSwitch && el.contentDocument) {
+          watchPicker(data);
+        }
         done=true;
         window.clearTimeout(timeout);
+        el.style.visibility='visible';
         setState('visible');
       }
     };
     const focus=()=>desk.markFocused(p.key);
     const loaded=()=>{
-      try {el.contentWindow.addEventListener('focus',focus);}
+      try {
+        const status=el.contentWindow.performance?.getEntriesByType?.('navigation')?.[0]?.responseStatus;
+        if(status===401 || status===403)return fail('PAGE_DENIED');
+        if(status>=400)return fail();
+        el.contentWindow.addEventListener('focus',focus);
+      }
       catch { fail(); }
     };
     setState('loading');
     window.addEventListener('message',receive);
     el.addEventListener('load',loaded);
-    const base=new URL(p.local?'index.html':'dsh-native/'+p.instance+'/',document.baseURI);
-    if(base.origin===origin && (p.local || /^[a-f0-9]{32}$/.test(p.instance))) el.src=base.href+'#dsh-relay-native=1';
-    else fail();
-    return ()=>{
+    if(retained) {
+      sent=done=true;
+      window.clearTimeout(timeout);
+      workspaceSwitch=retained.workspaceSwitch;
+      const resumed={...p,sessionId:retained.sessionId};
+      if(!p.sessionId && !desk.nativeOpened(p.key,{...address(p),sessionId:retained.sessionId})){
+        fail('SESSION_NOT_FOUND');return;
+      }
+      loaded();
+      if(!failed){
+        if(p.workspaceChoices && !workspaceSwitch)watchPicker(resumed);
+        el.style.visibility='visible';
+        setState('visible');
+      }
+    } else if(!spare) {
+      el.src=url;
+      mount.current.append(el);
+    } else {
+      loaded();
+      if(!failed && spare.ready)send();
+    }
+    function dispose(){
+      stopPicker?.();
       window.clearTimeout(timeout);
       window.removeEventListener('message',receive);
       el.removeEventListener('load',loaded);
       try {el.contentWindow?.removeEventListener('focus',focus);}catch {}
-    };
+      const snapshot=desk.get();
+      const closed=desk.consumeClosed(p.key);
+      const tab=closed || snapshot.panes.find(item=>item.key===p.key);
+      if(done && !failed && !snapshot.problem && !pendingSwitch.current && tab &&
+          (closed || !snapshot.inView) && desk.retained.park(snapshot.devices,tab,el,
+            {nonce,workspaceSwitch,closed:!!closed}))return;
+      el.remove();
+    }
+    return dispose;
     // A blank getting its real session ID is not a reason to reload its composer.
   },[desk,p.key,p.blocked,attempt]);
   const name=p.name||p.target;
   React.useEffect(()=>{if(hidden || !focused)enlarge(false)},[hidden,focused]);
-  return <section hidden={hidden} className="rdPane" data-expanded={large||undefined} data-desk-pane={p.target} data-session-id={p.sessionId} data-focused={focused||undefined}>
+  return <section hidden={hidden} className="rdPane" style={{order:desk.get().visible.indexOf(p.key)}} data-expanded={large||undefined} data-desk-pane={p.target} data-session-id={p.sessionId} data-focused={focused||undefined}>
     <div className="rdPaneTop rdNativeTop">
       <span><i className="rdMarker" style={color}/>{name}{p.workspace && p.workspace!==name ? ' · '+p.workspace : ''}</span>
       <button className="rdExpand" aria-label={large?text('还原会话','Restore pane'):text('展开会话','Expand pane')}
@@ -641,11 +982,11 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
     </div>
     <div className="rdNative">
       {p.blocked ? error(p.blocked) : <>
-        <iframe ref={frame} key={attempt} data-native-view={p.target} referrerPolicy="no-referrer"
-          style={{visibility:state==='visible'?'visible':'hidden'}} title={name+' · '+title}/>
+        <div ref={mount} style={{display:'contents'}}/>
         {state!=='visible' && <div className="rdWait" role="status">
           {state==='loading' ? text('正在打开原生会话…','Opening original conversation…') : <>
-            <p>{text('无法显示目标机的会话，请检查连接和设备权限。','Check the device connection and permissions.')}</p>
+            {error(state)}
+            <small>{state}</small>
             <button onClick={()=>retry(v=>v+1)}>{text('重新打开','Try again')}</button>
           </>}
         </div>}
@@ -672,7 +1013,7 @@ function Pane({ p, title, desk, text, error, focused, color }) {
   },[]);
   const submit = () => { following.current = true; void desk.submit(p.key); };
   const destination = p.name || p.target;
-  return <section className="rdPane" data-desk-pane={p.target} data-session-id={p.sessionId} data-focused={focused || undefined}>
+  return <section className="rdPane" style={{order:desk.get().visible.indexOf(p.key)}} data-desk-pane={p.target} data-session-id={p.sessionId} data-focused={focused || undefined}>
     <div className="rdPaneTop">
       <div><strong><span aria-hidden="true" className="rdMarker" style={color}/>{destination}</strong>
         <div title={title}>{p.workspace && p.workspace + ' / '}{title}</div>
@@ -713,7 +1054,26 @@ function Pane({ p, title, desk, text, error, focused, color }) {
   </section>;
 }
 
-const deskCss = `
+// Chromium's customizable select retains form and keyboard behavior. Older
+// engines fall back to their native picker. Never restyle other plugins.
+export const pickerCss = `
+@supports (appearance:base-select) {
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) select,
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) select::picker(select){appearance:base-select}
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) select{cursor:pointer;align-items:center;gap:4px}
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) select::picker-icon{content:"";width:6px;height:6px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:.72;margin:-3px 4px 0 0}
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) select:open::picker-icon{transform:rotate(225deg);margin-top:3px}
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) select::picker(select){
+  margin-block:4px;box-sizing:border-box;padding:4px;border:1px solid var(--dsw-alias-border-l2,#8885);border-radius:10px;
+  color:var(--dsw-alias-label-primary,CanvasText);background:var(--dsw-alias-bg-layer-1,Canvas);
+  box-shadow:0 6px 22px #0003;max-height:min(55dvh,340px);max-width:calc(100vw - 16px);overflow-y:auto;overscroll-behavior:contain}
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) option{display:flex;align-items:center;gap:8px;padding:6px 9px;min-height:32px;border-radius:6px;white-space:normal;overflow-wrap:anywhere}
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) option:checked{color:var(--dsw-alias-brand-primary,#4584db);background:color-mix(in srgb,currentColor 12%,transparent)}
+ :is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) option:is(:hover,:focus-visible){background:var(--dsw-alias-interactive-bg-hover,#8882)}
+ @media(pointer:coarse){:is([data-relay-index],[data-dsh-session-desk],[data-dsh-session-tree]) option{min-height:44px}}
+}
+`;
+export const deskCss = pickerCss+`
 [data-dsh-session-desk],[data-dsh-session-tree] {
   --rd-base: var(--dsw-alias-bg-layer-1, #fff);
   --rd-ink: var(--dsw-alias-label-primary, #152334);
@@ -739,6 +1099,10 @@ const deskCss = `
 .rdTop button,.rdTabs{-webkit-app-region:no-drag}
 .rdTop button.rdClose,.rdPaneTop button{font-size:20px;line-height:1;padding:6px 9px;color:var(--rd-muted)}
 .rdTop>[data-desk-settings]{flex-shrink:0;font-size:13px}
+@media (min-width:768px) and (pointer:fine){
+ .rdTop button.rdClose{order:1}
+ .rdTop>[data-desk-settings]{order:2}
+}
 .rdBody,.rdPanes{display:flex;min-height:0;flex:1}
 .rdNav,.rdMain,.rdPane,.rdGroup{display:flex;flex-direction:column;min-height:0}
 .rdMain,.rdPane{flex:1}
@@ -809,7 +1173,8 @@ body[data-ds-dark-theme] :is([data-dsh-session-desk],[data-dsh-session-tree]){
  .rdTop .rdBrowseToggle,.rdTop>[data-desk-settings]{padding:4px 7px;font-size:13px;gap:4px}
  .rdCompact{display:flex;flex:1;justify-content:center}
  .rdCompact label{position:relative;display:flex;align-items:center;justify-content:center;min-height:44px;gap:3px;font-size:13px;font-weight:550;white-space:nowrap}
- .rdCompact select{position:absolute;inset:0;opacity:0;cursor:pointer;height:100%}
+ /* Clip the customizable select's internal label so it can't intercept a tap on ×. */
+ .rdTop .rdCompact label select{position:absolute;inset:0;opacity:0;cursor:pointer;height:100%;width:100%;overflow:hidden;padding:0}
  .rdCompact label:focus-within{outline:2px solid var(--rd-blue);border-radius:6px}
  .rdBody.rdBrowse .rdNav{width:100%;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));border:none;overflow:hidden}
  .rdBody.rdBrowse .rdMain,.rdPane:not([data-focused]){display:none}
@@ -839,4 +1204,4 @@ body[data-ds-dark-theme] :is([data-dsh-session-desk],[data-dsh-session-tree]){
  .rdCompose{padding-block:3px;margin-block:2px max(4px,env(safe-area-inset-bottom,0px))}
 }
 @media (max-width:375px){.rdTop .rdBrowseToggle svg,.rdTop .rdCountLabel{display:none}}
-`;
+`+tabCss;

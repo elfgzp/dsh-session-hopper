@@ -116,7 +116,7 @@ function loadClients(cfg) {
 function createSessionRouter(options) {
   const links = new Map();
   const calls = new Map();
-  const operations = new Set(['catalog', 'list', 'create', 'read', 'send', 'cancel']);
+  const operations = new Set(['catalog', 'list', 'create', 'read', 'send', 'cancel','organize']);
   const noticeTimes = new WeakMap(); // Host objects survive reconnects but not deregistration.
   function allowNotice(source, target, op) {
     let targets = noticeTimes.get(source.host);

@@ -115,3 +115,58 @@ test('a failed restart handoff keeps the restart requirement visible', async () 
   f.result.result.application = 'restart-required';
   assert.equal((await f.runner.run()).state, 'restart-required');
 });
+
+test('settings detect the newest paired release on file installs without fetching or installing it',async()=>{
+  const f=setup({release:null});
+  Object.assign(f.bundle,{source:'file:/private/archive.tgz',update:undefined});
+  f.ctx.pluginManager.listVersions=()=>assert.fail('file origins never contact a registry');
+  const info=await f.runner.settings([from,'0.8.0-rc.9',to,'file:private','../10']);
+  assert.deepEqual(info,{currentVersion:from,state:'manual',source:'file',latestFrom:'peer',latestVersion:to,peerCount:3});
+  assert.equal((await f.runner.settings([])).peerCount,0);
+  assert.equal((await f.runner.settings([to],to)).state,'manual');
+  assert.equal(f.calls.length,0);
+});
+
+test('checking and confirming the exact registry release are separate from unattended updates',async()=>{
+  const f=setup({release:null});
+  const candidate={version:to,tags:['latest'],bundle:true,prerelease:false};
+  const listed={status:'listed',installed:from,versions:[candidate],registry:null,omitted:0};
+  candidate.version='0.9.0';
+  f.result.to=candidate.version;
+  f.ctx.pluginManager.listVersions=async()=>listed;
+  const info=await f.runner.settings();
+  assert.equal(info.latestVersion,'0.9.0');
+  assert.equal(info.state,'available');
+  assert.equal(info.latestFrom,'registry');
+  assert.equal((await f.runner.run()).state,'unsupported');
+  assert.equal((await f.runner.settings([],'1.0.0')).state,'failed');
+  assert.equal(f.calls.length,0);
+  assert.equal((await f.runner.settings([],info.latestVersion)).state,'applied');
+  assert.equal(f.calls.length,1);
+  assert.deepEqual(f.calls[0].slice(0,2),[name,'0.9.0']);
+});
+
+test('skip deprecated, incompatible and untagged candidates and never upgrade on errors',async()=>{
+  const f=setup({release:null});
+  const v={version:'1.0.0',tags:['latest'],bundle:true,prerelease:false};
+  for(const change of [{tags:[]},{incompatible:{}},{deprecated:'withdrawn'},{bundle:false},{prerelease:true},{version:'1.0.0-rc.1'}]){
+    f.ctx.pluginManager.listVersions=async()=>({status:'listed',installed:from,versions:[{...v,...change}],omitted:0});
+    assert.notEqual((await f.runner.settings()).state,'available');
+  }
+  f.ctx.pluginManager.listVersions=async()=>{throw new Error('private path')};
+  assert.equal((await f.runner.settings()).state,'failed');
+  assert.equal(f.calls.length,0);
+});
+
+test('configured settings check preserves a local pin and respects activity and restart handoff',async()=>{
+  const f=setup({restart:async()=>true});
+  f.ctx.pluginManager.listVersions=()=>assert.fail('no lookup for a pin');
+  assert.equal((await f.runner.settings(['8.0.0'])).latestVersion,to);
+  f.agent.status='running';
+  assert.equal((await f.runner.settings([],to)).state,'busy');
+  assert.equal(f.calls.length,0);
+  f.agent.status='idle';
+  f.result.result.application='restart-required';
+  assert.equal((await f.runner.settings([],to)).state,'restarting');
+  assert.equal(f.calls.length,1);
+});

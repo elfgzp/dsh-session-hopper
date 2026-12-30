@@ -1,6 +1,6 @@
 # 在新电脑上安装 DSH 串门
 
-[下载 DSH-Setup.ps1](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/install/DSH-Setup.ps1) ｜ [查看安装器源文件](https://github.com/elfgzp/dsh-session-hopper/tree/install/installer)
+[下载 DSH-Setup.ps1](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1) ｜ [查看安装器源文件](https://github.com/elfgzp/dsh-session-hopper/tree/feat/workspace-tabs-and-setup/installer)
 
 如果浏览器直接显示脚本，用「另存为」保留原文件名。Windows、macOS 和 Linux 使用同一份文件。下载后在所在目录打开终端。
 
@@ -17,6 +17,28 @@
 **运行条件**　无需 Git 或 SSH。优先使用带 npm 的 Node.js 24.22.3 以上的 24.x，或 26.13.1 及更高版本。缺少时从 nodejs.org 下载并校验，存放于当前用户目录。内置的是串门安装包。全新 Web 安装仍需访问 npm 软件源，以安装 DSH 0.4.0-rc.1 和 pnpm 11.28.5。系统策略禁止运行脚本时请使用所在组织批准的分发流程。
 
 **已有环境**　遇到旧版 Relay、不同版本的串门、缺失清单的非空配置时会停止。请先按[迁移说明](../README.md#从-dsh-relay-迁移)处理。新建 Web 默认在本机回环地址选择空闲端口。`--no-open` 只控制 Web 自动打开浏览器。
+
+## 0.9.1-setup.2 预览验收 · 2026-12-30
+
+本分支下载的脚本内含 0.9.1-setup.2 插件。此脚本用于新机初始化，已有不同版本时会停止。下方旧版记录只适用于原验收版本。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `DSH-Setup.ps1` | `6542d11efd0bd9650c6413721ab376c880b8399ac1fc98c7fd81b889250864fb` |
+| `dsh-session-hopper-0.9.1-setup.2.tgz` | `dff07cef67acbac66d9d3224ecfd88b023dc27fcde7b9136096585281dba554b` |
+
+在 Linux x64 隔离目录中使用 Node.js 24.22.3 和已安装的项目依赖，从仓库根目录运行以下命令。安装器连续构建两次，脚本和内置插件包的摘要均一致。包内 22 个文件与源码目录逐一比对通过。
+
+```sh
+node scripts/build.mjs
+node scripts/check.mjs
+node scripts/check-evidence.mjs
+node --test --test-force-exit --test-timeout=60000 installer/test/*.mjs packages/plugin/test/*.test.mjs packages/server/test/*.test.mjs
+sh installer/build.sh
+sha256sum DSH-Setup.ps1 installer/distribution/dsh-session-hopper-0.9.1-setup.2.tgz
+```
+
+自动化测试通过 387 项，失败 0 项，跳过 0 项。源码检查通过 83 项。文档校验覆盖 17 页、97 个本地链接和 58 张截图。此次未重新执行跨系统真机安装和配对。[工作区与标签栏](session-list.md)及[本机导航与远端加载](native-navigation.md)中的截图来自先前的隔离验收。
 
 ## 0.9.1-setup.1 验收 · 2026-12-30
 

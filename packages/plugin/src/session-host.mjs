@@ -25,8 +25,10 @@ function visible(item, created) {
 function members(ws) {
   // SessionSummary omits delegationDepth; rc.1 indexes headers without disk I/O.
   if (typeof ws.getSessionHeaders !== 'function') return ws.sessionIds;
+  // DSH also marks ordinary user forks as seeded because they inherit history.
+  // The delegation fields, not the presence of inherited messages, identify children.
   return ws.getSessionHeaders().filter(header => !header.parentSession && !header.origin
-    && !header.delegationDepth && !header.isSeeded).map(header => header.id);
+    && !header.delegationDepth).map(header => header.id);
 }
 
 function metadata(item, workspaceId) {
@@ -80,10 +82,23 @@ function transcript(page) {
   return { messages: messages.reverse(), truncated };
 }
 
-export function createSessionHost(ctx) {
+export function createSessionHost(ctx, getReading=()=>ctx.sessionStatus) {
   // Unsent local drafts are not relay sessions. Remember only the blank sessions
   // created through this instance until they acquire a turn.
   const created = new Set();
+
+  async function readingBaseline(signal) {
+    const service=getReading();
+    if (!service?.follow || !service.mark) return;
+    // The initial frame is a complete snapshot. Leaving the loop closes the
+    // subscription immediately, including the underlying remote-access feed.
+    try {
+      for await (const frame of service.follow(signal)) {
+        if (frame.type==='baseline')return new Map(frame.items.map(r=>[r.sessionId,r]));
+        break;
+      }
+    } catch { signal.throwIfAborted(); }
+  }
 
   function available() {
     try {
@@ -112,30 +127,41 @@ export function createSessionHost(ctx) {
     return selected;
   }
 
-  async function catalog(controller, registry, signal, workspaceId) {
+  async function catalog(controller, registry, signal, workspaceId, filter='active', details=false) {
     if (workspaceId !== undefined) workspace(registry, workspaceId);
-    const { items } = await controller.list({}, signal);
+    const [{items},reading]=await Promise.all([controller.list({},signal),details?readingBaseline(signal):null]);
     const workspaces = workspaceId === undefined ? registry.list() : [workspace(registry, workspaceId)];
     const membership = new Map();
     for (const ws of workspaces) {
       for (const id of members(ws)) membership.set(id, ws.id);
     }
     const archived = new Set(registry.archivedSessionIds);
+    const pins = new Map((registry.pinnedSessionIds ?? []).map((id,i)=>[id,i]));
+    const manageable = details && ['archiveSession','unarchiveSession','pinSession','unpinSession']
+      .every(method=>typeof registry[method]==='function');
     const results = [];
     for (const item of items) {
       const id = item.sessionId;
       if (!item.blank) created.delete(id);
-      if (membership.has(id) && !archived.has(id) && visible(item, created)) {
-        results.push({ info: metadata(item, membership.get(id)), busy: item.running === true });
+      const hidden=archived.has(id);
+      if (membership.has(id) && (filter==='all' || hidden===(filter==='archived')) && visible(item, created)) {
+        const info=metadata(item, membership.get(id));
+        if (manageable) Object.assign(info,{manageable:true,archived:hidden,pinned:pins.has(id),pinRank:pins.get(id)});
+        if (manageable && !hidden && reading) {
+          const record=reading.get(id);
+          info.completedTurn=record?.completedTurn??0;
+          info.unread=record?.manualUnread===true || info.completedTurn>(record?.readTurn??0);
+        }
+        results.push({ info, busy: item.running === true });
       }
     }
     return results;
   }
 
-  function withSession({ workspaceId, sessionId, authorized }, action) {
+  function withSession({ workspaceId, sessionId, authorized }, action, filter='active') {
     return run(async (controller, registry, signal) => {
       if (workspaceId === undefined) throw new HostError('WORKSPACE_NOT_FOUND');
-      const entries = await catalog(controller, registry, signal, workspaceId);
+      const entries = await catalog(controller, registry, signal, workspaceId,filter);
       const entry = entries.find(row => row.info.id === sessionId);
       if (!entry) throw new HostError('SESSION_NOT_FOUND');
       // Recheck the connection grant after the asynchronous controller lookup,
@@ -148,8 +174,48 @@ export function createSessionHost(ctx) {
   return {
     available,
     workspaces: () => run((_, registry) => registry.list().map(ws => ({ id: ws.id, name: ws.title }))),
-    list: ({ workspaceId } = {}) => run(async (controller, registry, signal) =>
-      (await catalog(controller, registry, signal, workspaceId)).map(entry => entry.info)),
+    list: ({workspaceId, filter, metadata} = {}) => run(async (controller, registry, signal) =>
+      (await catalog(controller, registry, signal, workspaceId, filter, metadata)).map(entry => entry.info)),
+    organize: (request={}) => withSession(request, async (controller,_signal,{info,busy},registry)=>{
+      const {action,title}=request;
+      const sessionId=info.id;
+      if (action==='archive' && busy) throw new HostError('BUSY');
+      const runWrite=fn=>{request.onDispatch?.();return fn()};
+      try {
+        switch(action) {
+          // The registry performs a final activity check. Do not stop running work.
+          case 'archive': await runWrite(()=>registry.archiveSession(sessionId)); break;
+          case 'restore': await runWrite(()=>registry.unarchiveSession(sessionId)); break;
+          case 'pin': await runWrite(()=>registry.pinSession(sessionId)); break;
+          case 'unpin': await runWrite(()=>registry.unpinSession(sessionId)); break;
+          case 'read':
+          case 'unread': {
+            const status=getReading();
+            if(!status?.mark) throw new HostError('HOST_UNAVAILABLE');
+            const {throughTurn}=request;
+            if(action==='read' && (!Number.isSafeInteger(throughTurn) || throughTurn<0)) throw new HostError('INVALID');
+            await runWrite(()=>status.mark(sessionId,action==='read'?{type:'read',throughTurn}:{type:'unread'}));
+            break;
+          }
+          case 'rename':
+            if(typeof title!=='string' || !title.trim() || title.length>160) throw new HostError('INVALID');
+            await runWrite(()=>controller.rename({sessionId,title:title.trim()}));
+            break;
+          case 'fork': {
+            const result=await runWrite(()=>controller.fork({sessionId,allowMigration:false}));
+            if (!workspace(registry, info.workspaceId).sessionIds.includes(result.sessionId))
+              throw new HostError('SESSION_NOT_FOUND');
+            return {ok:true,sessionId:result.sessionId};
+          }
+          default: throw new HostError('INVALID');
+        }
+      } catch(e) {
+        if (e?.name==='WorkspaceActiveSessionError' || e?.constructor?.name==='WorkspaceActiveSessionError')
+          throw new HostError('BUSY');
+        throw e;
+      }
+      return {ok:true};
+    },request.action==='restore'?'archived':['rename','fork'].includes(request.action)?'all':'active'),
     create: ({ workspaceId } = {}) => run(async (controller, registry) => {
       workspace(registry, workspaceId);
       const { sessionId } = await controller.create({ workspaceId });
