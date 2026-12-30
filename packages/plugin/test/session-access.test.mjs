@@ -43,6 +43,19 @@ function fixture() {
 const base={workspaceId:'allowed'};
 const denied=e=>e.code==='DENIED';
 
+test('Live session links cannot stand in for the full device registry on reconnect',async()=>{
+  const service={
+    sessionPeers:()=>({self:'a',instance:'a1',peers:[{id:'b',instance:'b1'}]}),
+    peers:()=>({self:null,peers:[]}),
+  };
+  const access=createSessionAccess({service,host:()=>null});
+  assert.equal((await access.call({op:'devices'})).registryComplete,false);
+  service.peers=()=>({self:'a',peers:[{id:'a'},{id:'b'},{id:'c',online:false}]});
+  const ready=await access.call({op:'devices'});
+  assert.equal(ready.registryComplete,true);
+  assert.equal(ready.peers.find(p=>p.id==='c').online,false);
+});
+
 test('only admitted computers can directly access all registered workspaces',async()=>{
   const {nodes,grant,calls,target}=fixture();
   const query={...target('cloud'),op:'catalog'};

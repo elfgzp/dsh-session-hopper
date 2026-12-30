@@ -20,6 +20,35 @@ export const RELAY_ENDPOINTS = Object.freeze({
 
 const MODES = ['relay', 'lan'];
 
+// A full relay snapshot includes this host and every offline registration.
+// Neither a missing snapshot nor the online-only session list proves deletion.
+export function registeredIds(snapshot) {
+  if (!snapshot?.self || snapshot.registryComplete === false || !Array.isArray(snapshot.peers)) return null;
+  if (!snapshot.peers.every(p => typeof p?.id === 'string' && p.id)) return null;
+  const ids = new Set(snapshot.peers.map(p => p.id));
+  return ids.has(snapshot.self) ? ids : null;
+}
+
+// A relay update may overtake a devices RPC. Filter only in-flight replies:
+// a later discovery must still be able to show newly registered devices.
+export function createRegistryFilter() {
+  let latest;
+  return {
+    observe(snapshot) {
+      const ids = registeredIds(snapshot);
+      if (ids) latest = { self:snapshot.self, ids };
+      return ids;
+    },
+    begin() {
+      const before = latest;
+      return devices => {
+        if (before === latest || latest.self !== devices.self) return devices;
+        return { ...devices, peers:devices.peers.filter(p => latest.ids.has(p.id)) };
+      };
+    },
+  };
+}
+
 /** status 的浏览器可见字段兜底。 */
 export function redactStatus(s) {
   // 在线机器清单：老 host / 老服务端没有该字段 → 空兜底，选择器只显示「此计算机」不报错

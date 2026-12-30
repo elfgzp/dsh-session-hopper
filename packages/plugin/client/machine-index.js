@@ -1,3 +1,5 @@
+import { createRegistryFilter } from './api.js';
+
 // Only session metadata belongs in this index. Every route is scoped to the
 // connection instance that supplied it, including when loading older pages.
 const PARALLEL = 4;
@@ -9,6 +11,7 @@ const group = (peer, error = null) => ({ peer, workspaces: [], rows: [], next: n
 const failure = e => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : 'UNAVAILABLE';
 
 export function createMachineIndex(call) {
+  const registry = createRegistryFilter();
   let filter='active', state = {...empty(),filter}, epoch = 0, discovering = false;
   const pending=new Set();
   const sources=new WeakMap(), undoable=new WeakSet();
@@ -28,13 +31,15 @@ export function createMachineIndex(call) {
 
   async function load(ticket, item, append) {
     const { peer } = item;
+    const current = () => ticket === epoch && state.devices?.peers.includes(peer);
+    if (!current()) return;
     const route = { target: peer.id, instance: peer.instance };
     const local = peer.id === state.devices.self;
     try {
       // A single workspace does not imply a grant to view the whole host.
       // Carry the negotiated scope alongside its cursor for subsequent pages.
       const catalog = append ? item : local ? state.devices : await call({ op: 'catalog', ...route });
-      if (ticket !== epoch) return;
+      if (!current()) return;
       const { workspaces } = catalog;
       const all = !local && catalog.all === true;
       if (!local && !all && (workspaces.length !== 1 || !workspaces[0].id)) {
@@ -60,7 +65,7 @@ export function createMachineIndex(call) {
       do {
         if (next) seen.add(next);
         const result = await call({ ...route, ...request, page: true, ...(next ? { after: next } : {}) });
-        if (ticket !== epoch) return;
+        if (!current()) return;
         const page = Array.isArray(result) ? { items: result } : result;
         for (const entry of page.items) {
           const { id, workspaceId, title, updatedAt } = entry;
@@ -81,7 +86,7 @@ export function createMachineIndex(call) {
       cursors.set(peer.id, seen);
       replace({ peer, workspaces, ...(all ? { all } : {}), rows: [...rows.values()].sort(latest), next, loading: false, error: null });
     } catch (e) {
-      if (ticket !== epoch) return;
+      if (!current()) return;
       cursors.delete(peer.id);
       replace(group(peer, failure(e)));
     }
@@ -92,7 +97,8 @@ export function createMachineIndex(call) {
     discovering = true;
     publish({ ...state, loading: true, error: null });
     try {
-      const devices = await call({ op: 'devices' });
+      const filterDevices = registry.begin();
+      const devices = filterDevices(await call({ op: 'devices' }));
       if (ticket !== epoch) return;
       discovering = false;
       cursors.clear();
@@ -125,6 +131,15 @@ export function createMachineIndex(call) {
     const ticket = epoch;
     replace({ ...item, loading: true });
     await load(ticket, item, true);
+  }
+  function prune(snapshot) {
+    const ids = registry.observe(snapshot);
+    if (!ids || state.devices?.self !== snapshot.self) return;
+    const peers = state.devices.peers.filter(p => ids.has(p.id));
+    if (peers.length === state.devices.peers.length) return;
+    const groups = state.groups.filter(g => ids.has(g.peer.id));
+    for (const id of cursors.keys()) if (!ids.has(id)) cursors.delete(id);
+    update({ ...state.devices, peers }, groups);
   }
   function clear() {
     epoch++;
@@ -167,5 +182,5 @@ export function createMachineIndex(call) {
     } finally {pending.delete(key)}
   }
   return { get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    refresh, more, clear, setFilter, organize };
+    refresh, more, clear, prune, setFilter, organize };
 }

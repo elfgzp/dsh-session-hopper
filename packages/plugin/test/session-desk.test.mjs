@@ -293,6 +293,103 @@ test('Peer changed or disconnected during read cannot reveal stale history or ac
   }
 });
 
+test('Removing a registration clears every matching pane, pin and selection, preserving the other half of a split', async () => {
+  const { desk, devices, rpc, calls, row } = fixture();
+  await desk.open('b');
+  await desk.show(row);
+  const kept = desk.get().focused;
+  desk.draft(kept, 'keep this');
+  desk.togglePin(kept);
+  await desk.select('c');
+  await desk.show(row, false, true);
+  const removed = desk.get().focused;
+  desk.togglePin(removed);
+  const delayed = hold();
+  rpc.read = () => delayed.promise;
+  const read = desk.refresh(removed);
+  devices.peers.pop();
+  calls.length = 0;
+  await desk.sync();
+  delayed.resume({ ...row, messages:[{text:'late'}] });
+  await read;
+  const state = desk.get();
+  assert.deepEqual(orderedTabs(state).map(p => p.target), ['b']);
+  assert.deepEqual(state.visible, [kept]);
+  assert.deepEqual(state.pinnedKeys, [kept]);
+  assert.equal(state.focused, kept);
+  assert.equal(state.panes[0].draft, 'keep this');
+  assert.equal(state.selection, null);
+  assert.deepEqual(state.workspaces, []);
+  assert.deepEqual(state.sessions, []);
+  assert.deepEqual(calls, [{op:'devices'}]);
+});
+
+test('Offline and failed discovery preserve drafts until a complete registry confirms removal, even on reconnect', async () => {
+  const {desk, devices, rpc, row} = fixture();
+  await desk.open('c');
+  await desk.show(row);
+  desk.draft(desk.get().focused, 'unsent');
+  devices.peers[2].online = false;
+  await desk.sync();
+  const load = rpc.devices;
+  rpc.devices = () => { throw error('OFFLINE'); };
+  await desk.sync();
+  devices.peers.pop();
+  rpc.devices = () => ({...load(), registryComplete:false});
+  await desk.sync();
+  assert.equal(desk.get().panes[0].draft, 'unsent');
+  devices.instance = devices.peers[0].instance = 'a2';
+  rpc.devices = load;
+  await desk.sync();
+  assert.deepEqual(desk.get().panes, []);
+  assert.deepEqual(desk.get().visible, []);
+  assert.equal(desk.get().focused, undefined);
+});
+
+test('The global roster removes a parked native pin during a local chat, only for the current owner', async () => {
+  const {desk, devices, row} = fixture();
+  devices.peers[1].native = true;
+  await desk.open('b');
+  await desk.show(row);
+  desk.togglePin(desk.get().focused);
+  desk.hide();
+  desk.rememberLocal(devices, {sessionId:'local',workspaceId:row.workspaceId,title:'Local'});
+  const focused = desk.get().focused;
+  desk.prune({self:'a',peers:[]});
+  desk.prune({self:'c',peers:[{id:'c'}]});
+  assert.equal(desk.get().panes.length, 2);
+  desk.prune({self:'a',peers:[{id:'a'},{id:'c',online:false}]});
+  assert.deepEqual(orderedTabs(desk.get()).map(p=>p.target), ['a']);
+  assert.deepEqual(desk.get().devices.peers.map(p=>p.id), ['a','c']);
+  assert.deepEqual(desk.get().pinnedKeys, []);
+  assert.equal(desk.get().focused, focused);
+});
+
+test('A late first desk discovery cannot restore a removed target or start a catalog request', async () => {
+  const {desk, rpc, devices, calls}=fixture();
+  const late=hold();
+  rpc.devices=()=>late.promise;
+  const open=desk.open('b');
+  desk.prune({self:'a',peers:[{id:'a'},{id:'c'}]});
+  late.resume(devices);
+  await open;
+  assert.deepEqual(desk.get().devices.peers.map(p=>p.id),['a','c']);
+  assert.equal(desk.get().selection,null);
+  assert.deepEqual(calls,[{op:'devices'}]);
+});
+
+test('Removal between a native click and mounting its desk wins over the prefetched roster', async () => {
+  const {desk, devices, row}=fixture();
+  const peer=devices.peers[1];
+  peer.native=peer.mutual=true;
+  const entry={...row,peer,source:{self:devices.self,instance:devices.instance}};
+  desk.begin(entry);
+  desk.prune({self:'a',peers:[{id:'a'},{id:'c'}]});
+  await desk.open('',{entry});
+  assert.deepEqual(desk.get().panes,[]);
+  assert.deepEqual(desk.get().devices.peers.map(p=>p.id),['a','c']);
+});
+
 test('DENIED clears device contents and lists, preserves unsent text and prevents retry', async () => {
   const { desk, rpc, calls, row } = fixture();
   await desk.open('c');
@@ -775,4 +872,41 @@ test('Native error messages distinguish page, selection and startup, discarding 
   assert.equal(code('WORKSPACE_NOT_FOUND',true,false),'WORKSPACE_NOT_FOUND');
   assert.equal(code('private host detail',true,false),'OPEN_FAILED');
   assert.equal(code('__proto__',false,false),'PAGE_FAILED');
+});
+
+test('DSH settings use one native tab per machine and no workspace or session',async()=>{
+  const {desk,devices,calls,rpc}=fixture();
+  const peer=Object.assign(devices.peers[1],{mutual:true,native:true});
+  const entry={peer,source:{self:'a',instance:'a1'},deviceSettings:true};
+  rpc.catalog=()=>({all:true,workspaces:[]});
+  await desk.open('',{entry});
+  await desk.open('',{entry});
+  assert.equal(desk.get().panes.length,1);
+  const [p]=desk.get().panes;
+  assert.ok(p.native && p.deviceSettings && !p.workspaceId && !p.sessionId);
+  assert.equal(desk.nativeOpened(p.key,{target:'b',instance:'b1',sessionId:'oops'}),false);
+  assert.deepEqual(desk.get().visible,[p.key]);
+  await desk.verifyNative();
+  assert.ok(!desk.get().panes[0].blocked);
+  desk.hide();
+  await desk.open('',{entry:{...entry,tab:p.key}});
+  assert.ok(!desk.get().panes[0].blocked);
+  assert.ok(calls.every(q=>['devices','catalog'].includes(q.op)));
+  rpc.catalog=()=>({all:false,workspaces:[{id:'work'}]});
+  await desk.verifyNative();
+  assert.equal(desk.get().panes[0].blocked,'DENIED');
+  desk.close(p.key);
+  assert.equal(desk.get().panes.length,0);
+});
+
+test('DSH settings reject stale, legacy, restricted and unpaired targets',async()=>{
+  for (const change of [{mutual:false},{native:false},{online:false},{local:true},{instance:'b2'},{}]){
+    const {devices,desk,rpc}=fixture();
+    const peer=Object.assign(devices.peers[1],{mutual:true,native:true});
+    const entry={peer:{...peer},source:{self:'a',instance:'a1'},deviceSettings:true};
+    Object.assign(peer,change);
+    rpc.catalog=()=>({all:!!Object.keys(change).length,workspaces:[{id:'work'}]});
+    await desk.open('',{entry});
+    assert.equal(desk.get().panes.length,0);
+  }
 });

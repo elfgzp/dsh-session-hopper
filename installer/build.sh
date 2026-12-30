@@ -9,7 +9,7 @@ mkdir -p installer/distribution
 )
 (
   cd installer/distribution
-  file=dsh-session-hopper-0.9.1-setup.2.tgz
+  file=dsh-session-hopper-0.9.1-setup.3.tgz
   if command -v sha256sum >/dev/null; then
     sha256sum "$file" > SHA256SUMS
   else

@@ -25,6 +25,45 @@ function fixture() {
   return { devices, api, calls, index };
 }
 
+test('A complete roster immediately removes a device and its rows despite late metadata replies',async()=>{
+  const {index,api}=fixture();
+  await index.refresh();
+  const late=pending();
+  api.list=()=>late.promise;
+  const loading=index.more('desktop');
+  index.prune({self:'here',peers:[{id:'here'},{id:'offline',online:false},{id:'older'}]});
+  late.finish({items:[row('stale',7)]});
+  await loading;
+  const snapshot=index.get();
+  assert.deepEqual(snapshot.groups.map(g=>g.peer.id),['here','offline','older']);
+  assert.deepEqual(snapshot.devices.peers.map(p=>p.id),['here','offline','older']);
+  assert.ok(snapshot.rows.every(item=>item.peer.local));
+});
+
+test('A late first discovery cannot restore devices already removed by a relay snapshot',async()=>{
+  const {index,api,devices}=fixture();
+  const delayed=pending();
+  api.devices=()=>delayed.promise;
+  const loading=index.refresh();
+  index.prune({self:'here',peers:[{id:'here'},{id:'offline'}]});
+  delayed.finish(devices);
+  await loading;
+  assert.deepEqual(index.get().groups.map(g=>g.peer.id),['here','offline']);
+});
+
+test('Dropping a registration during a catalog call stops the dependent list request',async()=>{
+  const {index,api,calls}=fixture();
+  const delayed=pending();
+  api.catalog=()=>delayed.promise;
+  const loading=index.refresh();
+  await new Promise(resolve=>setImmediate(resolve));
+  index.prune({self:'here',peers:[{id:'here'}]});
+  delayed.finish({workspaces:[workspace]});
+  await loading;
+  assert.ok(calls.some(p=>p.op==='catalog'));
+  assert.ok(!calls.some(p=>p.op==='list'));
+});
+
 test('Groups and flat view use identical metadata, no session bodies or per-folder local calls', async () => {
   const { index, calls } = fixture();
   const first = index.get();

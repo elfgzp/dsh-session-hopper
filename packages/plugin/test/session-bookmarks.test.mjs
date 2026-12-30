@@ -41,6 +41,19 @@ test('pins persist ordered addresses only, independently of the visible position
   assert.deepEqual(loadPosition(key,store),capture(state));
 });
 
+test('Saved pins and split positions forget removed addresses while keeping offline devices',async()=>{
+  const {pruneBookmarks}=await import('../client/session-bookmarks.js');
+  const memory=new Map();
+  const store={getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
+  savePosition(key,capture(state),store);
+  savePins(key,panes,store);
+  pruneBookmarks(key,new Set(['here','right']),store);
+  assert.deepEqual(loadPins(key,store),[capture(state).entries[1]]);
+  assert.deepEqual(loadPosition(key,store),{entries:loadPins(key,store),focus:0});
+  pruneBookmarks(key,new Set(['here']),store);
+  assert.equal(memory.size,0);
+});
+
 test('Bad storage and invalid routes safely fall back', () => {
   assert.doesNotThrow(()=>savePosition(key,capture(state),{setItem(){throw Error();}}));
   for(const raw of ['bad','{}','{"entries":[{}]}','{"entries":[{"sessionId":"x","target":"y","workspaceId":"/private/path"}]}']){

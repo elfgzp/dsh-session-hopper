@@ -113,7 +113,11 @@ export function createSessionAccess({service,host,preferences,updater}) {
     const r = roster();
     const live = new Map(r.peers.map(p=>[p.id,p.instance]));
     live.set(r.self,r.instance);
-    const rows = new Map(service.peers().peers.map(p=>[p.id,p]));
+    const registered = service.peers();
+    const rows = new Map(registered.peers.map(p=>[p.id,p]));
+    // Session links only cover online peers. A missing registry during a
+    // reconnect must never look like deletion of all offline devices.
+    const registryComplete = registered.self === r.self && rows.has(r.self);
     for (const key of live.keys()) if (!rows.has(key)) rows.set(key,{id:key,online:true});
     const h=host();
     const workspaces=h?.available() ? await h.workspaces() : [];
@@ -129,7 +133,7 @@ export function createSessionAccess({service,host,preferences,updater}) {
       local:p.id===r.self, online:live.has(p.id) || p.online===true,
       instance:live.get(p.id) ?? '', capable:live.has(p.id) && (p.id!==r.self || !!h?.available()),
     }));
-    return {self:r.self,instance:r.instance,peers,workspaces};
+    return {self:r.self,instance:r.instance,peers,workspaces,registryComplete};
   }
 
   // Remember only a digest and the small write acknowledgement, never a transcript.

@@ -61,6 +61,29 @@ var RELAY_ENDPOINTS = Object.freeze({
   relayEnrollCancel: "relay.enroll.cancel"
 });
 var MODES = ["relay", "lan"];
+function registeredIds(snapshot) {
+  if (!snapshot?.self || snapshot.registryComplete === false || !Array.isArray(snapshot.peers)) return null;
+  if (!snapshot.peers.every((p) => typeof p?.id === "string" && p.id)) return null;
+  const ids = new Set(snapshot.peers.map((p) => p.id));
+  return ids.has(snapshot.self) ? ids : null;
+}
+function createRegistryFilter() {
+  let latest2;
+  return {
+    observe(snapshot) {
+      const ids = registeredIds(snapshot);
+      if (ids) latest2 = { self: snapshot.self, ids };
+      return ids;
+    },
+    begin() {
+      const before = latest2;
+      return (devices) => {
+        if (before === latest2 || latest2.self !== devices.self) return devices;
+        return { ...devices, peers: devices.peers.filter((p) => latest2.ids.has(p.id)) };
+      };
+    }
+  };
+}
 function redactStatus(s) {
   const rawPeers = Array.isArray(s?.peers) ? s.peers : [];
   return {
@@ -459,10 +482,13 @@ function DeviceSettings({ call, text, target, index, desk }) {
       document.removeEventListener("visibilitychange", poll);
     };
   }, [call]);
+  const devices = desk.get?.().devices;
+  const ids = status?.self.id === devices?.self ? registeredIds(devices) : null;
+  const removed = target && ids?.has(target) === false;
   React3.useEffect(() => {
     setCode("");
     setProblem("");
-  }, [target]);
+  }, [target, removed]);
   const run = async (p) => {
     if (busy) return;
     setProblem("");
@@ -483,8 +509,10 @@ function DeviceSettings({ call, text, target, index, desk }) {
   };
   const pair = (action, extra) => run({ op: "pair", action, ...extra });
   if (!status) return /* @__PURE__ */ React3.createElement("p", null, disconnected ? text("\u8BBE\u5907\u7BA1\u7406\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u4E2D\u7EE7\u7248\u672C\u548C\u8FDE\u63A5\u3002", "Check relay version and connection.") : text("\u8BFB\u53D6\u8BBE\u5907\u2026", "Loading devices\u2026"));
-  const { issued, self, members, connected } = status;
-  const destination = target && !members.some((m) => m.id === target) && target !== self.id ? target : "";
+  const { issued, self } = status;
+  const members = ids ? status.members.filter((p) => ids.has(p.id)) : status.members;
+  const connected = ids?.has(status.connected) === false ? null : status.connected;
+  const destination = target && !removed && !members.some((m) => m.id === target) && target !== self.id ? target : "";
   const remove = (p) => {
     if (window.confirm(text("\u5C06 " + p.id + " \u79FB\u51FA\u8BBE\u5907\u7EC4\uFF1F\u5B83\u5C06\u4E0E\u6240\u6709\u7EC4\u5185\u8BBE\u5907\u65AD\u5F00\u4E92\u8BBF\u3002", "Remove " + p.id + " from this group? It will lose access to all group members.")))
       void pair("unpair", { target: p.id, registration: p.registration, confirm: true });
@@ -1587,6 +1615,11 @@ function createRetainedViews(win = globalThis.window) {
 
 // client/native-child.js
 var validId = (x) => typeof x === "string" && !!x.trim() && x.length <= 256 && !/[\0-\x1f]/.test(x);
+var settingsNonce = /^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i;
+var settingsDialog = 'body > [data-document-portal] [role="dialog"][aria-modal="true"][data-shortcut-modal="settings"]';
+var settingsCss = `
+html[inert] body,html body > #root {visibility:hidden!important;opacity:0!important;pointer-events:none!important}
+`;
 function blankWorkspaceChip(doc, id, expanded = false) {
   const selector = 'button[aria-haspopup="menu"]:is([aria-label="\u9009\u62E9\u5DE5\u4F5C\u533A"],[aria-label="Choose workspace"])';
   const chip = doc.querySelector(selector + (expanded ? '[aria-expanded="true"]' : ""));
@@ -1646,6 +1679,7 @@ function mount(ctx, call, parent, origin, doc) {
     if (stopped) return;
     stopped = true;
     doc.documentElement.inert = true;
+    if (request?.type === "relay-native-settings") doc.documentElement.hidden = true;
     window.clearTimeout(timeout);
     window.clearTimeout(switching);
     window.clearTimeout(startupRetry);
@@ -1663,16 +1697,74 @@ function mount(ctx, call, parent, origin, doc) {
   }
   function receive(event) {
     const data = event.data;
-    if (!device || request || event.source !== parent || event.origin !== origin || data?.type !== "relay-native-open" || !validId(data.nonce)) return;
+    if (!device || request || event.source !== parent || event.origin !== origin || !validId(data?.nonce)) return;
+    const settings = data.type === "relay-native-settings";
+    if (settings ? !settingsNonce.test(data.nonce) : data.type !== "relay-native-open") return;
     request = data;
     if (data.target !== device.target || data.instance !== device.instance) return fail("OFFLINE");
+    if (settings) {
+      if (Object.keys(data).some((key) => !["type", "nonce", "target", "instance"].includes(key))) return fail("INVALID");
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(() => fail("OPEN_TIMEOUT"), 4e4);
+      style.textContent = settingsCss;
+      try {
+        const fiber = ctx.inject(["settingsNavigation"], (scope) => {
+          if (stopped || navigating) return;
+          navigating = true;
+          void openSettings(scope).catch(() => fail("HOST_UNAVAILABLE"));
+        });
+        if (fiber?.dispose) cleanups.push(() => fiber.dispose());
+      } catch {
+        fail("HOST_UNAVAILABLE");
+      }
+      return;
+    }
     if (!validId(data.workspaceId) || data.sessionId !== void 0 && !validId(data.sessionId)) return fail("INVALID");
     window.clearTimeout(timeout);
     timeout = window.setTimeout(() => fail(phase), 4e4);
     check();
   }
+  async function openSettings(scope) {
+    const actual = await call({ op: "devices" });
+    if (stopped) return;
+    if (!matches(actual)) return fail("OFFLINE");
+    let shown, confirming = false;
+    const notify = (type) => post({ type, ...device, nonce: request.nonce });
+    const modal = () => doc.querySelector(settingsDialog);
+    const inspect = async () => {
+      if (stopped) return;
+      const panel = modal();
+      if (shown) {
+        if (!panel) {
+          stop();
+          notify("relay-native-settings-closed");
+        }
+        return;
+      }
+      if (confirming || !panel?.querySelector('[data-slot="settings.models.footer"]')) return;
+      confirming = true;
+      const currentDevice = await call({ op: "devices" });
+      if (stopped) return;
+      if (!matches(currentDevice)) return fail("OFFLINE");
+      const current2 = modal();
+      if (!current2) return fail("HOST_UNAVAILABLE");
+      if (!current2.querySelector('[data-slot="settings.models.footer"]')) {
+        confirming = false;
+        return;
+      }
+      shown = true;
+      window.clearTimeout(timeout);
+      doc.documentElement.inert = false;
+      notify("relay-native-settings-opened");
+    };
+    const watcher = new window.MutationObserver(() => void inspect().catch(() => fail("HOST_UNAVAILABLE")));
+    cleanups.push(() => watcher.disconnect());
+    scope.settingsNavigation.open({ section: "models" });
+    watcher.observe(doc.body, { childList: true, subtree: true });
+    await inspect();
+  }
   function check() {
-    if (stopped || !request) return;
+    if (stopped || !request || request.type === "relay-native-settings") return;
     const list = sessions.list.getSnapshot();
     const catalog = workspaces.list.getSnapshot();
     if (list.phase !== "ready" || catalog.phase !== "ready") return;
@@ -1813,7 +1905,7 @@ function mount(ctx, call, parent, origin, doc) {
     if (stopped) return;
     if (!validId(self) || !validId(instance)) return fail("OFFLINE");
     device = { target: self, instance };
-    post({ type: "relay-native-ready", ...device });
+    post({ type: "relay-native-ready", ...device, settings: true });
   }).catch(() => fail("HOST_UNAVAILABLE"));
   return stop;
 }
@@ -1829,6 +1921,7 @@ function requestId() {
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 function createSessionDesk(call, navigate) {
+  const registry = createRegistryFilter();
   const warmup = createNativeWarmup();
   const retained = createRetainedViews();
   const listeners = /* @__PURE__ */ new Set();
@@ -1856,6 +1949,7 @@ function createSessionDesk(call, navigate) {
   function unavailable(route2) {
     const d = peer(route2.target);
     if (!d?.online || !d.instance || d.instance !== route2.instance) return "OFFLINE";
+    if (route2.deviceSettings && (d.local || !d.native || d.mutual !== true)) return "DENIED";
     if (!d.capable || route2.native && !route2.local && !d.native) return "UNAVAILABLE";
     if (!d.local && (d.mutual === false || d.pairing && !d.mutual)) return "DENIED";
     return null;
@@ -1886,14 +1980,44 @@ function createSessionDesk(call, navigate) {
     });
     update(fields);
   }
-  async function sync(started) {
+  function prune(snapshot) {
+    const previous = state.devices;
+    const ids = registry.observe(snapshot);
+    if (!ids || previous?.self !== snapshot.self) return;
+    const peers = previous.peers.filter((d) => ids.has(d.id));
+    const removed = new Set(state.panes.filter((p) => !ids.has(p.target)).map((p) => p.key));
+    const deselect = state.selection && !ids.has(state.selection.target);
+    if (!removed.size && !deselect && peers.length === previous.peers.length) return;
+    const devices = { ...previous, peers };
+    warmup.check(devices);
+    retained.check(devices);
+    for (const key of removed) {
+      reads.delete(key);
+      writes.delete(key);
+    }
+    const fields = { devices };
+    if (deselect) {
+      selection++;
+      listing++;
+      Object.assign(fields, emptyPages(), { selection: null, workspaces: [], loading: false, error: null, indexed: false });
+    }
+    if (removed.size) {
+      fields.panes = state.panes.filter((p) => !removed.has(p.key));
+      fields.visible = state.visible.filter((key) => !removed.has(key));
+      if (removed.has(state.focused)) fields.focused = fields.visible[0];
+      fields.atLimit = false;
+    }
+    update(fields);
+  }
+  async function sync(started, filterDevices = registry.begin()) {
     if (!active) return;
     const ticket = ++scan;
     try {
-      const devices = started ? await started : await call({ op: "devices" });
+      const devices = filterDevices(await (started ?? call({ op: "devices" })));
       if (ticket !== scan || !active) return;
       warmup.check(devices);
       retained.check(devices);
+      prune(devices);
       const previous = state.devices;
       if (previous && (previous.self !== devices.self || previous.instance !== devices.instance)) {
         reads.clear();
@@ -1980,7 +2104,8 @@ function createSessionDesk(call, navigate) {
   }
   async function select(id, preferred, indexed = false, pendingCatalog) {
     const d = peer(id);
-    const route2 = { target: id, instance: d?.instance };
+    if (!d) return;
+    const route2 = { target: id, instance: d.instance };
     const ticket = ++selection;
     listing++;
     update({ selection: route2, ...emptyPages(), workspaces: [], loading: false, error: null });
@@ -2017,8 +2142,8 @@ function createSessionDesk(call, navigate) {
     const hosts = new Map(state.panes.filter((p) => p.native && !p.local && !p.blocked && enabled(p)).map((p) => [p.target, p]));
     await Promise.all([...hosts.values()].map(async (p) => {
       try {
-        const { workspaces } = await call({ op: "catalog", target: p.target, instance: p.instance });
-        if (ticket === clock && active && state.panes.some((x) => !x.blocked && !x.retired && sameDevice(x, p) && !workspaces.some((w) => w.id === x.workspaceId))) lock(p, "DENIED");
+        const { workspaces, all } = await call({ op: "catalog", target: p.target, instance: p.instance });
+        if (ticket === clock && active && state.panes.some((x) => !x.blocked && !x.retired && sameDevice(x, p) && (x.deviceSettings ? all !== true : !workspaces.some((w) => w.id === x.workspaceId)))) lock(p, "DENIED");
       } catch (e) {
         if (ticket === clock && active && blocked(failure(e))) lock(p, failure(e));
       }
@@ -2260,8 +2385,12 @@ function createSessionDesk(call, navigate) {
     try {
       const catalog = started && await started;
       if (catalog?.error) throw catalog.error;
-      const { workspaces } = catalog ? catalog.result : await call({ op: "catalog", target: p.target, instance: p.instance });
+      const { workspaces, all } = catalog ? catalog.result : await call({ op: "catalog", target: p.target, instance: p.instance });
       if (clock !== ticket || !enabled(p) || pane(key)?.blocked !== "HIDDEN") return;
+      if (p.deviceSettings) {
+        if (all !== true) return lock(p, "DENIED");
+        return patch(key, { blocked: null, error: null });
+      }
       const w = workspaces.find((entry) => entry.id === p.workspaceId);
       if (!w) return lock(p, "DENIED");
       patch(key, { workspace: w.name, blocked: null, loading: !!p.sessionId });
@@ -2317,7 +2446,7 @@ function createSessionDesk(call, navigate) {
     const devices = call({ op: "devices" });
     devices.catch(() => {
     });
-    opening.set(entry, { at: Date.now(), devices, catalog: fetchCatalog(entry.peer) });
+    opening.set(entry, { at: Date.now(), devices, filterDevices: registry.begin(), catalog: fetchCatalog(entry.peer) });
   }
   async function open(target, { preview = false, preferences = false, entry = null, resume: position = null } = {}) {
     active = true;
@@ -2331,7 +2460,7 @@ function createSessionDesk(call, navigate) {
     const started = opening.get(entry);
     opening.delete(entry);
     const early = started && !preferences && Date.now() - started.at < 500 ? started : null;
-    const syncing = sync(early?.devices);
+    const syncing = sync(early?.devices, early?.filterDevices);
     const pendingCatalog = nativeEntry(entry) && !preferences ? early?.catalog ?? fetchCatalog(entry.peer) : null;
     await syncing;
     if (ticket !== clock || requested !== intent || !active || state.problem || preferences) return;
@@ -2354,6 +2483,34 @@ function createSessionDesk(call, navigate) {
         return resume(k, p?.target === entry.peer?.id && p?.instance === entry.peer?.instance ? pendingCatalog : void 0);
       }));
       return;
+    }
+    if (entry?.deviceSettings) {
+      const route2 = { target: entry.peer.id, instance: entry.peer.instance, deviceSettings: true, native: true };
+      const catalog = await pendingCatalog;
+      if (ticket !== clock || requested !== intent || !active) return;
+      if (!enabled(route2) || !entry.source || catalog?.result?.all !== true) {
+        update({ error: unavailable(route2) || catalog?.error && failure(catalog.error) || "DENIED" });
+        return;
+      }
+      const existing = state.panes.find((p) => p.deviceSettings && sameDevice(p, route2) && !p.retired);
+      if (!existing && state.panes.filter((p) => p.native && !p.retired && (!p.local || state.visible.includes(p.key))).length >= 6) {
+        update({ atLimit: true });
+        return;
+      }
+      const key = existing?.key ?? String(++sequence);
+      const tab = { ...route2, key, name: peer(route2.target).name, messages: [], draft: "" };
+      selection++;
+      listing++;
+      update({
+        error: null,
+        selection: null,
+        workspaces: [],
+        ...emptyPages(),
+        loading: false,
+        atLimit: false,
+        panes: existing ? state.panes.map((p) => p === existing ? tab : p) : [...state.panes, tab]
+      });
+      return focus(key);
     }
     if (target) {
       const match = state.panes.find((p) => !p.retired && p.target === target && p.instance === peer(target)?.instance);
@@ -2431,7 +2588,7 @@ function createSessionDesk(call, navigate) {
     },
     nativeOpened(key, data) {
       const p = pane(key);
-      if (!p?.native || p.blocked || !enabled(p) || !sameDevice(p, data) || typeof data.sessionId !== "string" || !data.sessionId || data.sessionId.length > 256) return false;
+      if (!p?.native || p.deviceSettings || p.blocked || !enabled(p) || !sameDevice(p, data) || typeof data.sessionId !== "string" || !data.sessionId || data.sessionId.length > 256) return false;
       const moved = data.type === "relay-native-navigated";
       if (moved ? !p.sessionId || data.previous !== p.sessionId : p.sessionId && p.sessionId !== data.sessionId) return false;
       if (!p.sessionId && data.workspaceId === p.workspaceId) {
@@ -2485,7 +2642,8 @@ function createSessionDesk(call, navigate) {
     draft,
     submit,
     refresh,
-    sync
+    sync,
+    prune
   };
 }
 function orderedTabs({ panes, pinnedKeys = [] }) {
@@ -2641,7 +2799,7 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
   }))));
 }
 function tabTitle(p, text) {
-  return p.blocked && p.blocked !== "HIDDEN" ? text("\u6682\u505C\u8BBF\u95EE", "Access paused") : p.title || text("\u65B0\u4F1A\u8BDD", "New session");
+  return p.blocked && p.blocked !== "HIDDEN" ? text("\u6682\u505C\u8BBF\u95EE", "Access paused") : p.deviceSettings ? text("DSH \u8BBE\u7F6E", "DSH settings") : p.title || text("\u65B0\u4F1A\u8BDD", "New session");
 }
 function ChatTabs({ desk, state, text, colors, switching, onPick, available }) {
   const close = (key, which) => desk.close(key, which, () => window.confirm(text(
@@ -2852,8 +3010,8 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       return;
     }
     if (attempt) desk.warmup.clear();
-    const retained = !attempt && desk.retained.take(desk.get().devices, p, mount2.current);
-    const spare = !retained && !attempt && desk.warmup.take(desk.get().devices, p, mount2.current);
+    const retained = !p.deviceSettings && !attempt && desk.retained.take(desk.get().devices, p, mount2.current);
+    const spare = !p.deviceSettings && !retained && !attempt && desk.warmup.take(desk.get().devices, p, mount2.current);
     const el = retained?.frame ?? spare?.frame ?? document.createElement("iframe");
     el.referrerPolicy = "no-referrer";
     el.dataset.nativeView = p.target;
@@ -2865,13 +3023,17 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       if (failed) return;
       failed = true;
       dispose();
-      setState(nativeFailure(code, sent, done || !!p.sessionId));
+      setState(code === "SETTINGS_UNSUPPORTED" ? code : nativeFailure(code, sent, done || !!p.sessionId));
     };
     const send = () => {
       if (sent || failed || !el.contentWindow) return;
       sent = true;
       window.clearTimeout(timeout);
       timeout = window.setTimeout(() => fail("TIMEOUT"), 45e3);
+      if (p.deviceSettings) {
+        el.contentWindow.postMessage({ type: "relay-native-settings", nonce, target: p.target, instance: p.instance }, origin);
+        return;
+      }
       el.contentWindow.postMessage({
         type: "relay-native-open",
         nonce,
@@ -2896,6 +3058,23 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       const data = event.data;
       if (data?.type === "relay-native-error" && (!data.nonce || data.nonce === nonce)) return fail(data.code);
       if (!matches(data)) return;
+      if (p.deviceSettings) {
+        if (!done && data.type === "relay-native-ready") {
+          if (data.settings !== true) return fail("SETTINGS_UNSUPPORTED");
+          send();
+        } else if (sent && data.nonce === nonce) {
+          if (data.type === "relay-native-settings-opened" && !done) {
+            done = true;
+            window.clearTimeout(timeout);
+            el.style.visibility = "visible";
+            setState("visible");
+          } else if (data.type === "relay-native-settings-closed" && done) {
+            el.style.visibility = "hidden";
+            desk.close(p.key);
+          }
+        }
+        return;
+      }
       if (["relay-native-title", "relay-native-navigated"].includes(data.type) && data.nonce === nonce && done) {
         if (!desk.nativeOpened(p.key, data)) fail();
         else if (stopPicker && data.type === "relay-native-navigated") watchPicker(data);
@@ -2966,7 +3145,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       const snapshot = desk.get();
       const closed = desk.consumeClosed(p.key);
       const tab = closed || snapshot.panes.find((item) => item.key === p.key);
-      if (done && !failed && !snapshot.problem && !pendingSwitch.current && tab && (closed || !snapshot.inView) && desk.retained.park(
+      if (!p.deviceSettings && done && !failed && !snapshot.problem && !pendingSwitch.current && tab && (closed || !snapshot.inView) && desk.retained.park(
         snapshot.devices,
         tab,
         el,
@@ -2980,7 +3159,12 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
   React7.useEffect(() => {
     if (hidden || !focused) enlarge(false);
   }, [hidden, focused]);
-  return /* @__PURE__ */ React7.createElement("section", { hidden, className: "rdPane", style: { order: desk.get().visible.indexOf(p.key) }, "data-expanded": large || void 0, "data-desk-pane": p.target, "data-session-id": p.sessionId, "data-focused": focused || void 0 }, /* @__PURE__ */ React7.createElement("div", { className: "rdPaneTop rdNativeTop" }, /* @__PURE__ */ React7.createElement("span", null, /* @__PURE__ */ React7.createElement("i", { className: "rdMarker", style: color }), name2, p.workspace && p.workspace !== name2 ? " \xB7 " + p.workspace : ""), /* @__PURE__ */ React7.createElement(
+  React7.useLayoutEffect(() => {
+    if (!p.deviceSettings || p.blocked || hidden || !focused || state !== "visible") return;
+    const frame = mount2.current?.querySelector("iframe");
+    if (frame?.isConnected && !frame.contentDocument?.hasFocus()) frame.focus({ preventScroll: true });
+  }, [p.deviceSettings, p.blocked, hidden, focused, state]);
+  return /* @__PURE__ */ React7.createElement("section", { hidden, className: "rdPane", style: { order: desk.get().visible.indexOf(p.key) }, "data-expanded": large || void 0, "data-desk-pane": p.target, "data-session-id": p.sessionId, "data-focused": focused || void 0 }, /* @__PURE__ */ React7.createElement("div", { className: "rdPaneTop rdNativeTop" }, /* @__PURE__ */ React7.createElement("span", null, /* @__PURE__ */ React7.createElement("i", { className: "rdMarker", style: color }), name2, p.deviceSettings ? " \xB7 " + title : p.workspace && p.workspace !== name2 ? " \xB7 " + p.workspace : ""), /* @__PURE__ */ React7.createElement(
     "button",
     {
       className: "rdExpand",
@@ -2992,7 +3176,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       }
     },
     /* @__PURE__ */ React7.createElement("svg", { width: "15", height: "15", viewBox: "0 0 16 16", stroke: "currentColor", strokeWidth: "1.5", fill: "none", "aria-hidden": "true" }, /* @__PURE__ */ React7.createElement("path", { d: large ? "M6 1v5H1M10 15v-5h5M1 6l5-5m9 9-5 5" : "M2 7V2h5M14 9v5H9M2 2l5 5m7 7-5-5" }))
-  ), /* @__PURE__ */ React7.createElement("button", { "aria-label": text("\u5173\u95ED\u4F1A\u8BDD\u9762\u677F", "Close pane"), onClick: () => desk.close(p.key) }, "\xD7")), /* @__PURE__ */ React7.createElement("div", { className: "rdNative" }, p.blocked ? error(p.blocked) : /* @__PURE__ */ React7.createElement(React7.Fragment, null, /* @__PURE__ */ React7.createElement("div", { ref: mount2, style: { display: "contents" } }), state !== "visible" && /* @__PURE__ */ React7.createElement("div", { className: "rdWait", role: "status" }, state === "loading" ? text("\u6B63\u5728\u6253\u5F00\u539F\u751F\u4F1A\u8BDD\u2026", "Opening original conversation\u2026") : /* @__PURE__ */ React7.createElement(React7.Fragment, null, error(state), /* @__PURE__ */ React7.createElement("small", null, state), /* @__PURE__ */ React7.createElement("button", { onClick: () => retry((v) => v + 1) }, text("\u91CD\u65B0\u6253\u5F00", "Try again")))))));
+  ), /* @__PURE__ */ React7.createElement("button", { "aria-label": text("\u5173\u95ED\u4F1A\u8BDD\u9762\u677F", "Close pane"), onClick: () => desk.close(p.key) }, "\xD7")), /* @__PURE__ */ React7.createElement("div", { className: "rdNative" }, p.blocked ? error(p.blocked) : /* @__PURE__ */ React7.createElement(React7.Fragment, null, /* @__PURE__ */ React7.createElement("div", { ref: mount2, style: { display: "contents" } }), state !== "visible" && /* @__PURE__ */ React7.createElement("div", { className: "rdWait", role: "status" }, state === "loading" ? p.deviceSettings ? text("\u6B63\u5728\u6253\u5F00\u8BBE\u5907\u8BBE\u7F6E\u2026", "Opening device settings\u2026") : text("\u6B63\u5728\u6253\u5F00\u539F\u751F\u4F1A\u8BDD\u2026", "Opening original conversation\u2026") : state === "SETTINGS_UNSUPPORTED" ? text("\u8BF7\u5148\u5728\u8FD9\u53F0\u8BBE\u5907\u66F4\u65B0\u4E32\u95E8\uFF0C\u518D\u6253\u5F00 DSH \u8BBE\u7F6E\u3002", "Update Hopper on this device to open DSH settings.") : /* @__PURE__ */ React7.createElement(React7.Fragment, null, error(state), /* @__PURE__ */ React7.createElement("small", null, state), /* @__PURE__ */ React7.createElement("button", { onClick: () => retry((v) => v + 1) }, text("\u91CD\u65B0\u6253\u5F00", "Try again")))))));
 }
 function Pane({ p, title, desk, text, error, focused, color }) {
   const log = React7.useRef(null);
@@ -3256,6 +3440,15 @@ function savePins(scope, panes, storage) {
     else store.removeItem(scope + ".pins");
   } catch {
   }
+}
+function pruneBookmarks(scope, ids, storage) {
+  const keep = (entry) => ids.has(entry.target);
+  const pins = loadPins(scope, storage);
+  if (!pins.every(keep)) savePins(scope, pins.filter(keep), storage);
+  const position = loadPosition(scope, storage);
+  if (!position || position.entries.every(keep)) return;
+  const entries = position.entries.filter(keep);
+  savePosition(scope, entries.length ? { entries, focus: 0 } : null, storage);
 }
 function resolvePosition(position, index, self) {
   if (!position || index.loading || index.error || index.devices?.self !== self || !index.devices.instance) return null;
@@ -3543,10 +3736,27 @@ function LocalTabs({ desk, state, text, colors, snap, onSettings }) {
       node.remove();
     };
   }, []);
-  const available = (p) => p.local || !snap.error && snap.devices?.self === state.devices?.self && snap.devices?.instance === state.devices?.instance && snap.groups.some((g) => !g.error && g.peer.id === p.target && g.peer.instance === p.instance && g.workspaces.some((w) => w.id === p.workspaceId));
+  const available = (p) => p.local || !snap.error && snap.devices?.self === state.devices?.self && snap.devices?.instance === state.devices?.instance && snap.groups.some((g) => !g.error && g.peer.id === p.target && g.peer.instance === p.instance && (p.deviceSettings ? g.peer.native && g.peer.mutual : g.workspaces.some((w) => w.id === p.workspaceId)));
   return mount2 && (0, import_react_dom3.createPortal)(/* @__PURE__ */ React8.createElement("div", { "data-dsh-session-tree": "", style: { padding: "var(--dsh-frame-top-clearance,0px) 0 0" } }, /* @__PURE__ */ React8.createElement("style", null, deskCss), /* @__PURE__ */ React8.createElement("header", { className: "rdTop" }, /* @__PURE__ */ React8.createElement(ChatTabs, { desk, state, colors, text, available }), /* @__PURE__ */ React8.createElement("button", { "data-desk-settings": "", onClick: onSettings }, text("\u8BBE\u5907\u7BA1\u7406", "Device management")))), mount2);
 }
-function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, self, relayOrigin, renderUpdate, navigation: clientNavigation }) {
+function SettingsIcon() {
+  return /* @__PURE__ */ React8.createElement(
+    "svg",
+    {
+      width: "16",
+      height: "16",
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: "1.8",
+      strokeLinejoin: "round",
+      "aria-hidden": "true"
+    },
+    /* @__PURE__ */ React8.createElement("circle", { cx: "12", cy: "12", r: "3.2" }),
+    /* @__PURE__ */ React8.createElement("path", { d: "M10 2h4l.6 2.6 2 .9 2.3-1.4 2.7 3-1.5 2.1.7 1.8 2.2.6v3l-2.6.6-.9 1.8 1.3 2-2.7 2.5-2.2-1.4-1.7.6-.5 2h-3.4l-.5-2-1.7-.6-2.2 1.4L3.2 19l1.3-2-.9-1.8-2.6-.6v-3l2.2-.6.7-1.8-1.5-2.1 2.7-3 2.3 1.4 2-.9Z" })
+  );
+}
+function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLocalSettings, self, relayOrigin, registry, renderUpdate, navigation: clientNavigation }) {
   const text = t?.("localeTag") === "en" ? (_, en2) => en2 : (zh2) => zh2;
   const label = text("\u4F1A\u8BDD\u5C55\u793A\u65B9\u5F0F", "Session list view");
   const button = React8.useRef(null);
@@ -3628,6 +3838,16 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, self
     save();
     return desk.subscribe(save);
   }, [active, desk, scope, self, navigation]);
+  React8.useEffect(() => {
+    if (!scope || !registry?.current.known || registry.self !== self) return;
+    const ids = /* @__PURE__ */ new Set([self, ...registry.remotes.map((p) => p.id)]);
+    if (ids.has("")) return;
+    pruneBookmarks(scope, ids);
+    const saved = pins.current;
+    if (saved) saved.entries = saved.entries.filter((p) => ids.has(p.target));
+    const start = startup.current;
+    if (start.scope === scope && start.position) start.position = loadPosition(scope);
+  }, [registry, scope, self]);
   React8.useEffect(() => {
     const saved = pins.current;
     if (!active || !scope || !saved?.entries.length || startup.current.position || snap.loading || snap.error || snap.devices?.self !== self || state.inView && !state.panes.length) return;
@@ -3778,6 +3998,22 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, self
       setStatus(alert);
     }
   };
+  const openSettings = (peer) => {
+    navigation.cancelled = true;
+    startup.current.position = null;
+    setStatus("");
+    try {
+      if (peer.local) return onLocalSettings();
+      const { self: self2, instance } = snap.devices;
+      onOpen("", false, {
+        deviceSettings: true,
+        source: { self: self2, instance },
+        peer: { id: peer.id, instance: peer.instance, native: peer.native, mutual: peer.mutual }
+      });
+    } catch {
+      setStatus(text("\u6682\u65F6\u65E0\u6CD5\u6253\u5F00 DSH \u8BBE\u7F6E\uFF0C\u8BF7\u68C0\u67E5\u8BE5\u8BBE\u5907\u7684\u8BBE\u7F6E\u6743\u9650\u3002", "DSH settings are unavailable. Check access on this device."));
+    }
+  };
   function newOnMachine({ peer, workspaces, rows: rows2 }, split) {
     const visible = state.panes.filter((p) => !p.blocked && !p.retired && p.target === peer.id && p.instance === peer.instance && state.visible.includes(p.key));
     const active2 = visible.find((p) => p.key === state.focused) ?? visible[0];
@@ -3868,21 +4104,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, self
   );
   const tabs = !state.inView && (state.panes.some((p) => p.local && p.key === state.focused) || !state.focused && !!state.pinnedKeys?.length) && /* @__PURE__ */ React8.createElement(LocalTabs, { desk, state, text, colors, snap, onSettings: () => onOpen("", true) });
   if (!active) return /* @__PURE__ */ React8.createElement(React8.Fragment, null, action, tabs);
-  return /* @__PURE__ */ React8.createElement(React8.Fragment, null, action, tabs, (0, import_react_dom3.createPortal)(/* @__PURE__ */ React8.createElement("div", { "data-relay-index": mode }, /* @__PURE__ */ React8.createElement("style", null, css4), /* @__PURE__ */ React8.createElement("div", { className: "rmModes" }, /* @__PURE__ */ React8.createElement("div", { role: "group", "aria-label": label }, /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "flat", "aria-pressed": mode === "flat", onClick: () => choose("flat") }, text("\u5E73\u94FA", "Flat")), /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "workspaces", "aria-pressed": mode === "workspaces", onClick: () => choose("workspaces") }, text("\u6309\u5DE5\u4F5C\u533A", "By workspace")), /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "machines", "aria-pressed": mode === "machines", onClick: () => choose("machines") }, text("\u6309\u673A\u5668", "By device"))), /* @__PURE__ */ React8.createElement("button", { type: "button", className: "rmSettings", "data-rm-settings": "", title: settings, "aria-label": settings, onClick: () => onOpen("", true) }, /* @__PURE__ */ React8.createElement(
-    "svg",
-    {
-      width: "16",
-      height: "16",
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      strokeWidth: "1.8",
-      strokeLinejoin: "round",
-      "aria-hidden": "true"
-    },
-    /* @__PURE__ */ React8.createElement("circle", { cx: "12", cy: "12", r: "3.2" }),
-    /* @__PURE__ */ React8.createElement("path", { d: "M10 2h4l.6 2.6 2 .9 2.3-1.4 2.7 3-1.5 2.1.7 1.8 2.2.6v3l-2.6.6-.9 1.8 1.3 2-2.7 2.5-2.2-1.4-1.7.6-.5 2h-3.4l-.5-2-1.7-.6-2.2 1.4L3.2 19l1.3-2-.9-1.8-2.6-.6v-3l2.2-.6.7-1.8-1.5-2.1 2.7-3 2.3 1.4 2-.9Z" })
-  ))), /* @__PURE__ */ React8.createElement("div", { className: "rmTools" }, /* @__PURE__ */ React8.createElement(SessionSort, { order, onChange: setOrder, text }), /* @__PURE__ */ React8.createElement(SessionFilter, { filter, onChange: setFilter, text })), status && /* @__PURE__ */ React8.createElement("div", { role: "alert" }, status), snap.error && /* @__PURE__ */ React8.createElement("button", { className: "rmMore", onClick: () => index.refresh() }, text("\u91CD\u65B0\u8FDE\u63A5", "Reconnect")), !groups.length && !snap.error && /* @__PURE__ */ React8.createElement("p", null, text("\u8BFB\u53D6\u4F1A\u8BDD\u2026", "Loading\u2026")), mode !== "machines" ? /* @__PURE__ */ React8.createElement(React8.Fragment, null, groups.map((g) => {
+  return /* @__PURE__ */ React8.createElement(React8.Fragment, null, action, tabs, (0, import_react_dom3.createPortal)(/* @__PURE__ */ React8.createElement("div", { "data-relay-index": mode }, /* @__PURE__ */ React8.createElement("style", null, css4), /* @__PURE__ */ React8.createElement("div", { className: "rmModes" }, /* @__PURE__ */ React8.createElement("div", { role: "group", "aria-label": label }, /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "flat", "aria-pressed": mode === "flat", onClick: () => choose("flat") }, text("\u5E73\u94FA", "Flat")), /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "workspaces", "aria-pressed": mode === "workspaces", onClick: () => choose("workspaces") }, text("\u6309\u5DE5\u4F5C\u533A", "By workspace")), /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "machines", "aria-pressed": mode === "machines", onClick: () => choose("machines") }, text("\u6309\u673A\u5668", "By device"))), /* @__PURE__ */ React8.createElement("button", { type: "button", className: "rmSettings", "data-rm-settings": "", title: settings, "aria-label": settings, onClick: () => onOpen("", true) }, /* @__PURE__ */ React8.createElement(SettingsIcon, null))), /* @__PURE__ */ React8.createElement("div", { className: "rmTools" }, /* @__PURE__ */ React8.createElement(SessionSort, { order, onChange: setOrder, text }), /* @__PURE__ */ React8.createElement(SessionFilter, { filter, onChange: setFilter, text })), status && /* @__PURE__ */ React8.createElement("div", { role: "alert" }, status), snap.error && /* @__PURE__ */ React8.createElement("button", { className: "rmMore", onClick: () => index.refresh() }, text("\u91CD\u65B0\u8FDE\u63A5", "Reconnect")), !groups.length && !snap.error && /* @__PURE__ */ React8.createElement("p", null, text("\u8BFB\u53D6\u4F1A\u8BDD\u2026", "Loading\u2026")), mode !== "machines" ? /* @__PURE__ */ React8.createElement(React8.Fragment, null, groups.map((g) => {
     const action2 = !g.peer.maintenance && updates(g.peer), pair = connect(g.peer);
     return action2 || pair ? /* @__PURE__ */ React8.createElement("div", { key: g.peer.id, className: "rmHeading" }, /* @__PURE__ */ React8.createElement("span", { style: { flex: 1 } }, machine(g.peer)), pair, action2) : null;
   }), mode === "workspaces" ? /* @__PURE__ */ React8.createElement(React8.Fragment, null, projects.slice(0, limit).map((group2) => {
@@ -3922,7 +4144,18 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, self
       /* @__PURE__ */ React8.createElement("span", { className: "rmGlyph", style: colors.get(peer.id) }, /* @__PURE__ */ React8.createElement(Computer, { size: 14 })),
       /* @__PURE__ */ React8.createElement("span", null, name2),
       msg ? !canPair(peer) && (peer.capable || !peer.online || !renderUpdate) && msg.trim() && /* @__PURE__ */ React8.createElement("small", null, msg) : /* @__PURE__ */ React8.createElement("small", null, peer.local ? text("\u672C\u673A", "Local") : "")
-    ), connect(peer), updates(peer), ready && g.workspaces?.length > 0 && /* @__PURE__ */ React8.createElement(
+    ), connect(peer), updates(peer), (peer.local ? !!onLocalSettings : ready && peer.native && peer.mutual && peer.instance && snap.devices) && /* @__PURE__ */ React8.createElement(
+      "button",
+      {
+        type: "button",
+        className: "rmDeviceSettings",
+        "data-dsh-settings-device": peer.id,
+        title: text("DSH \u8BBE\u7F6E \xB7 ", "DSH settings \xB7 ") + name2,
+        "aria-label": text("DSH \u8BBE\u7F6E \xB7 ", "DSH settings \xB7 ") + name2,
+        onClick: () => openSettings(peer)
+      },
+      /* @__PURE__ */ React8.createElement(SettingsIcon, null)
+    ), ready && g.workspaces?.length > 0 && /* @__PURE__ */ React8.createElement(
       "button",
       {
         type: "button",
@@ -3988,6 +4221,7 @@ body[data-ds-dark-theme] [data-relay-index] .rmUnread{background:#80b8ff}
 [data-relay-index] .rmFold i{flex:none;width:5px;height:5px;transform:rotate(-45deg);border:solid var(--muted);border-width:0 1px 1px 0;margin:0 6px 0 5px}
 [data-relay-index] .rmFold[aria-expanded=true] i{transform:rotate(45deg)}
 [data-relay-index] .rmConnect{font-size:12px;padding:2px 5px;color:var(--accent);flex:none}
+[data-relay-index] button.rmDeviceSettings{display:grid;place-items:center;color:var(--muted)}
 [data-relay-index] .rmPlus{color:var(--muted);font-size:16px;padding:1px 6px}
 [data-relay-index] .rmChildren{border-left:1px solid var(--dsw-alias-border-l2,#8883);margin-left:13px;padding-left:8px}
 [data-relay-index] .rmRow{width:100%;padding:6px 8px}
@@ -4002,8 +4236,8 @@ body[data-ds-dark-theme] [data-relay-index] :is(.rmDevice,.rmGlyph)>svg{color:va
 [data-relay-index] button.rmDevice{flex-basis:44px;height:44px;padding:0}
 [data-relay-index] button.rmDevice[aria-expanded=true]{background:var(--hover)}
 [data-relay-index] button.rmDevice svg{width:18px;height:18px}
-[data-relay-index] .rmHeading :is(button.rmDevice,button.rmPlus){flex:0 0 28px;height:32px;padding:0;justify-content:center}
-[data-relay-index] .rmHeading button.rmDevice svg{width:15px;height:15px}
+[data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings,button.rmPlus){flex:0 0 28px;height:32px;padding:0;justify-content:center}
+[data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings) svg{width:15px;height:15px}
 [data-relay-index] select{background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;font:inherit;border:1px solid var(--dsw-alias-border-l2,#aaa);border-radius:6px;padding:4px;width:100%}
 @media(pointer:coarse){
  [data-relay-index]{font-size:14px;padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -4014,8 +4248,8 @@ body[data-ds-dark-theme] [data-relay-index] :is(.rmDevice,.rmGlyph)>svg{color:va
  [data-relay-index] .rmModes button[data-rm-mode],[data-relay-index] .rmTools select{padding-inline:1px}
  [data-relay-index] .rmModes>div{padding:0}
  [data-relay-index] .rmHeading{gap:0}
- [data-relay-index] .rmHeading :is(button.rmDevice,button.rmPlus){flex-basis:44px;height:44px}
- [data-relay-index] .rmHeading button.rmDevice svg{width:18px;height:18px}
+ [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings,button.rmPlus){flex-basis:44px;height:44px}
+ [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings) svg{width:18px;height:18px}
  [data-relay-index] .rmHeading :is(.rmPlus,.rmAsk){min-width:44px;justify-content:center}
  [data-relay-index] select{font-size:16px;min-height:44px}
  [data-relay-index] .rmFold{padding-inline:4px}
@@ -4035,6 +4269,7 @@ var empty = () => ({ devices: null, groups: [], rows: [], loading: false, error:
 var group = (peer, error = null) => ({ peer, workspaces: [], rows: [], next: null, loading: !error, error });
 var failure2 = (e) => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : "UNAVAILABLE";
 function createMachineIndex(call) {
+  const registry = createRegistryFilter();
   let filter = "active", state = { ...empty(), filter }, epoch = 0, discovering = false;
   const pending = /* @__PURE__ */ new Set();
   const sources = /* @__PURE__ */ new WeakMap(), undoable = /* @__PURE__ */ new WeakSet();
@@ -4058,11 +4293,13 @@ function createMachineIndex(call) {
   }
   async function load(ticket, item, append) {
     const { peer } = item;
+    const current = () => ticket === epoch && state.devices?.peers.includes(peer);
+    if (!current()) return;
     const route2 = { target: peer.id, instance: peer.instance };
     const local = peer.id === state.devices.self;
     try {
       const catalog = append ? item : local ? state.devices : await call({ op: "catalog", ...route2 });
-      if (ticket !== epoch) return;
+      if (!current()) return;
       const { workspaces } = catalog;
       const all = !local && catalog.all === true;
       if (!local && !all && (workspaces.length !== 1 || !workspaces[0].id)) {
@@ -4085,7 +4322,7 @@ function createMachineIndex(call) {
       do {
         if (next) seen.add(next);
         const result = await call({ ...route2, ...request, page: true, ...next ? { after: next } : {} });
-        if (ticket !== epoch) return;
+        if (!current()) return;
         const page = Array.isArray(result) ? { items: result } : result;
         for (const entry of page.items) {
           const { id, workspaceId, title, updatedAt } = entry;
@@ -4109,7 +4346,7 @@ function createMachineIndex(call) {
       cursors.set(peer.id, seen);
       replace({ peer, workspaces, ...all ? { all } : {}, rows: [...rows.values()].sort(latest), next, loading: false, error: null });
     } catch (e) {
-      if (ticket !== epoch) return;
+      if (!current()) return;
       cursors.delete(peer.id);
       replace(group(peer, failure2(e)));
     }
@@ -4119,7 +4356,8 @@ function createMachineIndex(call) {
     discovering = true;
     publish({ ...state, loading: true, error: null });
     try {
-      const devices = await call({ op: "devices" });
+      const filterDevices = registry.begin();
+      const devices = filterDevices(await call({ op: "devices" }));
       if (ticket !== epoch) return;
       discovering = false;
       cursors.clear();
@@ -4151,6 +4389,15 @@ function createMachineIndex(call) {
     const ticket = epoch;
     replace({ ...item, loading: true });
     await load(ticket, item, true);
+  }
+  function prune(snapshot) {
+    const ids = registry.observe(snapshot);
+    if (!ids || state.devices?.self !== snapshot.self) return;
+    const peers = state.devices.peers.filter((p) => ids.has(p.id));
+    if (peers.length === state.devices.peers.length) return;
+    const groups = state.groups.filter((g) => ids.has(g.peer.id));
+    for (const id of cursors.keys()) if (!ids.has(id)) cursors.delete(id);
+    update({ ...state.devices, peers }, groups);
   }
   function clear() {
     epoch++;
@@ -4207,6 +4454,7 @@ function createMachineIndex(call) {
     refresh,
     more,
     clear,
+    prune,
     setFilter,
     organize
   };
@@ -5266,18 +5514,19 @@ function apply(ctx) {
     { name: "settings.section", id: "dsh-relay", order: 2, label: () => t("appTitle"), inject: () => ({ rpcCall, t, sessionCall: call }) },
     RelaySettingsTab
   ));
+  let locationTicket = 0;
   const pollLocation = async () => {
+    const ticket = ++locationTicket;
     try {
       const r = await rpcCall(RELAY_ENDPOINTS.status, {});
-      if (r?.ok) setLocationStatus(redactStatus(r.value));
+      if (!r?.ok || ticket !== locationTicket) return;
+      const status = redactStatus(r.value);
+      index.prune(status);
+      desk.prune(status);
+      setLocationStatus(status);
     } catch {
     }
   };
-  ctx.effect(() => {
-    void pollLocation();
-    const timer = setInterval(pollLocation, 3e3);
-    return () => clearInterval(timer);
-  }, "dsh-relay: location polling");
   try {
     ctx.slots.inject("conversation.hero.options", () => ctx.slots.register(
       { name: "conversation.hero.options", id: "dsh-relay.location", order: 100, label: () => t("locationTitle"), locale: "dsh-relay" },
@@ -5307,6 +5556,14 @@ function apply(ctx) {
     desk.begin(entry);
     openDesk("", false, entry);
   });
+  ctx.effect(() => {
+    void pollLocation();
+    const timer = setInterval(pollLocation, 3e3);
+    return () => {
+      locationTicket++;
+      clearInterval(timer);
+    };
+  }, "dsh-relay: location polling");
   ctx.inject?.(["sessions", "workspaces", "uiSession"], (scope) => scope.effect(() => {
     const current = scope.uiSession.adapter.current;
     const panels = scope.layout.panelInfo;
@@ -5380,6 +5637,13 @@ function apply(ctx) {
       if (locationStore.navigate === navigate) locationStore.navigate = null;
     };
   }, "dsh-relay: panel navigation");
+  let localSettings;
+  ctx.inject?.(["settingsNavigation"], (scope) => scope.effect(() => {
+    localSettings = scope.settingsNavigation;
+    return () => {
+      if (localSettings === scope.settingsNavigation) localSettings = void 0;
+    };
+  }, "dsh-relay: local settings navigation"));
   const openFromList = (target, preferences, entry, resume) => {
     if (entry) desk.begin(entry);
     openDesk(target, preferences, entry, resume);
@@ -5405,8 +5669,10 @@ function apply(ctx) {
         onOpen: openFromList,
         self: entries.self,
         relayOrigin: entries.origin,
+        registry: entries,
         renderUpdate: notices.renderUpdate,
         onLocal: openLocal,
+        onLocalSettings: () => localSettings.open({ section: "models" }),
         onLocalNew: async (id, fallback) => {
           if (id === void 0 && typeof ctx.uiWorkspace.startSession === "function") await ctx.uiWorkspace.startSession();
           else await ctx.uiWorkspace.openWorkspace(id ?? fallback);

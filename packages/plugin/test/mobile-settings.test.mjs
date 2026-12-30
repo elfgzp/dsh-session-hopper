@@ -44,6 +44,27 @@ test('Pairing offers a numeric Go key and closes the keyboard only for a complet
   }
 });
 
+test('Device management stops advertising a removed connection target',()=>{
+  const status={self:{id:'local'},members:[]};
+  const {DeviceSettings}=fixture([status]);
+  const view=DeviceSettings({text:(_,en)=>en,target:'retired-pod',
+    desk:{get:()=>({devices:{self:'local',peers:[{id:'local'}]}})}});
+  assert.doesNotMatch(JSON.stringify(view),/retired-pod/);
+});
+
+test('A complete registry hides an old pair confirmation and member before the next status poll',()=>{
+  const status={self:{id:'local'},connected:'retired-pod',members:[
+    {id:'retired-pod',registration:'old'}, {id:'offline-pod',registration:'still-registered',online:false},
+  ]};
+  const {DeviceSettings}=fixture([status]);
+  const view=DeviceSettings({text:(_,en)=>en,desk:{get:()=>({
+    devices:{self:'local',peers:[{id:'local'},{id:'offline-pod',online:false}]},
+  })}});
+  const rendered=JSON.stringify(view);
+  assert.equal(rendered.includes('retired-pod'),false);
+  assert.equal(rendered.includes('offline-pod'),true);
+});
+
 test('Icon-only update requests identify the target to assistive technology',()=>{
   const {createNotices}=fixture();
   const notices=createNotices(()=>{},()=> 'en');

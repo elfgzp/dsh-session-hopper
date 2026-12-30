@@ -1,6 +1,13 @@
 // The parent owns tab selection. Only the target DSH owns its Session,
 // composer, model, commands and plugin state. Never forward calls from a frame.
 const validId = x => typeof x === 'string' && !!x.trim() && x.length <= 256 && !/[\0-\x1f]/.test(x);
+const settingsNonce = /^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i;
+const settingsDialog = 'body > [data-document-portal] [role="dialog"][aria-modal="true"][data-shortcut-modal="settings"]';
+// The native modal portals beside #root. Never paint the restored conversation
+// through its translucent mask, even for a frame when the modal unmounts.
+const settingsCss = `
+html[inert] body,html body > #root {visibility:hidden!important;opacity:0!important;pointer-events:none!important}
+`;
 // Only a blank native conversation has a workspace chip in its hero.
 export function blankWorkspaceChip(doc,id,expanded=false) {
   const selector='button[aria-haspopup="menu"]:is([aria-label="选择工作区"],[aria-label="Choose workspace"])';
@@ -65,6 +72,7 @@ function mount(ctx,call,parent,origin,doc) {
     if(stopped)return;
     stopped=true;
     doc.documentElement.inert=true;
+    if(request?.type==='relay-native-settings')doc.documentElement.hidden=true;
     window.clearTimeout(timeout);
     window.clearTimeout(switching);
     window.clearTimeout(startupRetry);
@@ -83,9 +91,28 @@ function mount(ctx,call,parent,origin,doc) {
   function receive(event) {
     const data=event.data;
     if(!device || request || event.source!==parent || event.origin!==origin ||
-       data?.type!=='relay-native-open' || !validId(data.nonce))return;
+       !validId(data?.nonce))return;
+    const settings=data.type==='relay-native-settings';
+    if(settings ? !settingsNonce.test(data.nonce) : data.type!=='relay-native-open')return;
     request=data;
     if(data.target!==device.target || data.instance!==device.instance)return fail('OFFLINE');
+    if(settings) {
+      if(Object.keys(data).some(key=>!['type','nonce','target','instance'].includes(key)))return fail('INVALID');
+      window.clearTimeout(timeout);
+      timeout=window.setTimeout(()=>fail('OPEN_TIMEOUT'),40000);
+      style.textContent=settingsCss;
+      try {
+        // The target provides navigation only after settings/describe access
+        // and the sidebar slot are ready. Ordinary sessions never wait on it.
+        const fiber=ctx.inject(['settingsNavigation'],scope=>{
+          if(stopped || navigating)return;
+          navigating=true;
+          void openSettings(scope).catch(()=>fail('HOST_UNAVAILABLE'));
+        });
+        if(fiber?.dispose)cleanups.push(()=>fiber.dispose());
+      } catch { fail('HOST_UNAVAILABLE'); }
+      return;
+    }
     if(!validId(data.workspaceId) || (data.sessionId!==undefined && !validId(data.sessionId)))return fail('INVALID');
     // Warming up a device must not consume the user's navigation budget.
     window.clearTimeout(timeout);
@@ -93,10 +120,55 @@ function mount(ctx,call,parent,origin,doc) {
     check();
   }
 
+  async function openSettings(scope) {
+    const actual=await call({op:'devices'});
+    if(stopped)return;
+    if(!matches(actual))return fail('OFFLINE');
+    let shown,confirming=false;
+    const notify=type=>post({type,...device,nonce:request.nonce});
+    const modal=()=>doc.querySelector(settingsDialog);
+    const inspect=async()=>{
+      if(stopped)return;
+      const panel=modal();
+      if(shown) {
+        if(!panel) {
+          stop();
+          notify('relay-native-settings-closed');
+        }
+        return;
+      }
+      // A missing/late section falls back to General. Wait for the Models
+      // view's own slot, present even with no footer plugin installed.
+      if(confirming || !panel?.querySelector('[data-slot="settings.models.footer"]'))return;
+      confirming=true;
+      const currentDevice=await call({op:'devices'});
+      if(stopped)return;
+      if(!matches(currentDevice))return fail('OFFLINE');
+      // New plugins can replace the portal or briefly clear its Models slot
+      // while the roster request is in flight. Re-check the live settings
+      // modal and wait for its next render without exposing a blank frame.
+      const current=modal();
+      if(!current)return fail('HOST_UNAVAILABLE');
+      if(!current.querySelector('[data-slot="settings.models.footer"]')){
+        confirming=false;
+        return;
+      }
+      shown=true;
+      window.clearTimeout(timeout);
+      doc.documentElement.inert=false;
+      notify('relay-native-settings-opened');
+    };
+    const watcher=new window.MutationObserver(()=>void inspect().catch(()=>fail('HOST_UNAVAILABLE')));
+    cleanups.push(()=>watcher.disconnect());
+    scope.settingsNavigation.open({section:'models'});
+    watcher.observe(doc.body,{childList:true,subtree:true});
+    await inspect();
+  }
+
   // DSH restores the last conversation during startup. Never show that
   // selection while waiting for this page's own navigation and React commit.
   function check() {
-    if(stopped || !request)return;
+    if(stopped || !request || request.type==='relay-native-settings')return;
 
     const list=sessions.list.getSnapshot();
     const catalog=workspaces.list.getSnapshot();
@@ -236,7 +308,7 @@ function mount(ctx,call,parent,origin,doc) {
     if(stopped)return;
     if(!validId(self) || !validId(instance))return fail('OFFLINE');
     device={target:self,instance};
-    post({type:'relay-native-ready',...device});
+    post({type:'relay-native-ready',...device,settings:true});
   }).catch(()=>fail('HOST_UNAVAILABLE'));
   return stop;
 }

@@ -80,7 +80,7 @@ test('clicking a relay row inside the workspace area keeps the device list activ
 });
 
 // Render the real list and row components, skipping Host subscriptions and DOM layout.
-function render(mode,touch=false,navigation,{many=false,panes=[]}={}) {
+function render(mode,touch=false,navigation,{many=false,panes=[],settings=false}={}) {
   const area = {};
   const document = {body:{}}, window = {localStorage:{getItem:()=>mode},matchMedia:()=>({matches:touch})};
   const react = {
@@ -108,12 +108,14 @@ function render(mode,touch=false,navigation,{many=false,panes=[]}={}) {
   const rows = peers.map(peer=>({id:'same-id',peer,title:'Same title',workspaceName:'Work',workspaceId:'ws'}));
   const groups = rows.map(row=>({peer:{...row.peer,online:true,capable:true},
     workspaces:[{id:row.workspaceId,name:row.workspaceName}],rows:[row]}));
+  if(settings) Object.assign(groups[1].peer,{native:true,mutual:true,instance:"b1"});
   if(many)for(const group of groups)group.workspaces.unshift({id:'other',name:'Other'});
   const opened = [],entries=[];
   const state = react.useState;
   react.useState = initial=>{react.useState=state;return [area,()=>{}];};
   const root = module.exports.WorkspaceList({
-    navigation,desk:{get:()=>({panes,inView:!!panes.length,focused:'a',visible:['a']})},index:{get:()=>({rows,groups})},
+    navigation,desk:{get:()=>({panes,inView:!!panes.length,focused:'a',visible:['a']})},index:{get:()=>({rows,groups,...(settings?{devices:{self:'a',instance:'a1'}}:{})})},
+    onLocalSettings:()=>opened.push(["settings-local"]),
     onLocal:id=>opened.push(['local',id]),
     onLocalNew:id=>opened.push(['new-local',id]),
     onOpen:(_,__,r)=>{entries.push(r);opened.push([r.peer.id,r.id])},
@@ -230,4 +232,17 @@ test('Workspace view retains native navigation and opens or creates on the exact
   find('rmPlus').find(n=>n.props['data-desk-new']==='there').props.onClick();
   find('rmRow').find(n=>n.props['data-session-machine']==='there').props.onClick();
   assert.deepEqual(opened,[['new-local','ws'],['there',undefined],['there','same-id']]);
+});
+
+test('device gear opens DSH settings for the explicit machine, separate from pairing and new chat',()=>{
+  for (const touch of [true,false]){
+    const {nodes,opened,entries}=render('machines',touch,undefined,{settings:true});
+    const gears=nodes.filter(n=>n.props?.['data-dsh-settings-device']);
+    assert.deepEqual(gears.map(n=>n.props['data-dsh-settings-device']),['here','there']);
+    gears.forEach(b=>b.props.onClick());
+    assert.deepEqual(opened,[['settings-local'],['there',undefined]]);
+    assert.equal(entries[0].deviceSettings,true);
+    assert.deepEqual(entries[0].source,{self:'a',instance:'a1'});
+    assert.equal(entries[0].workspaceId,undefined);
+  }
 });

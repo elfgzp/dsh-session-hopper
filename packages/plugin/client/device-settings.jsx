@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { registeredIds } from './api.js';
 import { UpdatePolicy } from './notices.jsx';
 
 export function DeviceSettings({call,text,target,index,desk}) {
@@ -32,7 +33,10 @@ export function DeviceSettings({call,text,target,index,desk}) {
     document.addEventListener('visibilitychange',poll);
     return ()=>{clearInterval(timer);ticket.current++;document.removeEventListener('visibilitychange',poll);};
   },[call]);
-  React.useEffect(()=>{setCode('');setProblem('');},[target]);
+  const devices=desk.get?.().devices;
+  const ids=status?.self.id===devices?.self ? registeredIds(devices) : null;
+  const removed=target && ids?.has(target)===false;
+  React.useEffect(()=>{setCode('');setProblem('');},[target,removed]);
   const run=async p=>{
     if(busy)return;
     setProblem('');setBusy(true);
@@ -49,8 +53,10 @@ export function DeviceSettings({call,text,target,index,desk}) {
   };
   const pair=(action,extra)=>run({op:'pair',action,...extra});
   if(!status)return <p>{disconnected ? text('设备管理不可用，请检查中继版本和连接。','Check relay version and connection.') : text('读取设备…','Loading devices…')}</p>;
-  const {issued,self,members,connected}=status;
-  const destination=target && !members.some(m=>m.id===target) && target!==self.id ? target : '';
+  const {issued,self}=status;
+  const members=ids ? status.members.filter(p=>ids.has(p.id)) : status.members;
+  const connected=ids?.has(status.connected)===false ? null : status.connected;
+  const destination=target && !removed && !members.some(m=>m.id===target) && target!==self.id ? target : '';
   const remove=p=>{
     if(window.confirm(text('将 '+p.id+' 移出设备组？它将与所有组内设备断开互访。','Remove '+p.id+' from this group? It will lose access to all group members.')))
       void pair('unpair',{target:p.id,registration:p.registration,confirm:true});

@@ -10,7 +10,7 @@ From your laptop, hop into a conversation on your development machine and pick u
 
 ## Quick start
 
-**New computer · 0.9.1-setup.2 preview** — [Save DSH-Setup.ps1](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1). Run `pwsh -NoProfile -File .\DSH-Setup.ps1` on Windows or `sh ./DSH-Setup.ps1` on macOS or Linux. Enter a trusted HTTPS relay URL or press Enter to start locally. The installer includes the plugin. Continue with [pairing](#pair-two-computers).
+**New computer · 0.9.1-setup.3 preview** — [Save DSH-Setup.ps1](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1). Run `pwsh -NoProfile -File .\DSH-Setup.ps1` on Windows or `sh ./DSH-Setup.ps1` on macOS or Linux. Enter a trusted HTTPS relay URL or press Enter to start locally. The installer includes the plugin. Continue with [pairing](#pair-two-computers).
 
 > For stable 0.9.0, use the full GitHub Release URL below. If you use DSH Relay, [disable it before installing DSH Session Hopper](#migrate-from-dsh-relay).
 
@@ -60,6 +60,10 @@ Full native access includes the target computer’s DSH Web settings, models, pl
 The relay and both DSH hosts must support native views. After enabling a new Web extension on the target, follow its restart instructions and reopen the conversation. Desktop-only features and separate service logins depend on the target environment. Save unsent drafts before refreshing.
 
 ## Conversation tabs in the preview build
+
+In the workspace sidebar, group conversations by computer and click the gear next to a name. [DSH settings](docs/device-settings.md) opens on **Models** for that computer without starting a chat. A remote computer must be online and paired, with native views enabled on both ends.
+
+Going offline preserves pinned tabs and the last open conversations. Removing a computer from the pairing group ends mutual access. To remove it from the device list, delete the client in the relay admin console. Other computers clear its tabs and bookmarks when they receive the complete device list.
 
 Local and remote chats share a [tab strip](docs/session-list.md). Click a chat to open it or return to its existing tab. Use **Split Right** to put two chats side by side. Right-click a tab and choose **Pin Tab** to keep it on the left. Bulk close actions keep pinned tabs open. Choose **Unpin Tab** to return a tab to its original position. Closing the last tab leaves an empty workspace.
 

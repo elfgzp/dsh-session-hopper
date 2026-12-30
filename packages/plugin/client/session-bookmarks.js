@@ -71,6 +71,18 @@ export function savePins(scope,panes,storage) {
   } catch { /* In-memory pinning still works without browser storage. */ }
 }
 
+// Include pins that were saved but never restored (e.g. an offline device).
+export function pruneBookmarks(scope, ids, storage) {
+  const keep = entry => ids.has(entry.target);
+  const pins = loadPins(scope, storage);
+  if (!pins.every(keep)) savePins(scope, pins.filter(keep), storage);
+  const position = loadPosition(scope, storage);
+  if (!position || position.entries.every(keep)) return;
+  const entries = position.entries.filter(keep);
+  // A split has at most two panes, so at most one survives a removal.
+  savePosition(scope, entries.length ? {entries, focus:0} : null, storage);
+}
+
 // Workspace membership, not a page of titles, gates the host's exact read.
 export function resolvePosition(position, index, self) {
   if (!position || index.loading || index.error || index.devices?.self !== self || !index.devices.instance) return null;

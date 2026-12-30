@@ -6,7 +6,7 @@ import {sortRows} from './session-order.js';
 import {SessionFilter, SessionSort, SortableSession, useNativeViewOptions, useSessionSort} from './session-sort.jsx';
 import {SessionActions} from './session-actions.jsx';
 import {ChatTabs,Computer,deskCss,pickerCss} from './session-desk.jsx';
-import {bookmarkKey, capture, loadPins, savePins, loadPosition, resolvePosition, savePosition} from './session-bookmarks.js';
+import {bookmarkKey, capture, loadPins, savePins, loadPosition, resolvePosition, savePosition, pruneBookmarks} from './session-bookmarks.js';
 
 const preference = 'dsh-relay.session-list.mode';
 function preferredMode(scope) {
@@ -203,7 +203,7 @@ function LocalTabs({desk,state,text,colors,snap,onSettings}){
   },[]);
   const available=p=>p.local || (!snap.error && snap.devices?.self===state.devices?.self &&
     snap.devices?.instance===state.devices?.instance && snap.groups.some(g=>!g.error && g.peer.id===p.target &&
-      g.peer.instance===p.instance && g.workspaces.some(w=>w.id===p.workspaceId)));
+      g.peer.instance===p.instance && (p.deviceSettings ? g.peer.native && g.peer.mutual : g.workspaces.some(w=>w.id===p.workspaceId))));
   return mount && createPortal(<div data-dsh-session-tree="" style={{padding:'var(--dsh-frame-top-clearance,0px) 0 0'}}>
     <style>{deskCss}</style>
     <header className="rdTop">
@@ -215,7 +215,15 @@ function LocalTabs({desk,state,text,colors,snap,onSettings}){
 
 // DSH exposes a header action, but no list provider. Render into its marked
 // scroll area and keep the native tree mounted. On other layouts leave it alone.
-export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,self,relayOrigin,renderUpdate,navigation:clientNavigation}) {
+function SettingsIcon(){
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+          strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2"/>
+          <path d="M10 2h4l.6 2.6 2 .9 2.3-1.4 2.7 3-1.5 2.1.7 1.8 2.2.6v3l-2.6.6-.9 1.8 1.3 2-2.7 2.5-2.2-1.4-1.7.6-.5 2h-3.4l-.5-2-1.7-.6-2.2 1.4L3.2 19l1.3-2-.9-1.8-2.6-.6v-3l2.2-.6.7-1.8-1.5-2.1 2.7-3 2.3 1.4 2-.9Z"/>
+        </svg>;
+}
+
+export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLocalSettings,self,relayOrigin,registry,renderUpdate,navigation:clientNavigation}) {
   const text = t?.('localeTag') === 'en' ? (_, en) => en : zh => zh;
   const label = text('会话展示方式','Session list view');
   const button = React.useRef(null);
@@ -298,6 +306,16 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,self,
     save();
     return desk.subscribe(save);
   },[active,desk,scope,self,navigation]);
+  React.useEffect(()=>{
+    if (!scope || !registry?.current.known || registry.self !== self) return;
+    const ids = new Set([self, ...registry.remotes.map(p=>p.id)]);
+    if (ids.has('')) return;
+    pruneBookmarks(scope,ids);
+    const saved=pins.current;
+    if (saved) saved.entries=saved.entries.filter(p=>ids.has(p.target));
+    const start=startup.current;
+    if (start.scope===scope && start.position) start.position=loadPosition(scope);
+  },[registry,scope,self]);
   React.useEffect(()=>{
     const saved=pins.current;
     if(!active || !scope || !saved?.entries.length || startup.current.position ||
@@ -442,6 +460,17 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,self,
       }
     } catch { setStatus(alert); }
   };
+  const openSettings=peer=>{
+    navigation.cancelled=true;
+    startup.current.position=null;
+    setStatus('');
+    try {
+      if(peer.local)return onLocalSettings();
+      const {self,instance}=snap.devices;
+      onOpen('',false,{deviceSettings:true,source:{self,instance},
+        peer:{id:peer.id,instance:peer.instance,native:peer.native,mutual:peer.mutual}});
+    } catch { setStatus(text('暂时无法打开 DSH 设置，请检查该设备的设置权限。','DSH settings are unavailable. Check access on this device.')); }
+  };
   // The native composer already has its own workspace chooser. Keep the
   // active project's context, independent of sidebar sorting or folding.
   function newOnMachine({peer,workspaces,rows},split) {
@@ -528,11 +557,7 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,self,
         <button data-rm-mode="machines" aria-pressed={mode==='machines'} onClick={()=>choose('machines')}>{text('按机器','By device')}</button>
       </div>
       <button type="button" className="rmSettings" data-rm-settings="" title={settings} aria-label={settings} onClick={()=>onOpen('',true)}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-          strokeLinejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="3.2"/>
-          <path d="M10 2h4l.6 2.6 2 .9 2.3-1.4 2.7 3-1.5 2.1.7 1.8 2.2.6v3l-2.6.6-.9 1.8 1.3 2-2.7 2.5-2.2-1.4-1.7.6-.5 2h-3.4l-.5-2-1.7-.6-2.2 1.4L3.2 19l1.3-2-.9-1.8-2.6-.6v-3l2.2-.6.7-1.8-1.5-2.1 2.7-3 2.3 1.4 2-.9Z"/>
-        </svg>
+        <SettingsIcon/>
       </button>
     </div>
     <div className="rmTools">
@@ -587,6 +612,10 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,self,
             {msg ? (!canPair(peer) && (peer.capable || !peer.online || !renderUpdate) && msg.trim() && <small>{msg}</small>) : <small>{peer.local ? text('本机','Local') : ''}</small>}
           </button>
           {connect(peer)}{updates(peer)}
+          {(peer.local ? !!onLocalSettings : ready && peer.native && peer.mutual && peer.instance && snap.devices) &&
+            <button type="button" className="rmDeviceSettings" data-dsh-settings-device={peer.id}
+              title={text('DSH 设置 · ','DSH settings · ')+name} aria-label={text('DSH 设置 · ','DSH settings · ')+name}
+              onClick={()=>openSettings(peer)}><SettingsIcon/></button>}
           {ready && g.workspaces?.length>0 && <button type="button" data-desk-new={peer.id} className="rmPlus"
             aria-label={text('新会话 · ','New chat · ')+name} title={text('新会话 · ','New chat · ')+name+
               (peer.local && state.inView?text('（按住 Alt / Option 并排打开）',' (Hold Alt / Option to open alongside)'):'')}
@@ -657,6 +686,7 @@ body[data-ds-dark-theme] [data-relay-index] .rmUnread{background:#80b8ff}
 [data-relay-index] .rmFold i{flex:none;width:5px;height:5px;transform:rotate(-45deg);border:solid var(--muted);border-width:0 1px 1px 0;margin:0 6px 0 5px}
 [data-relay-index] .rmFold[aria-expanded=true] i{transform:rotate(45deg)}
 [data-relay-index] .rmConnect{font-size:12px;padding:2px 5px;color:var(--accent);flex:none}
+[data-relay-index] button.rmDeviceSettings{display:grid;place-items:center;color:var(--muted)}
 [data-relay-index] .rmPlus{color:var(--muted);font-size:16px;padding:1px 6px}
 [data-relay-index] .rmChildren{border-left:1px solid var(--dsw-alias-border-l2,#8883);margin-left:13px;padding-left:8px}
 [data-relay-index] .rmRow{width:100%;padding:6px 8px}
@@ -671,8 +701,8 @@ body[data-ds-dark-theme] [data-relay-index] :is(.rmDevice,.rmGlyph)>svg{color:va
 [data-relay-index] button.rmDevice{flex-basis:44px;height:44px;padding:0}
 [data-relay-index] button.rmDevice[aria-expanded=true]{background:var(--hover)}
 [data-relay-index] button.rmDevice svg{width:18px;height:18px}
-[data-relay-index] .rmHeading :is(button.rmDevice,button.rmPlus){flex:0 0 28px;height:32px;padding:0;justify-content:center}
-[data-relay-index] .rmHeading button.rmDevice svg{width:15px;height:15px}
+[data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings,button.rmPlus){flex:0 0 28px;height:32px;padding:0;justify-content:center}
+[data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings) svg{width:15px;height:15px}
 [data-relay-index] select{background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;font:inherit;border:1px solid var(--dsw-alias-border-l2,#aaa);border-radius:6px;padding:4px;width:100%}
 @media(pointer:coarse){
  [data-relay-index]{font-size:14px;padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -683,8 +713,8 @@ body[data-ds-dark-theme] [data-relay-index] :is(.rmDevice,.rmGlyph)>svg{color:va
  [data-relay-index] .rmModes button[data-rm-mode],[data-relay-index] .rmTools select{padding-inline:1px}
  [data-relay-index] .rmModes>div{padding:0}
  [data-relay-index] .rmHeading{gap:0}
- [data-relay-index] .rmHeading :is(button.rmDevice,button.rmPlus){flex-basis:44px;height:44px}
- [data-relay-index] .rmHeading button.rmDevice svg{width:18px;height:18px}
+ [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings,button.rmPlus){flex-basis:44px;height:44px}
+ [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings) svg{width:18px;height:18px}
  [data-relay-index] .rmHeading :is(.rmPlus,.rmAsk){min-width:44px;justify-content:center}
  [data-relay-index] select{font-size:16px;min-height:44px}
  [data-relay-index] .rmFold{padding-inline:4px}

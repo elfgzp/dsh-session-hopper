@@ -10,7 +10,7 @@
 
 ## 快速开始
 
-**新电脑 · 预览版**　[下载 0.9.1-setup.2 单文件安装器](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1) · [安装步骤和验收记录](docs/one-file-setup.md)。保存为 `DSH-Setup.ps1`，Windows 在下载目录运行 `pwsh -NoProfile -File .\DSH-Setup.ps1`，macOS 或 Linux 运行 `sh ./DSH-Setup.ps1`。按提示输入 HTTPS 中继地址，或回车先在本机使用。
+**新电脑 · 预览版**　[下载 0.9.1-setup.3 单文件安装器](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1) · [安装步骤和验收记录](docs/one-file-setup.md)。保存为 `DSH-Setup.ps1`，Windows 在下载目录运行 `pwsh -NoProfile -File .\DSH-Setup.ps1`，macOS 或 Linux 运行 `sh ./DSH-Setup.ps1`。按提示输入 HTTPS 中继地址，或回车先在本机使用。
 
 ### 1. 安装插件
 
@@ -67,6 +67,10 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 预览版把本机和远端会话放在[同一条标签栏](docs/session-list.md#会话标签和关闭)。点会话打开标签，重复点击切回原标签。想并排看时，打开两个标签，点「向右拆分」。右键点「固定标签」，常用会话就留在左侧。批量关闭其他、左侧、右侧或全部标签时，会保留固定项。
 
 预览版中，点机器名旁的「＋」就能[直接打开新会话](docs/session-list.md#从机器行直接新建)。需要换项目时，在原生输入框上方选择工作区。已经知道用哪个项目，也可以在「按工作区」里点项目旁的「＋」。
+
+在「工作区 → 按机器」中，点机器名旁的齿轮，直接打开[这台电脑的 DSH 设置](docs/device-settings.md)，默认进入「模型」。远端需要在线、已配对，并在两端启用原生视图。关闭设置不会新建会话。
+
+设备暂时离线时，固定标签和上次打开的位置会保留。要撤销互访，选择「移出组」。要从设备列表彻底移除旧电脑，请在中继管理台删除该客户端。其他电脑收到完整设备清单后，会清理它的标签和打开记录。
 
 点击工作区旁的电脑图标可切换多设备视图，支持[按工作区分组、排序和会话归档](docs/session-list.md)。从原生搜索打开本机会话时保留项目列表。
 

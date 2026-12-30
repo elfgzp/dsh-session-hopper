@@ -18,9 +18,44 @@
 
 **已有环境**　遇到旧版 Relay、不同版本的串门、缺失清单的非空配置时会停止。请先按[迁移说明](../README.md#从-dsh-relay-迁移)处理。新建 Web 默认在本机回环地址选择空闲端口。`--no-open` 只控制 Web 自动打开浏览器。
 
+## 0.9.1-setup.3 预览验收 · 2026-12-30
+
+当前预览安装器内置串门 0.9.1-setup.3。首次安装后，在「工作区 → 按机器」点设备名旁的齿轮，进入[该设备的 DSH 设置](device-settings.md)。默认显示模型页。旧电脑暂时离线时会保留打开记录。中继管理员删除客户端后，其他电脑收到完整清单才会清理相关标签。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| `DSH-Setup.ps1` | `3dd2728e1cc77f1dbe373dc02cd33235bf4c085392cbeb3518db435c286c542e` |
+| `dsh-session-hopper-0.9.1-setup.3.tgz` | `4092bf15aed0fb04ae7e8966350ddb6ecaa4f6547fa34822b08b05391b053c1f` |
+
+在独立的 Linux x64 目录中，使用 Node.js 24.22.3、npm 11.19.1 和已安装的项目依赖，从仓库根目录运行以下命令。
+
+```sh
+(cd packages/plugin && node build-host.mjs && node client/build.mjs)
+node scripts/build.mjs
+sh installer/build.sh
+node scripts/check.mjs
+node scripts/check-evidence.mjs
+node --test --test-force-exit --test-timeout=60000 installer/test/*.mjs packages/plugin/test/*.test.mjs packages/server/test/*.test.mjs
+sha256sum DSH-Setup.ps1 installer/distribution/dsh-session-hopper-0.9.1-setup.3.tgz
+```
+
+首次运行时，测试所需的回环端口 13082 已被占用，404 项通过，11 项取消。保留原有进程，在仅启用回环接口的独立 Linux 网络命名空间内重新执行全套测试。支持用户命名空间的 Linux 环境可用以下命令复现。
+
+```sh
+unshare --user --map-root-user --net sh -c '
+  set -eu
+  ip link set dev lo up
+  node --test --test-force-exit --test-timeout=60000 installer/test/*.mjs packages/plugin/test/*.test.mjs packages/server/test/*.test.mjs
+'
+```
+
+隔离复跑中，安装器、插件和中继共 415 项测试通过，0 项失败、取消或跳过。其中设备设置、会话列表、移动端和删除清理等 144 项专项复测也全部通过。语法检查通过 83 项。文档校验覆盖 18 页、100 个本地链接和 58 张截图。
+
+连续两次构建得到相同的安装脚本、插件包和前后端文件。核对了插件包里的 22 个文件和脚本内置的 9 个文件，均与构建目录中的文件逐字节一致。本次构建验收未执行真实设备安装、配对或在真实桌面上操作设置。下方各版记录和截图只适用于当时的验收范围。
+
 ## 0.9.1-setup.2 预览验收 · 2026-12-30
 
-本分支下载的脚本内含 0.9.1-setup.2 插件。此脚本用于新机初始化，已有不同版本时会停止。下方旧版记录只适用于原验收版本。
+该版脚本内含 0.9.1-setup.2 插件。此脚本用于新机初始化，已有不同版本时会停止。下方旧版记录只适用于原验收版本。
 
 | 文件 | SHA-256 |
 | --- | --- |

@@ -872,18 +872,18 @@ export function apply(ctx) {
   //
   // 数据来源：relay.status 的 3s 轮询（已带 peers/self）。老 host / 老服务端没有
   // peers 帧 → self 为空 → 选择器与页面级指示都不显示，不报错。
+  let locationTicket = 0;
   const pollLocation = async () => {
+    const ticket = ++locationTicket;
     try {
       const r = await rpcCall(RELAY_ENDPOINTS.status, {});
-      if (r?.ok) setLocationStatus(redactStatus(r.value));
+      if (!r?.ok || ticket !== locationTicket) return;
+      const status = redactStatus(r.value);
+      index.prune(status);
+      desk.prune(status);
+      setLocationStatus(status);
     } catch { /* 忽略 */ }
   };
-  ctx.effect(() => {
-    void pollLocation();
-    const timer = setInterval(pollLocation, 3000);
-    return () => clearInterval(timer);
-  }, 'dsh-relay: location polling');
-
   // ① 工作位置选择器：新建会话行（hero）的紧凑选项。
   //    slot: kind=list / scope=session —— 只在有会话时渲染（与官方 remote-exec-host 同款落点）。
   try {
@@ -919,6 +919,11 @@ export function apply(ctx) {
     desk.begin(entry);
     openDesk('',false,entry);
   });
+  ctx.effect(() => {
+    void pollLocation();
+    const timer = setInterval(pollLocation, 3000);
+    return () => { locationTicket++; clearInterval(timer); };
+  }, 'dsh-relay: location polling');
   // Read the real selection after DSH commits a local switch (including a
   // workspace picker change on a new chat). Never create or fetch a shadow chat.
   ctx.inject?.(['sessions','workspaces','uiSession'],scope=>scope.effect(()=>{
@@ -970,6 +975,13 @@ export function apply(ctx) {
       if (locationStore.navigate === navigate) locationStore.navigate = null;
     };
   }, 'dsh-relay: panel navigation');
+  // Settings navigation is provided by the shell after access is granted.
+  // Its lifetime is independent of local workspace and session stores.
+  let localSettings;
+  ctx.inject?.(['settingsNavigation'],scope=>scope.effect(()=>{
+    localSettings=scope.settingsNavigation;
+    return ()=>{if(localSettings===scope.settingsNavigation)localSettings=undefined};
+  },'dsh-relay: local settings navigation'));
   const openFromList=(target,preferences,entry,resume)=>{
     if(entry)desk.begin(entry);
     openDesk(target,preferences,entry,resume);
@@ -986,9 +998,10 @@ export function apply(ctx) {
     ({busy}) => {
       const entries = useLocationEntries();
       if (!entries?.desk || !entries?.hasRelay) return null;
-      return h(WorkspaceList, {desk,index,navigation,busy,t,onOpen:openFromList,self:entries.self,relayOrigin:entries.origin,
+      return h(WorkspaceList, {desk,index,navigation,busy,t,onOpen:openFromList,self:entries.self,relayOrigin:entries.origin,registry:entries,
         renderUpdate:notices.renderUpdate,
         onLocal:openLocal,
+        onLocalSettings:()=>localSettings.open({section:'models'}),
         onLocalNew: async (id,fallback) => {
           if(id===undefined && typeof ctx.uiWorkspace.startSession==='function')await ctx.uiWorkspace.startSession();
           else await ctx.uiWorkspace.openWorkspace(id ?? fallback);

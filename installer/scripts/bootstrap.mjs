@@ -7,7 +7,7 @@ import {confirmImport} from './confirm-import.mjs'
 import {installDSH} from './install-dsh.mjs'
 
 const release=fileURLToPath(new URL('../distribution/',import.meta.url))
-const pkg='dsh-session-hopper-0.9.1-setup.2.tgz'
+const pkg='dsh-session-hopper-0.9.1-setup.3.tgz'
 export async function bootstrap(data,{folder=release,home=process.env.DSH_HOME||join(homedir(),'.dsh'),
     install=installDSH,ask,log=console.log,localOnly=false}={}){
   const plan=localOnly?{items:[]}:parsePlan(data)

@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-> 新电脑可使用 [0.9.1-setup.2 预览版安装器](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/one-file-setup.md)。稳定版 0.9.0 使用下方完整的 GitHub Release 安装包地址。已使用 DSH Relay 的用户请先阅读[迁移步骤](#安装与升级说明)，停用旧插件。
+> 新电脑可使用 [0.9.1-setup.3 预览版安装器](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/one-file-setup.md)。稳定版 0.9.0 使用下方完整的 GitHub Release 安装包地址。已使用 DSH Relay 的用户请先阅读[迁移步骤](#安装与升级说明)，停用旧插件。
 
 **桌面版**　在「插件 → 添加插件」粘贴下方完整安装包地址，安装并启用。使用插件市场时请核对来源 **elfgzp/dsh-session-hopper#plugin**。
 
@@ -57,6 +57,10 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 ### 版本与兼容性
 
 预览版打开「设备管理」或插件设置后会自动检查版本，也可以点击「检查更新」。使用本地安装包时，页面会标明需要手动安装和重启。其他设备的版本仅供参考。[查看更新入口与验证范围](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/session-list.md#检查更新)
+
+在「工作区 → 按机器」点机器名旁的齿轮，打开[该设备的 DSH 设置](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/device-settings.md)，默认进入「模型」。远端需要在线、已配对，并在两端启用原生视图。
+
+暂时离线会保留固定标签和上次打开的位置。「移出组」会撤销互访。要让旧电脑从列表消失，请在中继管理台删除该客户端。其他电脑收到完整设备清单后会清理相关标签和打开记录。
 
 预览版中，点机器名旁的「＋」直接打开新会话，在原生输入框上方切换工作区。点项目旁的「＋」则在该项目里新建。[工作区列表与验收截图](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/session-list.md)还包括手动排序、置顶、归档、恢复、重命名和分叉。远端列表管理需要两端启用原生视图，并更新中继。
 
