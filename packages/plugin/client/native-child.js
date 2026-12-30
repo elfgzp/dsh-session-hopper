@@ -124,7 +124,8 @@ function mount(ctx,call,parent,origin,doc) {
     const actual=await call({op:'devices'});
     if(stopped)return;
     if(!matches(actual))return fail('OFFLINE');
-    let shown,confirming=false;
+    let shown=false,confirming=false,sawShell=false,retried=false;
+    const openModels=()=>scope.settingsNavigation.open({section:'models'});
     const notify=type=>post({type,...device,nonce:request.nonce});
     const modal=()=>doc.querySelector(settingsDialog);
     const inspect=async()=>{
@@ -137,9 +138,25 @@ function mount(ctx,call,parent,origin,doc) {
         }
         return;
       }
+      if(confirming)return;
+      // On first startup DSH's onboarding effect may dismiss the loading
+      // shell when the session list arrives. Only recover a shell actually
+      // seen in this still-inert frame, never a user dismissal after reveal.
+      if(!panel){
+        if(!sawShell)return;
+        if(retried)return fail('HOST_UNAVAILABLE');
+        retried=true;
+        sawShell=false;
+        const live=await call({op:'devices'});
+        if(stopped || shown || confirming)return;
+        if(!matches(live))return fail('OFFLINE');
+        if(!modal())openModels();
+        return;
+      }
+      sawShell=true;
       // A missing/late section falls back to General. Wait for the Models
       // view's own slot, present even with no footer plugin installed.
-      if(confirming || !panel?.querySelector('[data-slot="settings.models.footer"]'))return;
+      if(!panel.querySelector('[data-slot="settings.models.footer"]'))return;
       confirming=true;
       const currentDevice=await call({op:'devices'});
       if(stopped)return;
@@ -160,8 +177,8 @@ function mount(ctx,call,parent,origin,doc) {
     };
     const watcher=new window.MutationObserver(()=>void inspect().catch(()=>fail('HOST_UNAVAILABLE')));
     cleanups.push(()=>watcher.disconnect());
-    scope.settingsNavigation.open({section:'models'});
     watcher.observe(doc.body,{childList:true,subtree:true});
+    openModels();
     await inspect();
   }
 

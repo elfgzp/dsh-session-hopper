@@ -148,6 +148,40 @@ test('Settings wait for navigation access and the rendered Models page, without 
   assert.ok(f.calls.every(r=>r.op==='devices'));
 });
 
+test('First-run onboarding can dismiss the loading settings shell before Models mounts',async t=>{
+  const f=fixture(t);
+  await tick();f.send(settings);await tick();
+  f.panel(true,false);
+  f.panel(false);
+  f.render('unrelated');
+  await tick();
+  assert.deepEqual(f.settingsCalls,[{section:'models'},{section:'models'}]);
+  assert.equal(f.root.inert,true);
+  assert.equal(f.responses.length,1);
+  f.panel(true);await tick();
+  assert.equal(f.responses.at(-1).type,'relay-native-settings-opened');
+  f.panel(false);await tick();
+  assert.equal(f.responses.at(-1).type,'relay-native-settings-closed');
+  assert.equal(f.settingsCalls.length,2);
+  assert.deepEqual(f.opens,[]);
+});
+
+test('A discarded loading shell may retry only once and only on the original device',async t=>{
+  for(const changed of [false,true]){
+    const f=fixture(t);
+    await tick();f.send(settings);await tick();
+    f.panel(true,false);
+    if(changed)f.device.instance='replaced';
+    f.panel(false);await tick();
+    f.panel(true,false);f.panel(false);await tick();
+    assert.equal(f.settingsCalls.length,changed?1:2);
+    assert.deepEqual(f.responses.slice(1),[{type:'relay-native-error',nonce:settings.nonce,
+      code:changed?'OFFLINE':'HOST_UNAVAILABLE'}]);
+    assert.equal(f.root.inert,true);
+    assert.deepEqual(f.opens,[]);
+  }
+});
+
 test('Settings requests accept only the parent, the current origin and a valid nonce',async t=>{
   const f=fixture(t);
   await tick();

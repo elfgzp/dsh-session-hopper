@@ -24,8 +24,8 @@
 
 | 文件 | SHA-256 |
 | --- | --- |
-| `DSH-Setup.ps1` | `3dd2728e1cc77f1dbe373dc02cd33235bf4c085392cbeb3518db435c286c542e` |
-| `dsh-session-hopper-0.9.1-setup.3.tgz` | `4092bf15aed0fb04ae7e8966350ddb6ecaa4f6547fa34822b08b05391b053c1f` |
+| `DSH-Setup.ps1` | `8bf5fc4cae15d8e68462eeafae4142640f486db52cfbece90f948fb7df7c623c` |
+| `dsh-session-hopper-0.9.1-setup.3.tgz` | `5f2aeb4658c96e25e02a0c16349216e850e6996713fafa0aaf6d7f2389ac769a` |
 
 在独立的 Linux x64 目录中，使用 Node.js 24.22.3、npm 11.19.1 和已安装的项目依赖，从仓库根目录运行以下命令。
 
@@ -35,11 +35,10 @@ node scripts/build.mjs
 sh installer/build.sh
 node scripts/check.mjs
 node scripts/check-evidence.mjs
-node --test --test-force-exit --test-timeout=60000 installer/test/*.mjs packages/plugin/test/*.test.mjs packages/server/test/*.test.mjs
 sha256sum DSH-Setup.ps1 installer/distribution/dsh-session-hopper-0.9.1-setup.3.tgz
 ```
 
-首次运行时，测试所需的回环端口 13082 已被占用，404 项通过，11 项取消。保留原有进程，在仅启用回环接口的独立 Linux 网络命名空间内重新执行全套测试。支持用户命名空间的 Linux 环境可用以下命令复现。
+此前一次构建验收遇到回环端口 13082 冲突。为避免占用其他服务的端口，本次在仅启用回环接口的独立 Linux 网络命名空间内执行全套测试。支持用户命名空间的 Linux 环境可用以下命令复现。
 
 ```sh
 unshare --user --map-root-user --net sh -c '
@@ -49,7 +48,9 @@ unshare --user --map-root-user --net sh -c '
 '
 ```
 
-隔离复跑中，安装器、插件和中继共 415 项测试通过，0 项失败、取消或跳过。其中设备设置、会话列表、移动端和删除清理等 144 项专项复测也全部通过。语法检查通过 83 项。文档校验覆盖 18 页、100 个本地链接和 58 张截图。
+安装器、插件和中继共 417 项测试通过，0 项失败、取消或跳过。其中设备设置、会话列表、移动端和删除清理等 146 项专项复测也全部通过。语法检查通过 83 项。文档校验覆盖 18 页、100 个本地链接和 58 张截图。
+
+新增两项模拟测试，覆盖全新 Web 实例首次启动时引导弹窗打断设置加载的情况。串门只在确认仍是同一台设备后重试一次。设备连接已变更或重试仍被打断时，保持背景会话隐藏并返回错误。用户主动关闭已显示的设置面板时不会重开。
 
 连续两次构建得到相同的安装脚本、插件包和前后端文件。核对了插件包里的 22 个文件和脚本内置的 9 个文件，均与构建目录中的文件逐字节一致。本次构建验收未执行真实设备安装、配对或在真实桌面上操作设置。下方各版记录和截图只适用于当时的验收范围。
 
