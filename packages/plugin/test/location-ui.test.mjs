@@ -7,7 +7,7 @@
 //   3. 跳转 URL 是 /_/?pick=<id>（浏览器级改道，不是会话迁移）；
 //   4. 未启用 relay（self 为空）→ 选择器与指示都不渲染。
 //
-// 零新 externals 的证据：构建产物里 require 的包名集合。
+// 限制在宿主已提供的界面模块内。
 import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -77,6 +77,7 @@ async function loadBundle(react = makeReact(), runtime = {}) {
         const module = { exports: {} };
         const require = (name) => {
           if (name === 'react') return react;
+          if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return {Menu:props=>({type:'menu',props,children:[props.anchor]})};
           if (name === 'react-dom') return { createPortal: n => n };
           throw new Error(`unexpected require("${name}") — 构建产物引入了新的 external`);
         };
@@ -250,10 +251,10 @@ describe('P2 客户端半：构建产物 + slot 注册', () => {
     assert.ok(Array.isArray(bundle.inject));
   });
 
-  test('构建产物只使用宿主的 React 和 React DOM', () => {
+  test('构建产物只使用宿主的 React、React DOM 和原生菜单', () => {
     const src = readFileSync(bundlePath, 'utf8');
     const requires = [...src.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]);
-    assert.deepEqual([...new Set(requires)], ['react', 'react-dom'], `构建产物 require 了新包：${requires.join(', ')}`);
+    assert.deepEqual([...new Set(requires)].sort(), ['@deepseek-ai/dsh-client-ui-primitives/client','react', 'react-dom'], `构建产物 require 了新包：${requires.join(', ')}`);
   });
 
   test('注册了工作位置选择器（hero.options）与菜单面板（shell.overlay）', () => {
@@ -424,9 +425,11 @@ test('native host keeps New Session and opens a main slot without a session dial
     for (const n of (node.children||[]).flat()){const f=find(n,check);if(f)return f;}
   }
 
-  const icon=find(row,n=>n.props?.['data-dsh-device-icon']!==undefined);
+  const icon=find(row,n=>n.props?.['data-rm-more']!==undefined);
   assert.ok(icon?.props['aria-label']);
-  icon.props.onClick();
+  const menu=find(row,n=>n.type==='menu');
+  assert.ok(menu.props.items.some(i=>i.id==='settings'));
+  menu.props.onSelect('settings');
   assert.deepEqual(panels,[main.key]);
   const page=main.component({});
   assert.ok(!find(page,n=>n.type==='dialog'));

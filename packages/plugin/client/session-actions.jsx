@@ -8,7 +8,7 @@ const paths={
   unpin:'M10 4h6l-1 6 M8 8l1 3-3 3v1h9 M12 15v6 M3 3l18 18',
   menu:'M5 12h.1 M12 12h.1 M19 12h.1',
 };
-function Icon({name}) {
+export function Icon({name}) {
   return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeLinecap="round" strokeLinejoin="round" strokeWidth={name==='menu'?3.3:1.7} aria-hidden="true">
     <path d={paths[name]}/>

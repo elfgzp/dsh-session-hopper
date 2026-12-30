@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 // Exercise the public slots without rebuilding the installed client.
 const {outputFiles} = await build({
   entryPoints:[fileURLToPath(new URL('../client/settings.jsx',import.meta.url))],
-  write:false,bundle:true,format:'cjs',platform:'browser',external:['react','react-dom'],
+  write:false,bundle:true,format:'cjs',platform:'browser',external:['react','react-dom','@deepseek-ai/dsh-client-ui-primitives'],
 });
 
 async function renderSlots(t, width = 320, height = 550) {

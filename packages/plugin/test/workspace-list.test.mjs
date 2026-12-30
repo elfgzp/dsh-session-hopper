@@ -5,7 +5,7 @@ import {build} from 'esbuild';
 
 const {outputFiles} = await build({
   entryPoints:[fileURLToPath(new URL('../client/workspace-list.jsx',import.meta.url))],
-  bundle:true, write:false, format:'cjs', external:['react','react-dom'],
+  bundle:true, write:false, format:'cjs', external:['react','react-dom','@deepseek-ai/dsh-client-ui-primitives'],
 });
 
 function navigationFixture() {
@@ -62,9 +62,9 @@ test('native search result activation survives sidebar remount, explicit device 
     assert.equal(notices,1);
     off();
     assert.equal(navigation.get(),true);
-    assert.equal(render('flat',false,navigation).find('rmModes').length,0);
+    assert.equal(render('flat',false,navigation).find('rmRow').length,0);
     navigation.setNative(false);
-    assert.equal(render('flat',false,navigation).find('rmModes').length,1);
+    assert.equal(render('flat',false,navigation).find('rmRow').length,3);
     assert.equal(navigation.get(),false);
     assert.equal(navigation.cancelled,true);
     dispose();
@@ -99,7 +99,7 @@ function render(mode,touch=false,navigation,{many=false,panes=[],settings=false}
   };
   const module = {exports:{}};
   new Function('module','require','window','document',outputFiles[0].text)(
-    module, id=>id==='react' ? react : {createPortal:child=>child},window,document);
+    module, id=>id==='react' ? react : {createPortal:child=>child,Menu:props=>props.anchor},window,document);
   const peers = [
     {id:'here',name:'Local workstation',local:true},
     {id:'there',name:'Remote name / very long',local:false},
@@ -216,8 +216,7 @@ test('Grouped rows leave the device name in the heading',()=>{
 
 test('Workspace view retains native navigation and opens or creates on the exact host',()=>{
   const {find,nodes,opened}=render('workspaces');
-  const mode=nodes.find(n=>n.props?.['data-rm-mode']==='workspaces');
-  assert.equal(mode.props['aria-pressed'],true);
+  assert.ok(nodes.some(n=>n.props?.['data-relay-index']==='workspaces'));
   assert.equal(find('rmWorkspace').length,3);
   assert.equal(find('rmFold').length,3);
   assert.equal(find('rmRow').length,3);
@@ -244,5 +243,20 @@ test('device gear opens DSH settings for the explicit machine, separate from pai
     assert.equal(entries[0].deviceSettings,true);
     assert.deepEqual(entries[0].source,{self:'a',instance:'a1'});
     assert.equal(entries[0].workspaceId,undefined);
+  }
+});
+
+for (const touch of [true,false]) test('default to machines with one overflow action and no toolbar rows, touch='+touch,()=>{
+  for (const stored of [null, 'invalid','machines','native','flat','workspaces']) {
+    const {find,nodes}=render(stored,touch);
+    const mode=nodes.find(n=>n.props?.['data-relay-index'])?.props['data-relay-index'];
+    assert.equal(mode,stored==='native' ? undefined : ['flat','workspaces'].includes(stored)?stored:'machines');
+    assert.equal(find('rmModes').length+find('rmTools').length,0);
+    assert.equal(nodes.filter(n=>n.type==='select').length,0);
+    const more=nodes.filter(n=>n.props?.['data-rm-more']!==undefined);
+    assert.equal(more.length,1);
+    assert.equal(more[0].props['aria-haspopup'],'menu');
+    assert.ok(more[0].props['aria-label']);
+    assert.equal(nodes.some(n=>n.props?.['data-rm-mode']!==undefined),false);
   }
 });

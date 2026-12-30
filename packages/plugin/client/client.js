@@ -712,7 +712,7 @@ var css3 = `
 `;
 
 // client/workspace-list.jsx
-var React8 = __toESM(require("react"), 1);
+var React10 = __toESM(require("react"), 1);
 var import_react_dom3 = require("react-dom");
 
 // client/device-colors.js
@@ -749,6 +749,426 @@ function deviceColors(peers) {
   return colors;
 }
 
+// client/batch-archive.jsx
+var React4 = __toESM(require("react"), 1);
+
+// client/archive-drag.js
+function rangeSelection(before, rows, anchor, end) {
+  const next = new Set(before);
+  const remove = before.has(rows[anchor]);
+  for (let i = Math.min(anchor, end); i <= Math.max(anchor, end); i++) {
+    if (remove) next.delete(rows[i]);
+    else next.add(rows[i]);
+  }
+  return next;
+}
+function scrollParent(root) {
+  for (let node = root.parentElement; node; node = node.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight) return node;
+  }
+  return document.scrollingElement;
+}
+function beginArchiveDrag(event, keys, setKeys, gesture) {
+  if (event.pointerType !== "mouse" || event.button !== 0 || !event.isPrimary) return;
+  const start = event.currentTarget;
+  const root = start.closest("[data-relay-index]");
+  const { pointerId, clientY: origin } = event;
+  const nodes = [...root.querySelectorAll("[data-archive-key]")];
+  const anchor = nodes.indexOf(start);
+  if (anchor < 0) return;
+  const ids = nodes.map((node) => node.dataset.archiveKey);
+  const scroller = scrollParent(root);
+  const control = new AbortController();
+  const listen = (type, fn) => window.addEventListener(type, fn, { capture: true, signal: control.signal });
+  let y = origin, frame, box, last = -1;
+  const stop = (cancel) => {
+    control.abort();
+    cancelAnimationFrame(frame);
+    gesture.current.cancel = null;
+    if (!box) return;
+    box.remove();
+    if (cancel) setKeys(keys);
+  };
+  gesture.current.cancel = () => stop(true);
+  const draw = () => {
+    if (!start.isConnected) return stop(true);
+    if (nodes.some((node) => !node.isConnected)) return stop(true);
+    let end = anchor;
+    const direction = y < start.getBoundingClientRect().top ? -1 : 1;
+    while (nodes[end + direction]) {
+      const rect = nodes[end + direction].getBoundingClientRect();
+      if (direction > 0 ? y < rect.top : y > rect.bottom) break;
+      end += direction;
+    }
+    if (end === last) return;
+    last = end;
+    const top = nodes[Math.min(anchor, end)].getBoundingClientRect().top;
+    const bottom = nodes[Math.max(anchor, end)].getBoundingClientRect().bottom;
+    box.style.top = top - root.getBoundingClientRect().top + "px";
+    box.style.height = bottom - top + "px";
+    setKeys(rangeSelection(keys, ids, anchor, end));
+  };
+  const tick = () => {
+    const toolbar = root.querySelector(".rmBatch");
+    if (!toolbar || !root.isConnected) return stop(true);
+    const viewport = scroller === document.scrollingElement ? { top: 0, bottom: innerHeight } : scroller.getBoundingClientRect();
+    const top = Math.max(viewport.top, toolbar.getBoundingClientRect().bottom);
+    const speed = y < top + 24 ? -10 : y > viewport.bottom - 24 ? 10 : 0;
+    if (speed) scroller.scrollTop += speed;
+    if (!control.signal.aborted) frame = requestAnimationFrame(tick);
+  };
+  scroller.addEventListener("scroll", () => {
+    if (box) draw();
+  }, { signal: control.signal });
+  if (scroller === document.scrollingElement) listen("scroll", () => {
+    if (box) draw();
+  });
+  listen("pointermove", (e) => {
+    if (e.pointerId !== pointerId) return;
+    if (!(e.buttons & 1)) return stop(true);
+    y = e.clientY;
+    if (!box) {
+      if (Math.abs(y - origin) < 5) return;
+      gesture.current.dragged = true;
+      start.setPointerCapture(pointerId);
+      box = document.createElement("div");
+      box.className = "rmMarquee";
+      root.appendChild(box);
+      frame = requestAnimationFrame(tick);
+    }
+    draw();
+  });
+  listen("pointerup", (e) => {
+    if (e.pointerId === pointerId) stop(false);
+  });
+  listen("pointercancel", (e) => {
+    if (e.pointerId === pointerId) stop(true);
+  });
+  listen("keydown", (e) => {
+    if (e.key === "Escape") stop(true);
+  });
+  listen("blur", (e) => {
+    if (e.target === window) stop(true);
+  });
+}
+
+// client/machine-index.js
+var PARALLEL = 4;
+var MAX_PAGES = 10;
+var MAX_ROWS = 2e3;
+var latest = (a, b) => b.updatedAt - a.updatedAt;
+var empty = () => ({ devices: null, groups: [], rows: [], loading: false, error: null });
+var group = (peer, error = null) => ({ peer, workspaces: [], rows: [], next: null, loading: !error, error });
+var failure = (e) => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : "UNAVAILABLE";
+var archiveKey = (row) => JSON.stringify([row.peer.id, row.peer.instance, row.workspaceId, row.id]);
+var canArchive = (row) => row.manageable && !row.archived;
+function createMachineIndex(call) {
+  const registry = createRegistryFilter();
+  let filter = "active", state = { ...empty(), filter }, epoch = 0, discovering = false;
+  const pending = /* @__PURE__ */ new Set();
+  const sources = /* @__PURE__ */ new WeakMap(), undoable = /* @__PURE__ */ new WeakSet();
+  const listeners = /* @__PURE__ */ new Set();
+  const cursors = /* @__PURE__ */ new Map();
+  function publish(snapshot) {
+    state = { ...snapshot, filter };
+    for (const listener of listeners) listener();
+  }
+  function update(devices, groups) {
+    publish({
+      devices,
+      groups,
+      rows: groups.flatMap((g) => g.rows).sort(latest),
+      loading: groups.some((g) => g.loading),
+      error: null
+    });
+  }
+  function replace(item) {
+    update(state.devices, state.groups.map((g) => g.peer.id === item.peer.id ? item : g));
+  }
+  async function load(ticket, item, append) {
+    const { peer } = item;
+    const current = () => ticket === epoch && state.devices?.peers.includes(peer);
+    if (!current()) return;
+    const route2 = { target: peer.id, instance: peer.instance };
+    const local = peer.id === state.devices.self;
+    try {
+      const catalog = append ? item : local ? state.devices : await call({ op: "catalog", ...route2 });
+      if (!current()) return;
+      const { workspaces } = catalog;
+      const all = !local && catalog.all === true;
+      if (!local && !all && (workspaces.length !== 1 || !workspaces[0].id)) {
+        cursors.delete(peer.id);
+        replace(group(peer, "DENIED"));
+        return;
+      }
+      const names2 = new Map(workspaces.filter((w) => w?.id).map((w) => [w.id, w.name || w.id]));
+      if (all && !names2.size) {
+        cursors.delete(peer.id);
+        replace({ ...group(peer), all, loading: false });
+        return;
+      }
+      const request = local ? { op: "localList" } : all ? { op: "list", all: true } : { op: "list", workspaceId: workspaces[0].id };
+      if (filter !== "active" && (local || peer.native)) request.filter = filter;
+      const seen = new Set(append ? cursors.get(peer.id) : []);
+      const rows = new Map(append ? item.rows.map((r) => [r.id, r]) : []);
+      let next = append ? item.next : null;
+      const depth = Math.min(MAX_ROWS, item.rows.length);
+      do {
+        if (next) seen.add(next);
+        const result = await call({ ...route2, ...request, page: true, ...next ? { after: next } : {} });
+        if (!current()) return;
+        const page = Array.isArray(result) ? { items: result } : result;
+        for (const entry of page.items) {
+          const { id, workspaceId, title, updatedAt } = entry;
+          if (!id || rows.has(id) || !names2.has(workspaceId)) continue;
+          if (filter === "archived" && !entry.archived || filter === "active" && entry.archived) continue;
+          const row = { id, workspaceId, title, updatedAt, peer, workspaceName: names2.get(workspaceId) };
+          if (entry.manageable && (local || peer.native)) Object.assign(row, {
+            manageable: true,
+            archived: !!entry.archived,
+            pinned: !!entry.pinned,
+            pinRank: entry.pinRank,
+            unread: entry.unread,
+            completedTurn: entry.completedTurn
+          });
+          sources.set(row, state.devices.instance);
+          rows.set(id, row);
+          if (rows.size >= MAX_ROWS) break;
+        }
+        next = typeof page.next === "string" && page.next && !seen.has(page.next) && seen.size + 1 < MAX_PAGES && rows.size < MAX_ROWS ? page.next : null;
+      } while (!append && next && rows.size < depth);
+      cursors.set(peer.id, seen);
+      replace({ peer, workspaces, ...all ? { all } : {}, rows: [...rows.values()].sort(latest), next, loading: false, error: null });
+    } catch (e) {
+      if (!current()) return;
+      cursors.delete(peer.id);
+      replace(group(peer, failure(e)));
+    }
+  }
+  async function refresh() {
+    const ticket = ++epoch;
+    discovering = true;
+    publish({ ...state, loading: true, error: null });
+    try {
+      const filterDevices = registry.begin();
+      const devices = filterDevices(await call({ op: "devices" }));
+      if (ticket !== epoch) return;
+      discovering = false;
+      cursors.clear();
+      const sameSource = devices.self === state.devices?.self && devices.instance === state.devices?.instance;
+      const old = new Map(sameSource ? state.groups.map((g) => [g.peer.id, g]) : []);
+      const groups = devices.peers.map((peer) => {
+        if (!peer.online) return group(peer, "OFFLINE");
+        if (!peer.capable || !peer.instance) return group(peer, "UNAVAILABLE");
+        if (!peer.local && peer.mutual === false) return group(peer, "DENIED");
+        const previous = old.get(peer.id);
+        return previous && previous.peer.instance === peer.instance ? { ...previous, peer, error: null, loading: true } : group(peer);
+      });
+      update(devices, groups);
+      const pending2 = groups.filter((g) => g.loading);
+      async function worker() {
+        while (ticket === epoch && pending2.length) await load(ticket, pending2.shift(), false);
+      }
+      await Promise.all(Array.from({ length: Math.min(PARALLEL, pending2.length) }, worker));
+    } catch (e) {
+      if (ticket !== epoch) return;
+      discovering = false;
+      cursors.clear();
+      publish({ ...empty(), error: failure(e) });
+    }
+  }
+  async function more(id) {
+    const item = state.groups.find((g) => g.peer.id === id);
+    if (discovering || !item?.next || item.loading) return;
+    const ticket = epoch;
+    replace({ ...item, loading: true });
+    await load(ticket, item, true);
+  }
+  function prune(snapshot) {
+    const ids = registry.observe(snapshot);
+    if (!ids || state.devices?.self !== snapshot.self) return;
+    const peers = state.devices.peers.filter((p) => ids.has(p.id));
+    if (peers.length === state.devices.peers.length) return;
+    const groups = state.groups.filter((g) => ids.has(g.peer.id));
+    for (const id of cursors.keys()) if (!ids.has(id)) cursors.delete(id);
+    update({ ...state.devices, peers }, groups);
+  }
+  function clear() {
+    epoch++;
+    discovering = false;
+    cursors.clear();
+    publish(empty());
+  }
+  async function setFilter(value) {
+    if (!["active", "all", "archived"].includes(value) || filter === value) return;
+    filter = value;
+    clear();
+    await refresh();
+  }
+  async function write(row, action, title, refreshAfter) {
+    const current = state.rows.find((r) => r.peer.id === row.peer.id && r.peer.instance === row.peer.instance && r.workspaceId === row.workspaceId && r.id === row.id);
+    const undo = action === "restore" && undoable.has(row) && (!current || current.manageable && current.archived) && state.groups.some((g) => g.peer.id === row.peer.id && g.peer.instance === row.peer.instance && !g.error);
+    if (!sources.has(row) || sources.get(row) !== state.devices?.instance || !undo && (!current?.manageable || current.archived !== row.archived || current.pinned !== row.pinned)) {
+      throw Object.assign(new Error("OFFLINE"), { code: "OFFLINE" });
+    }
+    const key = JSON.stringify([row.peer.id, row.peer.instance, row.id]);
+    if (pending.has(key)) throw Object.assign(new Error("BUSY"), { code: "BUSY" });
+    pending.add(key);
+    try {
+      const requestId2 = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join("");
+      const result = await call({
+        op: "organize",
+        requestId: requestId2,
+        action,
+        target: row.peer.id,
+        instance: row.peer.instance,
+        workspaceId: row.workspaceId,
+        sessionId: row.id,
+        ...action === "rename" ? { title } : {},
+        ...action === "read" ? { throughTurn: row.completedTurn } : {}
+      });
+      if (result?.ok !== true) throw new Error("HOST_ERROR");
+      if (action === "archive") undoable.add(row);
+      if (action === "restore") undoable.delete(row);
+      if (refreshAfter && state.devices?.instance === sources.get(row)) {
+        if (action === "fork" && result.sessionId && row.archived && filter === "archived") await setFilter("all");
+        else await refresh();
+      }
+      return result;
+    } finally {
+      pending.delete(key);
+    }
+  }
+  const organize = (row, action, title) => write(row, action, title, true);
+  async function archiveMany(rows, onProgress) {
+    const batch = new Map(rows.filter(canArchive).map((row) => [archiveKey(row), row]));
+    const source = state.devices?.instance;
+    const failed = [];
+    let done = 0;
+    for (const row of batch.values()) {
+      try {
+        await write(row, "archive", void 0, false);
+      } catch {
+        failed.push(row);
+      }
+      onProgress?.(++done);
+    }
+    if (batch.size && source && state.devices?.instance === source) await refresh();
+    return failed;
+  }
+  return {
+    get: () => state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    refresh,
+    more,
+    clear,
+    prune,
+    setFilter,
+    organize,
+    archiveMany
+  };
+}
+
+// client/batch-archive.jsx
+function useBatchArchive(index, context, text, setStatus) {
+  const [keys, setKeys] = React4.useState(null);
+  const [progress, setProgress] = React4.useState(null);
+  const gesture = React4.useRef({});
+  const generation2 = React4.useRef(0);
+  React4.useEffect(() => {
+    setKeys(null);
+    return () => {
+      gesture.current.cancel?.();
+      generation2.current++;
+    };
+  }, [index, context]);
+  const visible = [];
+  function entry(row, title, name2) {
+    const allowed2 = canArchive(row);
+    if (allowed2) visible.push(row);
+    if (!keys) return null;
+    const key = archiveKey(row);
+    const label = [name2, row.workspaceName, title].filter(Boolean).join(" / ");
+    return /* @__PURE__ */ React4.createElement(
+      "label",
+      {
+        key,
+        className: "rmCheck",
+        title: label,
+        "data-archive-key": allowed2 && !progress ? key : void 0,
+        onPointerDown: (e) => {
+          gesture.current.dragged = false;
+          if (allowed2 && !progress) beginArchiveDrag(e, keys, setKeys, gesture);
+        },
+        onClickCapture: (e) => {
+          if (gesture.current.dragged && e.detail) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }
+      },
+      /* @__PURE__ */ React4.createElement(
+        "input",
+        {
+          type: "checkbox",
+          disabled: !allowed2 || !!progress,
+          checked: allowed2 && keys.has(key),
+          "aria-label": label,
+          onChange: (e) => {
+            const next = new Set(keys);
+            if (e.target.checked) next.add(key);
+            else next.delete(key);
+            setKeys(next);
+          }
+        }
+      ),
+      /* @__PURE__ */ React4.createElement("span", { className: "rmTitle" }, title),
+      /* @__PURE__ */ React4.createElement("small", null, name2)
+    );
+  }
+  function action() {
+    if (keys || progress) return null;
+    return { disabled: !visible.length, start: () => {
+      if (!visible.length) return;
+      setKeys(/* @__PURE__ */ new Set());
+      setStatus("");
+    } };
+  }
+  function toolbar() {
+    if (progress) return /* @__PURE__ */ React4.createElement("div", { className: "rmBatch", "data-selecting": "", role: "status" }, text("\u6B63\u5728\u5F52\u6863", "Archiving"), " ", progress.done, "/", progress.total);
+    if (!keys) return null;
+    const selected = visible.filter((row) => keys.has(archiveKey(row)));
+    const total = selected.length;
+    const all = total > 0 && total === visible.length;
+    async function archive() {
+      if (!total || !window.confirm(text(
+        "\u5F52\u6863\u9009\u4E2D\u7684 " + total + " \u4E2A\u4F1A\u8BDD\uFF1F\u53EF\u5728\u300C\u4EC5\u663E\u793A\u5DF2\u5F52\u6863\u300D\u4E2D\u6062\u590D\u3002",
+        "Archive " + total + " selected sessions? Restore them under Archived only."
+      ))) return;
+      const start = generation2.current;
+      setStatus("");
+      setProgress({ done: 0, total });
+      try {
+        const failed = await index.archiveMany(selected, (done) => setProgress({ done, total }));
+        if (start !== generation2.current) return;
+        const count = total - failed.length;
+        setKeys(failed.length ? new Set(failed.map(archiveKey)) : null);
+        setStatus(text("\u5DF2\u5F52\u6863 " + count + " \u4E2A\u4F1A\u8BDD", count + " archived") + (failed.length ? text(
+          "\uFF0C" + failed.length + " \u4E2A\u672A\u5B8C\u6210\uFF0C\u8BF7\u68C0\u67E5\u8FD0\u884C\u72B6\u6001\u6216\u8FDE\u63A5\u540E\u91CD\u8BD5\u3002",
+          ". " + failed.length + " failed. Check session and connection status before retrying."
+        ) : ""));
+      } finally {
+        setProgress(null);
+      }
+    }
+    return /* @__PURE__ */ React4.createElement("div", { className: "rmBatch", "data-selecting": "" }, /* @__PURE__ */ React4.createElement("span", { className: "rmDragHint" }, text("\u62D6\u52A8\u6846\u9009\uFF0C\u4ECE\u5DF2\u9009\u884C\u62D6\u52A8\u53EF\u53D6\u6D88\u9009\u62E9", "Drag to select. Drag from a checked row to deselect.")), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !visible.length, onClick: () => setKeys(new Set(all ? [] : visible.map(archiveKey))) }, all ? text("\u6E05\u7A7A\u9009\u62E9", "Clear") : text("\u5168\u9009\u53EF\u89C1", "Select visible")), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !total, onClick: archive }, text("\u5F52\u6863", "Archive"), " (", total, ")"), /* @__PURE__ */ React4.createElement("button", { type: "button", onClick: () => setKeys(null) }, text("\u53D6\u6D88", "Cancel")));
+  }
+  return { entry, action, toolbar };
+}
+
 // client/session-order.js
 var names = new Intl.Collator(void 0, { numeric: true, sensitivity: "base" });
 var compareLabels = (a, b) => names.compare(a || "", b || "");
@@ -761,6 +1181,10 @@ function nativeView(storage) {
   } catch {
     return {};
   }
+}
+function nativeArchiveFilter(storage) {
+  const value = nativeView(storage).archivedFilter;
+  return value === "only" ? "archived" : value === "show" ? "all" : "active";
 }
 function orderPreference(scope, storage) {
   const native = nativeView(storage);
@@ -891,29 +1315,12 @@ function workspaceGroups(groups, orderedRows, order) {
 }
 
 // client/session-sort.jsx
-var React4 = __toESM(require("react"), 1);
-function useNativeViewOptions(active, onGroup, onOrder, onFilter) {
-  const callbacks = React4.useRef({});
-  callbacks.current = { group: onGroup, order: onOrder, filter: onFilter };
-  React4.useEffect(() => {
-    if (!active) return;
-    const choose = (event) => {
-      const item = event.target.closest?.('button[role="menuitem"]');
-      const menu = item?.closest('[role="menu"],[data-menu-popup]');
-      if (!menu || item.disabled || item.getAttribute("aria-disabled") === "true") return;
-      const items = [...menu.querySelectorAll('button[role="menuitem"]')];
-      const choice = nativeChoice(items.map((i) => i.textContent.trim()), items.indexOf(item));
-      if (choice) callbacks.current[choice[0]](choice[1]);
-    };
-    document.addEventListener("click", choose, true);
-    return () => document.removeEventListener("click", choose, true);
-  }, [active]);
-}
+var React5 = __toESM(require("react"), 1);
 function useSessionSort(scope, area, active, rows = []) {
-  const [pref, setPref] = React4.useState(() => ({ scope, ...orderPreference(scope) }));
+  const [pref, setPref] = React5.useState(() => ({ scope, ...orderPreference(scope) }));
   const current = pref.scope === scope ? pref : orderPreference(scope);
-  const memo = React4.useRef(null);
-  const drag = React4.useRef(null);
+  const memo = React5.useRef(null);
+  const drag = React5.useRef(null);
   const save = (mode, keys2 = []) => {
     saveOrder(scope, mode, keys2);
     setPref({ scope, mode, keys: keys2 });
@@ -935,29 +1342,6 @@ function useSessionSort(scope, area, active, rows = []) {
   };
   return [{ mode: "manual", ranks, drag, move }, choose];
 }
-var toolStyle = { display: "flex", alignItems: "center", minWidth: 0 };
-function SessionSort({ order, onChange, text }) {
-  const title = text("\u4F1A\u8BDD\u6392\u5E8F", "Sort sessions");
-  return /* @__PURE__ */ React4.createElement("label", { className: "rmSort", style: toolStyle }, /* @__PURE__ */ React4.createElement(
-    "select",
-    {
-      "data-rm-sort": "",
-      value: order?.mode || order,
-      "aria-label": title,
-      title,
-      onChange: (e) => onChange(e.target.value)
-    },
-    /* @__PURE__ */ React4.createElement("option", { value: "updated" }, text("\u6700\u8FD1\u66F4\u65B0", "Last updated")),
-    /* @__PURE__ */ React4.createElement("option", { value: "manual" }, text("\u624B\u52A8\u6392\u5E8F", "Manual")),
-    /* @__PURE__ */ React4.createElement("option", { value: "oldest" }, text("\u6700\u65E9\u66F4\u65B0", "Oldest first")),
-    /* @__PURE__ */ React4.createElement("option", { value: "title" }, text("\u4F1A\u8BDD\u6807\u9898", "Title")),
-    /* @__PURE__ */ React4.createElement("option", { value: "workspace" }, text("\u5DE5\u4F5C\u533A\u540D", "Workspace"))
-  ));
-}
-function SessionFilter({ filter, onChange, text }) {
-  const title = text("\u7B5B\u9009\u4F1A\u8BDD", "Filter sessions");
-  return /* @__PURE__ */ React4.createElement("label", { className: "rmFilter", style: toolStyle }, /* @__PURE__ */ React4.createElement("select", { "data-rm-filter": "", value: filter, "aria-label": title, title, onChange: (e) => onChange(e.target.value) }, /* @__PURE__ */ React4.createElement("option", { value: "active" }, text("\u9690\u85CF\u5DF2\u5F52\u6863", "Hide archived")), /* @__PURE__ */ React4.createElement("option", { value: "all" }, text("\u5168\u90E8\u4F1A\u8BDD", "All sessions")), /* @__PURE__ */ React4.createElement("option", { value: "archived" }, text("\u4EC5\u5DF2\u5F52\u6863", "Archived only"))));
-}
 function SortableSession({ row, order, text, children }) {
   if (order?.mode !== "manual") return Array.isArray(children) ? children[0] : children;
   const id = rowKey(row);
@@ -968,7 +1352,7 @@ function SortableSession({ row, order, text, children }) {
   };
   const arrow = (up) => {
     const title = text(up ? "\u4E0A\u79FB" : "\u4E0B\u79FB", up ? "Move up" : "Move down");
-    return /* @__PURE__ */ React4.createElement(
+    return /* @__PURE__ */ React5.createElement(
       "button",
       {
         type: "button",
@@ -978,7 +1362,7 @@ function SortableSession({ row, order, text, children }) {
         style: { padding: "2px 4px", justifyContent: "center" },
         onClick: (event) => step2(event.currentTarget.parentElement, up)
       },
-      /* @__PURE__ */ React4.createElement(
+      /* @__PURE__ */ React5.createElement(
         "svg",
         {
           width: "13",
@@ -991,11 +1375,11 @@ function SortableSession({ row, order, text, children }) {
           strokeLinejoin: "round",
           "aria-hidden": "true"
         },
-        /* @__PURE__ */ React4.createElement("path", { d: up ? "M3 10L8 5l5 5" : "M3 6l5 5 5-5" })
+        /* @__PURE__ */ React5.createElement("path", { d: up ? "M3 10L8 5l5 5" : "M3 6l5 5 5-5" })
       )
     );
   };
-  return /* @__PURE__ */ React4.createElement(
+  return /* @__PURE__ */ React5.createElement(
     "div",
     {
       "data-rm-move-row": id,
@@ -1035,8 +1419,12 @@ function SortableSession({ row, order, text, children }) {
   );
 }
 
+// client/workspace-menu.jsx
+var React7 = __toESM(require("react"), 1);
+var import_client = require("@deepseek-ai/dsh-client-ui-primitives/client");
+
 // client/session-actions.jsx
-var React5 = __toESM(require("react"), 1);
+var React6 = __toESM(require("react"), 1);
 var import_react_dom2 = require("react-dom");
 var paths = {
   archive: "M3 4h18v4H3z M5 8v12h14V8 M10 12h4",
@@ -1046,7 +1434,7 @@ var paths = {
   menu: "M5 12h.1 M12 12h.1 M19 12h.1"
 };
 function Icon({ name: name2 }) {
-  return /* @__PURE__ */ React5.createElement(
+  return /* @__PURE__ */ React6.createElement(
     "svg",
     {
       width: "16",
@@ -1059,21 +1447,21 @@ function Icon({ name: name2 }) {
       strokeWidth: name2 === "menu" ? 3.3 : 1.7,
       "aria-hidden": "true"
     },
-    /* @__PURE__ */ React5.createElement("path", { d: paths[name2] })
+    /* @__PURE__ */ React6.createElement("path", { d: paths[name2] })
   );
 }
 function SessionActions({ row, text, act, split, children }) {
-  const [menu, setMenu] = React5.useState(null);
-  const [renaming, rename] = React5.useState(false);
-  const [pending, setPending] = React5.useState(false);
-  const popup = React5.useRef(null);
-  const trigger = React5.useRef(null);
-  React5.useLayoutEffect(() => {
+  const [menu, setMenu] = React6.useState(null);
+  const [renaming, rename] = React6.useState(false);
+  const [pending, setPending] = React6.useState(false);
+  const popup = React6.useRef(null);
+  const trigger = React6.useRef(null);
+  React6.useLayoutEffect(() => {
     if (!menu || !popup.current) return;
     const el = popup.current;
     el.style.top = Math.max(5, Math.min(menu.top, window.innerHeight - el.offsetHeight - 5)) + "px";
   }, [menu, renaming]);
-  React5.useEffect(() => {
+  React6.useEffect(() => {
     if (!menu) return;
     const close = (e) => {
       if (e.type === "keydown" && e.key !== "Escape") return;
@@ -1126,7 +1514,7 @@ function SessionActions({ row, text, act, split, children }) {
       setPending(false);
     }
   };
-  const tool = (name2) => /* @__PURE__ */ React5.createElement(
+  const tool = (name2) => /* @__PURE__ */ React6.createElement(
     "button",
     {
       key: name2,
@@ -1139,11 +1527,11 @@ function SessionActions({ row, text, act, split, children }) {
       "data-rm-action": name2,
       onClick: name2 === "menu" ? menu ? () => setMenu(null) : show : () => run(name2)
     },
-    /* @__PURE__ */ React5.createElement(Icon, { name: name2 })
+    /* @__PURE__ */ React6.createElement(Icon, { name: name2 })
   );
   const reminder = typeof row.unread === "boolean" ? [row.unread ? "read" : "unread"] : [];
   const items = row.archived ? ["restore", "rename", "fork", "copy"] : [...split ? ["split"] : [], pin, "rename", ...reminder, "fork", "copy", "archive"];
-  return /* @__PURE__ */ React5.createElement(
+  return /* @__PURE__ */ React6.createElement(
     "div",
     {
       className: "rmEntry",
@@ -1155,15 +1543,15 @@ function SessionActions({ row, text, act, split, children }) {
         if (e.shiftKey && e.key === "F10") show(e);
       }
     },
-    (row.archived || row.pinned) && /* @__PURE__ */ React5.createElement("span", { className: "rmBadge", title: row.archived ? text("\u5DF2\u5F52\u6863", "Archived") : text("\u5DF2\u7F6E\u9876", "Pinned") }, /* @__PURE__ */ React5.createElement(Icon, { name: row.archived ? "archive" : "pin" })),
-    row.unread && /* @__PURE__ */ React5.createElement("span", { role: "img", "aria-label": text("\u672A\u8BFB", "Unread"), className: "rmUnread" }),
+    (row.archived || row.pinned) && /* @__PURE__ */ React6.createElement("span", { className: "rmBadge", title: row.archived ? text("\u5DF2\u5F52\u6863", "Archived") : text("\u5DF2\u7F6E\u9876", "Pinned") }, /* @__PURE__ */ React6.createElement(Icon, { name: row.archived ? "archive" : "pin" })),
+    row.unread && /* @__PURE__ */ React6.createElement("span", { role: "img", "aria-label": text("\u672A\u8BFB", "Unread"), className: "rmUnread" }),
     children,
-    /* @__PURE__ */ React5.createElement("span", { className: "rmInline" }, !row.archived && tool(pin), tool(archive), tool("menu")),
-    menu && (0, import_react_dom2.createPortal)(/* @__PURE__ */ React5.createElement("div", { "data-rm-options": "", ref: popup, style: menu, role: "group", "aria-label": labels.menu }, renaming ? /* @__PURE__ */ React5.createElement("form", { onSubmit: (e) => {
+    /* @__PURE__ */ React6.createElement("span", { className: "rmInline" }, !row.archived && tool(pin), tool(archive), tool("menu")),
+    menu && (0, import_react_dom2.createPortal)(/* @__PURE__ */ React6.createElement("div", { "data-rm-options": "", ref: popup, style: menu, role: "group", "aria-label": labels.menu }, renaming ? /* @__PURE__ */ React6.createElement("form", { onSubmit: (e) => {
       e.preventDefault();
       const name2 = e.currentTarget.elements.title.value.trim();
       if (name2) run("rename", name2);
-    } }, /* @__PURE__ */ React5.createElement(
+    } }, /* @__PURE__ */ React6.createElement(
       "input",
       {
         name: "title",
@@ -1174,15 +1562,222 @@ function SessionActions({ row, text, act, split, children }) {
         defaultValue: row.title,
         onFocus: (e) => e.target.select()
       }
-    ), /* @__PURE__ */ React5.createElement("button", { type: "submit" }, text("\u4FDD\u5B58", "Save")), /* @__PURE__ */ React5.createElement("button", { type: "button", onClick: () => setMenu(null) }, text("\u53D6\u6D88", "Cancel"))) : items.map((name2) => /* @__PURE__ */ React5.createElement("button", { type: "button", key: name2, onClick: () => name2 === "rename" ? rename(true) : run(name2) }, labels[name2]))), document.body)
+    ), /* @__PURE__ */ React6.createElement("button", { type: "submit" }, text("\u4FDD\u5B58", "Save")), /* @__PURE__ */ React6.createElement("button", { type: "button", onClick: () => setMenu(null) }, text("\u53D6\u6D88", "Cancel"))) : items.map((name2) => /* @__PURE__ */ React6.createElement("button", { type: "button", key: name2, onClick: () => name2 === "rename" ? rename(true) : run(name2) }, labels[name2]))), document.body)
+  );
+}
+
+// client/workspace-menu.jsx
+var paths2 = {
+  machines: "M4 4h16a2 2 0 0 1 2 2v10H2V6a2 2 0 0 1 2-2ZM12 16v4M7 20h10",
+  oldest: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
+  title: "M4 18 9 5l5 13M6 14h6M16 9h5M16 13h4M16 17h3",
+  workspace: "M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10H2zM2 10h20"
+};
+function options(text) {
+  return {
+    group: { machines: text("\u6309\u673A\u5668", "By device"), workspaces: text("\u6309\u5DE5\u4F5C\u533A", "By workspace"), flat: text("\u5355\u5217\u8868", "In one list") },
+    order: {
+      manual: text("\u624B\u52A8\u6392\u5E8F", "Manual"),
+      updated: text("\u6700\u8FD1\u66F4\u65B0", "Last updated"),
+      oldest: text("\u6700\u65E9\u66F4\u65B0", "Oldest first"),
+      title: text("\u4F1A\u8BDD\u6807\u9898", "Session title"),
+      workspace: text("\u5DE5\u4F5C\u533A\u540D", "Workspace name")
+    },
+    filter: { active: text("\u9690\u85CF\u5DF2\u5F52\u6863", "Hide archived"), all: text("\u5168\u90E8\u5BF9\u8BDD\uFF08\u663E\u793A\u5DF2\u5F52\u6863\uFF09", "Show archived"), archived: text("\u4EC5\u663E\u793A\u5DF2\u5F52\u6863", "Archived only") }
+  };
+}
+function extend(menu, trigger, read) {
+  const buttons = [...menu.querySelectorAll('button[role="menuitem"]')];
+  const labels = buttons.map((b) => b.textContent.trim());
+  const choices2 = buttons.map((_, i) => nativeChoice(labels, i));
+  const viewport = buttons[0]?.parentElement?.parentElement;
+  const sample = buttons.find((b) => !b.querySelector(":scope > svg"));
+  const check = menu.querySelector('button > svg[data-icon*="check"]');
+  if (!buttons.length || !choices2.every(Boolean) || !check || !sample || !buttons.every((b) => b.parentElement.parentElement === viewport) || sample.querySelectorAll(":scope > span").length !== 2) return null;
+  const dividers = viewport.querySelectorAll(':scope > [role="separator"]');
+  if (dividers.length !== 2) return null;
+  const { mode, order, filter, text } = read();
+  const active = mode !== "native";
+  const names2 = options(text);
+  const current = { group: mode, order, filter };
+  const additions = [];
+  const actions = /* @__PURE__ */ new Map();
+  const mark = (button, kind, key) => {
+    button.dataset.rmChoice = kind + "-" + key;
+    const checked = current[kind] === key;
+    button.setAttribute("aria-current", String(checked));
+    const original = button.querySelector(":scope > svg");
+    if (checked && !original) {
+      const icon = check.cloneNode(true);
+      icon.style.removeProperty("display");
+      button.append(icon);
+      additions.push(icon);
+    } else if (!checked && original) {
+      original.style.display = "none";
+    }
+  };
+  const insert = (kind, key, before) => {
+    const wrap = sample.parentElement.cloneNode(false);
+    const button = sample.cloneNode(false);
+    const [icon, label] = Array.from(sample.children, (el) => el.cloneNode(false));
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.7");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("stroke-linecap", "round");
+    path.setAttribute("d", paths2[key]);
+    svg.append(path);
+    icon.append(svg);
+    label.textContent = names2[kind][key];
+    button.append(icon, label);
+    wrap.append(button);
+    before.before(wrap);
+    additions.push(wrap);
+    actions.set(button, [kind, key, true]);
+    mark(button, kind, key);
+  };
+  buttons.forEach((button, i) => {
+    const [kind, value] = choices2[i];
+    const key = kind !== "group" ? value : value === "workspace" ? "workspaces" : value === "workspace-tree" ? "native" : value;
+    if (active) mark(button, kind, key);
+    if (active || kind === "order") actions.set(button, [kind, key, false]);
+  });
+  insert("group", "machines", buttons[0].parentElement);
+  if (active) for (const key of ["oldest", "title", "workspace"]) insert("order", key, dividers[1]);
+  const select = (event) => {
+    const button = event.target.closest?.("button");
+    const action = actions.get(button);
+    if (!action || button.disabled || button.getAttribute("aria-disabled") === "true") return;
+    const [kind, key, added] = action;
+    read().pick(kind, key);
+    if (added && trigger.isConnected) {
+      trigger.click();
+      trigger.focus({ preventScroll: true });
+    }
+  };
+  menu.addEventListener("click", select, true);
+  return () => {
+    menu.removeEventListener("click", select, true);
+    for (const el of additions) el.remove();
+    for (const button of buttons) if (button.hasAttribute("data-rm-choice")) {
+      button.removeAttribute("data-rm-choice");
+      button.removeAttribute("aria-current");
+      button.querySelector(":scope > svg")?.style.removeProperty("display");
+    }
+  };
+}
+function useViewMenu(button, area, view) {
+  const latest2 = React7.useRef(view);
+  latest2.current = view;
+  const [fallback, setFallback] = React7.useState(false);
+  React7.useLayoutEffect(() => {
+    const header = button.current?.closest("[data-sidebar-workspace-header]");
+    if (!area || !header) return;
+    const trigger = header.querySelector('button[aria-label="\u89C6\u56FE\u9009\u9879"],button[aria-label="View options" i]') || header.querySelector('[data-icon*="sliders-two"]')?.closest("button");
+    if (!trigger) {
+      setFallback(true);
+      return;
+    }
+    let popup, dispose;
+    const observer = new MutationObserver((records) => {
+      if (popup && !popup.isConnected) {
+        dispose?.();
+        popup = dispose = null;
+      }
+      for (const record of records) for (const menu of record.addedNodes) {
+        if (popup || !menu.matches?.('[role="menu"]')) continue;
+        const anchor = trigger.closest('[style*="anchor-name"]')?.style.anchorName;
+        if (!anchor || menu.style.positionAnchor !== anchor) continue;
+        popup = menu;
+        dispose = extend(menu, trigger, () => latest2.current);
+        setFallback(!dispose);
+      }
+    });
+    observer.observe(document.body, { childList: true });
+    setFallback(!trigger.closest('[style*="anchor-name"]')?.style.anchorName);
+    return () => {
+      observer.disconnect();
+      dispose?.();
+    };
+  }, [area, button]);
+  return fallback;
+}
+function WorkspaceMenu({ button, area, busy, text, mode, order, filter, group: group2, sort, archive, batch, manage, settingsIcon }) {
+  const [open, setOpen] = React7.useState(false);
+  const active = mode !== "native";
+  const pick = (kind, key) => ({ group: group2, order: sort, filter: archive })[kind](key);
+  const fallback = useViewMenu(button, area, { mode, order, filter, text, pick });
+  const label = text("\u66F4\u591A\u4F1A\u8BDD\u9009\u9879", "More session options");
+  const items = [];
+  const selectedIds = [];
+  if (area && fallback) {
+    const names2 = options(text);
+    for (const [kind, title, selected] of [
+      ["group", text("\u5206\u7EC4\u65B9\u5F0F", "Group by"), mode],
+      ["order", text("\u6392\u5E8F\u65B9\u5F0F", "Sort by"), order],
+      ["filter", text("\u7B5B\u9009\u4F1A\u8BDD", "Filter sessions"), filter]
+    ]) {
+      if (!active && kind !== "group") continue;
+      selectedIds.push(kind + ":" + selected);
+      items.push({ type: "label", id: kind, text: title });
+      for (const [key, label2] of Object.entries(names2[kind])) items.push({ id: kind + ":" + key, label: label2 });
+    }
+    items.push({ type: "separator", id: "tools" });
+  }
+  if (batch) items.push({ id: "batch", label: text("\u6279\u91CF\u5F52\u6863", "Bulk archive"), icon: /* @__PURE__ */ React7.createElement(Icon, { name: "archive" }), disabled: batch.disabled });
+  if (area) items.push({
+    id: "toggle",
+    label: active ? text("\u4EC5\u770B\u672C\u673A\u4F1A\u8BDD", "Local sessions only") : text("\u6309\u673A\u5668\u67E5\u770B\u4F1A\u8BDD", "View by device"),
+    icon: /* @__PURE__ */ React7.createElement("svg", { width: "16", height: "16", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.7", "aria-hidden": "true" }, /* @__PURE__ */ React7.createElement("path", { d: paths2.machines }))
+  });
+  items.push({ id: "settings", label: text("\u8BBE\u5907\u7BA1\u7406", "Device management"), icon: settingsIcon });
+  const select = (id) => {
+    setOpen(false);
+    if (id === "settings") return manage();
+    if (id === "batch") return batch?.start();
+    if (id === "toggle") return group2(active ? "native" : "machines");
+    const [kind, key] = id.split(":");
+    if (key) pick(kind, key);
+  };
+  return /* @__PURE__ */ React7.createElement(
+    import_client.Menu,
+    {
+      dense: true,
+      portal: true,
+      align: "end",
+      open,
+      onClose: () => setOpen(false),
+      onSelect: select,
+      items,
+      selectedIds,
+      listClassName: "rmWorkspaceMenu",
+      anchor: /* @__PURE__ */ React7.createElement(
+        "button",
+        {
+          type: "button",
+          ref: button,
+          disabled: !!busy,
+          "aria-label": label,
+          title: label,
+          "aria-expanded": open,
+          "aria-haspopup": "menu",
+          "data-rm-more": "",
+          onClick: () => setOpen((value) => !value)
+        },
+        /* @__PURE__ */ React7.createElement(Icon, { name: "menu" })
+      )
+    }
   );
 }
 
 // client/session-desk.jsx
-var React7 = __toESM(require("react"), 1);
+var React9 = __toESM(require("react"), 1);
 
 // client/session-tabs.jsx
-var React6 = __toESM(require("react"), 1);
+var React8 = __toESM(require("react"), 1);
 function step(event, items, current) {
   const count = items.length;
   if (!count || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -1201,7 +1796,7 @@ function step(event, items, current) {
   return next;
 }
 function PinIcon({ style }) {
-  return /* @__PURE__ */ React6.createElement(
+  return /* @__PURE__ */ React8.createElement(
     "svg",
     {
       className: "rdPinIcon",
@@ -1216,8 +1811,8 @@ function PinIcon({ style }) {
       strokeLinecap: "round",
       strokeLinejoin: "round"
     },
-    /* @__PURE__ */ React6.createElement("path", { d: "M8 4h8l-1 7 3 3v1H6v-1l3-3z" }),
-    /* @__PURE__ */ React6.createElement("path", { d: "M12 15v6" })
+    /* @__PURE__ */ React8.createElement("path", { d: "M8 4h8l-1 7 3 3v1H6v-1l3-3z" }),
+    /* @__PURE__ */ React8.createElement("path", { d: "M12 15v6" })
   );
 }
 function shouldCloseTab(tab, index, anchor, which) {
@@ -1227,7 +1822,7 @@ function shouldCloseTab(tab, index, anchor, which) {
   return which === "all" || which === "others" && index !== anchor || which === "left" && index < anchor || which === "right" && index > anchor;
 }
 function CloseMenu({ anchor, tabs, text, onClose, onTogglePin, dismiss }) {
-  const menu = React6.useRef(null);
+  const menu = React8.useRef(null);
   const index = tabs.findIndex((p2) => p2.key === anchor.key);
   const p = index < 0 ? null : tabs[index];
   const disabled = (which) => !tabs.some((t, i) => shouldCloseTab(t, i, index, which));
@@ -1240,7 +1835,7 @@ function CloseMenu({ anchor, tabs, text, onClose, onTogglePin, dismiss }) {
     ["right", text("\u5173\u95ED\u53F3\u4FA7", "Close to the Right"), disabled("right")],
     ["all", text("\u5168\u90E8\u5173\u95ED", "Close All"), disabled("all")]
   ];
-  React6.useLayoutEffect(() => {
+  React8.useLayoutEffect(() => {
     const el = menu.current;
     if (!el || index < 0) {
       dismiss();
@@ -1265,7 +1860,7 @@ function CloseMenu({ anchor, tabs, text, onClose, onTogglePin, dismiss }) {
     };
   }, [anchor, index]);
   if (index < 0) return null;
-  return /* @__PURE__ */ React6.createElement(
+  return /* @__PURE__ */ React8.createElement(
     "div",
     {
       ref: menu,
@@ -1285,7 +1880,7 @@ function CloseMenu({ anchor, tabs, text, onClose, onTogglePin, dismiss }) {
         }
       }
     },
-    actions.map(([which, label, disabled2]) => /* @__PURE__ */ React6.createElement(
+    actions.map(([which, label, disabled2]) => /* @__PURE__ */ React8.createElement(
       "button",
       {
         key: which,
@@ -1307,9 +1902,9 @@ function CloseMenu({ anchor, tabs, text, onClose, onTogglePin, dismiss }) {
   );
 }
 function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogglePin, text, colors, switching }) {
-  const strip = React6.useRef(null);
-  const [menu, setMenu] = React6.useState(null);
-  const restoreFocus = React6.useRef(null);
+  const strip = React8.useRef(null);
+  const [menu, setMenu] = React8.useState(null);
+  const restoreFocus = React8.useRef(null);
   const toggle = (key) => {
     restoreFocus.current = key;
     onTogglePin(key);
@@ -1327,13 +1922,13 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
     if (menu) setMenu(null);
   };
   const pinnedCount = tabs.filter((p) => p.pinned).length;
-  React6.useLayoutEffect(() => {
+  React8.useLayoutEffect(() => {
     if (restoreFocus.current === null) return;
     const index = tabs.findIndex((p) => p.key === restoreFocus.current);
     restoreFocus.current = null;
     strip.current?.querySelectorAll(".rdTabLabel")[index]?.focus({ preventScroll: true });
   }, [tabs]);
-  React6.useLayoutEffect(() => {
+  React8.useLayoutEffect(() => {
     const tab = strip.current?.querySelectorAll(".rdTab")[current];
     const scroller = tab?.parentElement;
     if (!tab || !scroller || idle) return;
@@ -1354,7 +1949,7 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
       if (!p.pending) onClose(p.key, "one");
     };
     const label = p.pinned ? pinnedTitle(p) : title(p);
-    return /* @__PURE__ */ React6.createElement(
+    return /* @__PURE__ */ React8.createElement(
       "div",
       {
         className: "rdTab",
@@ -1372,7 +1967,7 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
           }
         }
       },
-      /* @__PURE__ */ React6.createElement(
+      /* @__PURE__ */ React8.createElement(
         "button",
         {
           className: "rdTabLabel",
@@ -1394,7 +1989,7 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
             if (next !== void 0) onActivate(tabs[next].key);
           }
         },
-        p.pinned ? /* @__PURE__ */ React6.createElement(PinIcon, { style: colors?.get(p.target) }) : /* @__PURE__ */ React6.createElement(
+        p.pinned ? /* @__PURE__ */ React8.createElement(PinIcon, { style: colors?.get(p.target) }) : /* @__PURE__ */ React8.createElement(
           "svg",
           {
             style: colors?.get(p.target),
@@ -1407,12 +2002,12 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
             strokeWidth: "1.8",
             strokeLinecap: "round"
           },
-          /* @__PURE__ */ React6.createElement("rect", { x: "2.5", y: "3.5", width: "19", height: "13", rx: "2" }),
-          /* @__PURE__ */ React6.createElement("path", { d: "M8 20.5h8M12 17v3" })
+          /* @__PURE__ */ React8.createElement("rect", { x: "2.5", y: "3.5", width: "19", height: "13", rx: "2" }),
+          /* @__PURE__ */ React8.createElement("path", { d: "M8 20.5h8M12 17v3" })
         ),
-        /* @__PURE__ */ React6.createElement("span", null, p.title)
+        /* @__PURE__ */ React8.createElement("span", null, p.title)
       ),
-      !p.pinned && /* @__PURE__ */ React6.createElement(
+      !p.pinned && /* @__PURE__ */ React8.createElement(
         "button",
         {
           className: "rdTabClose",
@@ -1427,7 +2022,7 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
     );
   };
   const cur = !idle ? tabs[current] : null;
-  return /* @__PURE__ */ React6.createElement(React6.Fragment, null, /* @__PURE__ */ React6.createElement(
+  return /* @__PURE__ */ React8.createElement(React8.Fragment, null, /* @__PURE__ */ React8.createElement(
     "div",
     {
       className: "rdTabs",
@@ -1436,7 +2031,7 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
       "aria-label": text("\u4F1A\u8BDD\u6807\u7B7E", "Session tabs"),
       onScroll: dismissMenu
     },
-    pinnedCount > 0 && /* @__PURE__ */ React6.createElement(
+    pinnedCount > 0 && /* @__PURE__ */ React8.createElement(
       "div",
       {
         className: "rdPinnedTabs",
@@ -1446,8 +2041,8 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
       },
       tabs.slice(0, pinnedCount).map(renderTab)
     ),
-    pinnedCount < tabs.length && /* @__PURE__ */ React6.createElement("div", { className: "rdScrollTabs", onScroll: dismissMenu }, tabs.slice(pinnedCount).map((p, i) => renderTab(p, i + pinnedCount)))
-  ), /* @__PURE__ */ React6.createElement("div", { className: "rdCompact" }, tabs.length > 0 && /* @__PURE__ */ React6.createElement("label", null, /* @__PURE__ */ React6.createElement("span", { className: idle ? void 0 : "rdCountLabel" }, text("\u4F1A\u8BDD", "Chats")), !idle && current + 1 + "/" + tabs.length, /* @__PURE__ */ React6.createElement("svg", { width: "13", height: "13", viewBox: "0 0 16 16", "aria-hidden": "true" }, /* @__PURE__ */ React6.createElement("path", { d: "M3 6l5 5 5-5", fill: "none", stroke: "currentColor", strokeWidth: "1.6" })), /* @__PURE__ */ React6.createElement(
+    pinnedCount < tabs.length && /* @__PURE__ */ React8.createElement("div", { className: "rdScrollTabs", onScroll: dismissMenu }, tabs.slice(pinnedCount).map((p, i) => renderTab(p, i + pinnedCount)))
+  ), /* @__PURE__ */ React8.createElement("div", { className: "rdCompact" }, tabs.length > 0 && /* @__PURE__ */ React8.createElement("label", null, /* @__PURE__ */ React8.createElement("span", { className: idle ? void 0 : "rdCountLabel" }, text("\u4F1A\u8BDD", "Chats")), !idle && current + 1 + "/" + tabs.length, /* @__PURE__ */ React8.createElement("svg", { width: "13", height: "13", viewBox: "0 0 16 16", "aria-hidden": "true" }, /* @__PURE__ */ React8.createElement("path", { d: "M3 6l5 5 5-5", fill: "none", stroke: "currentColor", strokeWidth: "1.6" })), /* @__PURE__ */ React8.createElement(
     "select",
     {
       "data-desk-switch": "",
@@ -1457,9 +2052,9 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
         if (e.target.value) onActivate(e.target.value);
       }
     },
-    idle && /* @__PURE__ */ React6.createElement("option", { disabled: true, value: "" }, text("\u9009\u62E9\u4F1A\u8BDD", "Choose a chat")),
-    tabs.map((p) => /* @__PURE__ */ React6.createElement("option", { key: p.key, value: p.key }, p.pinned ? pinnedTitle(p) : title(p)))
-  )), !idle && /* @__PURE__ */ React6.createElement("span", { className: "rdCompactActions" }, onTogglePin && /* @__PURE__ */ React6.createElement(
+    idle && /* @__PURE__ */ React8.createElement("option", { disabled: true, value: "" }, text("\u9009\u62E9\u4F1A\u8BDD", "Choose a chat")),
+    tabs.map((p) => /* @__PURE__ */ React8.createElement("option", { key: p.key, value: p.key }, p.pinned ? pinnedTitle(p) : title(p)))
+  )), !idle && /* @__PURE__ */ React8.createElement("span", { className: "rdCompactActions" }, onTogglePin && /* @__PURE__ */ React8.createElement(
     "button",
     {
       type: "button",
@@ -1470,8 +2065,8 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
       "aria-pressed": !!cur.pinned,
       onClick: () => onTogglePin(cur.key)
     },
-    /* @__PURE__ */ React6.createElement(PinIcon, { style: colors?.get(cur.target) })
-  ), !cur.pinned && /* @__PURE__ */ React6.createElement(
+    /* @__PURE__ */ React8.createElement(PinIcon, { style: colors?.get(cur.target) })
+  ), !cur.pinned && /* @__PURE__ */ React8.createElement(
     "button",
     {
       type: "button",
@@ -1481,7 +2076,7 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
       onClick: () => onClose(active, "one")
     },
     "\xD7"
-  ))), tabs.length > 0 && /* @__PURE__ */ React6.createElement(
+  ))), tabs.length > 0 && /* @__PURE__ */ React8.createElement(
     "button",
     {
       type: "button",
@@ -1492,8 +2087,8 @@ function SessionTabs({ tabs, active, split, onActivate, onClose, onSplit, onTogg
       "aria-pressed": !!split,
       onClick: () => onSplit()
     },
-    /* @__PURE__ */ React6.createElement("svg", { width: "17", height: "17", viewBox: "0 0 20 20", "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: "1.6", strokeLinecap: "round" }, /* @__PURE__ */ React6.createElement("rect", { x: "2", y: "3", width: "16", height: "14", rx: "2" }), /* @__PURE__ */ React6.createElement("path", { d: split ? "M6 8l2 2-2 2M14 8l-2 2 2 2" : "M10 3v14" }))
-  ), menu && /* @__PURE__ */ React6.createElement(
+    /* @__PURE__ */ React8.createElement("svg", { width: "17", height: "17", viewBox: "0 0 20 20", "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: "1.6", strokeLinecap: "round" }, /* @__PURE__ */ React8.createElement("rect", { x: "2", y: "3", width: "16", height: "14", rx: "2" }), /* @__PURE__ */ React8.createElement("path", { d: split ? "M6 8l2 2-2 2M14 8l-2 2 2 2" : "M10 3v14" }))
+  ), menu && /* @__PURE__ */ React8.createElement(
     CloseMenu,
     {
       anchor: menu,
@@ -2062,7 +2657,7 @@ function mount(ctx, call, parent, origin, doc) {
 }
 
 // client/session-desk.jsx
-var failure = (e) => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : "UNAVAILABLE";
+var failure2 = (e) => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : "UNAVAILABLE";
 var blocked = (code) => ["DENIED", "OFFLINE", "UNAVAILABLE", "NOT_FOUND", "HOST_UNAVAILABLE", "SESSION_NOT_FOUND", "WORKSPACE_NOT_FOUND"].includes(code);
 var address = ({ target, instance, workspaceId }) => ({ target, instance, workspaceId });
 var sameDevice = (a, b) => a.target === b.target && a.instance === b.instance;
@@ -2207,8 +2802,8 @@ function createSessionDesk(call, navigate) {
       if (ticket !== scan || !active) return;
       warmup.clear();
       retained.clear();
-      update({ problem: failure(e) });
-      for (const route2 of [state.selection, ...state.panes]) if (route2) lock(route2, failure(e));
+      update({ problem: failure2(e) });
+      for (const route2 of [state.selection, ...state.panes]) if (route2) lock(route2, failure2(e));
     }
   }
   async function list(workspaceId, background = false, after = null) {
@@ -2245,9 +2840,9 @@ function createSessionDesk(call, navigate) {
       });
     } catch (e) {
       if (ticket !== listing || !active) return;
-      if (blocked(failure(e))) lock(route2, failure(e));
-      else if (after || background) update({ loadingMore: false, refreshing: false, moreError: failure(e) });
-      else update({ loading: false, error: failure(e) });
+      if (blocked(failure2(e))) lock(route2, failure2(e));
+      else if (after || background) update({ loadingMore: false, refreshing: false, moreError: failure2(e) });
+      else update({ loading: false, error: failure2(e) });
     }
   }
   function more() {
@@ -2285,7 +2880,7 @@ function createSessionDesk(call, navigate) {
         }
       }
     } catch (e) {
-      if (ticket === selection && active) lock(route2, failure(e));
+      if (ticket === selection && active) lock(route2, failure2(e));
     }
   }
   async function verifyNative() {
@@ -2296,7 +2891,7 @@ function createSessionDesk(call, navigate) {
         const { workspaces, all } = await call({ op: "catalog", target: p.target, instance: p.instance });
         if (ticket === clock && active && state.panes.some((x) => !x.blocked && !x.retired && sameDevice(x, p) && (x.deviceSettings ? all !== true : !workspaces.some((w) => w.id === x.workspaceId)))) lock(p, "DENIED");
       } catch (e) {
-        if (ticket === clock && active && blocked(failure(e))) lock(p, failure(e));
+        if (ticket === clock && active && blocked(failure2(e))) lock(p, failure2(e));
       }
     }));
   }
@@ -2312,8 +2907,8 @@ function createSessionDesk(call, navigate) {
       patch(key, { title: result.title, messages: result.messages, truncated: !!result.truncated, busy: !!result.busy, loading: false, readError: null });
     } catch (e) {
       if (reads.get(key) !== ticket || !active) return;
-      if (blocked(failure(e))) lock(p, failure(e));
-      else patch(key, { readError: failure(e), loading: false });
+      if (blocked(failure2(e))) lock(p, failure2(e));
+      else patch(key, { readError: failure2(e), loading: false });
     } finally {
       if (reads.get(key) === ticket) reads.delete(key);
     }
@@ -2525,8 +3120,8 @@ function createSessionDesk(call, navigate) {
       if (op === "create" && state.selection && sameWorkspace(p, state.selection)) void list(p.workspaceId, true);
     } catch (e) {
       if (!pane(key) || pane(key).retired) return;
-      patch(key, { pending: false, error: failure(e) });
-      if (blocked(failure(e))) lock(p, failure(e));
+      patch(key, { pending: false, error: failure2(e) });
+      if (blocked(failure2(e))) lock(p, failure2(e));
     }
   }
   async function resume(key, started) {
@@ -2547,7 +3142,7 @@ function createSessionDesk(call, navigate) {
       patch(key, { workspace: w.name, blocked: null, loading: !!p.sessionId });
       await refresh(key);
     } catch (e) {
-      if (clock === ticket && active) lock(p, failure(e));
+      if (clock === ticket && active) lock(p, failure2(e));
     }
   }
   async function restore(position, ticket) {
@@ -2640,7 +3235,7 @@ function createSessionDesk(call, navigate) {
       const catalog = await pendingCatalog;
       if (ticket !== clock || requested !== intent || !active) return;
       if (!enabled(route2) || !entry.source || catalog?.result?.all !== true) {
-        update({ error: unavailable(route2) || catalog?.error && failure(catalog.error) || "DENIED" });
+        update({ error: unavailable(route2) || catalog?.error && failure2(catalog.error) || "DENIED" });
         return;
       }
       const existing = state.panes.find((p) => p.deviceSettings && sameDevice(p, route2) && !p.retired);
@@ -2840,11 +3435,11 @@ function errorRenderer(text) {
     OPEN_FAILED: text("\u76EE\u6807\u673A\u672A\u80FD\u6253\u5F00\u4F1A\u8BDD\uFF0C\u8BF7\u4ECE\u5217\u8868\u91CD\u65B0\u9009\u62E9\u3002", "The chat could not be opened. Select it from the list again."),
     BUSY: text("\u4F1A\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", "This session is busy. Try again shortly.")
   };
-  const error = (code) => code ? /* @__PURE__ */ React7.createElement("div", { className: "rdError", role: "alert" }, errors[code] || text("\u64CD\u4F5C\u672A\u5B8C\u6210\uFF0C\u8BF7\u91CD\u8BD5\u3002", "Request failed. Please retry.")) : null;
+  const error = (code) => code ? /* @__PURE__ */ React9.createElement("div", { className: "rdError", role: "alert" }, errors[code] || text("\u64CD\u4F5C\u672A\u5B8C\u6210\uFF0C\u8BF7\u91CD\u8BD5\u3002", "Request failed. Please retry.")) : null;
   return error;
 }
 function Computer({ size = 16 }) {
-  return /* @__PURE__ */ React7.createElement(
+  return /* @__PURE__ */ React9.createElement(
     "svg",
     {
       width: size,
@@ -2857,8 +3452,8 @@ function Computer({ size = 16 }) {
       strokeLinejoin: "round",
       "aria-hidden": "true"
     },
-    /* @__PURE__ */ React7.createElement("rect", { x: "2.5", y: "4", width: "19", height: "13.5", rx: "2.2" }),
-    /* @__PURE__ */ React7.createElement("path", { d: "M12 17.5V21M8 21h8" })
+    /* @__PURE__ */ React9.createElement("rect", { x: "2.5", y: "4", width: "19", height: "13.5", rx: "2.2" }),
+    /* @__PURE__ */ React9.createElement("path", { d: "M12 17.5V21M8 21h8" })
   );
 }
 function DeviceTree({ desk, state, text, onShow, colors }) {
@@ -2866,8 +3461,8 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
   const peers = state.devices?.peers || [];
   const active = peers.find((p) => p.id === route2?.target);
   const error = errorRenderer(text);
-  const [folded, fold] = React7.useState({ offline: true });
-  const [collapsed, collapse] = React7.useState(null);
+  const [folded, fold] = React9.useState({ offline: true });
+  const [collapsed, collapse] = React9.useState(null);
   const names2 = {
     local: text("\u672C\u673A", "Here"),
     online: text("\u5728\u7EBF\u8BBE\u5907", "Online"),
@@ -2879,20 +3474,20 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
     void desk.show(row);
     onShow?.();
   };
-  return /* @__PURE__ */ React7.createElement("nav", { className: "rdTree", "data-dsh-session-tree": "", "aria-label": text("\u6309\u673A\u5668\u5206\u7EC4", "By device") }, !peers.length && /* @__PURE__ */ React7.createElement("p", null, state.devices ? text("\u6682\u65E0\u8BBE\u5907", "No devices") : text("\u8FDE\u63A5\u4E2D\u2026", "Connecting\u2026")), machineGroups(peers).map(({ kind, peers: rows }) => /* @__PURE__ */ React7.createElement("div", { className: "rdCluster", "data-device-group": kind, key: kind }, /* @__PURE__ */ React7.createElement(
+  return /* @__PURE__ */ React9.createElement("nav", { className: "rdTree", "data-dsh-session-tree": "", "aria-label": text("\u6309\u673A\u5668\u5206\u7EC4", "By device") }, !peers.length && /* @__PURE__ */ React9.createElement("p", null, state.devices ? text("\u6682\u65E0\u8BBE\u5907", "No devices") : text("\u8FDE\u63A5\u4E2D\u2026", "Connecting\u2026")), machineGroups(peers).map(({ kind, peers: rows }) => /* @__PURE__ */ React9.createElement("div", { className: "rdCluster", "data-device-group": kind, key: kind }, /* @__PURE__ */ React9.createElement(
     "button",
     {
       className: "rdCategory",
       "aria-expanded": !folded[kind],
       onClick: () => fold({ ...folded, [kind]: !folded[kind] })
     },
-    /* @__PURE__ */ React7.createElement("i", { className: "rdCaret" }),
+    /* @__PURE__ */ React9.createElement("i", { className: "rdCaret" }),
     names2[kind],
-    /* @__PURE__ */ React7.createElement("span", null, rows.length)
+    /* @__PURE__ */ React9.createElement("span", null, rows.length)
   ), !folded[kind] && rows.map((peer) => {
     const expanded = peer === active && collapsed !== peer.id && peer.capable && peer.online;
     const opened = state.panes.filter((p) => p.target === peer.id && state.visible.includes(p.key) && !p.blocked);
-    return /* @__PURE__ */ React7.createElement("div", { key: peer.id, className: "rdMachine" }, /* @__PURE__ */ React7.createElement(
+    return /* @__PURE__ */ React9.createElement("div", { key: peer.id, className: "rdMachine" }, /* @__PURE__ */ React9.createElement(
       "button",
       {
         type: "button",
@@ -2912,10 +3507,10 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
           void desk.select(peer.id);
         }
       },
-      /* @__PURE__ */ React7.createElement("span", { className: "rdGlyph", style: colors.get(peer.id) }, /* @__PURE__ */ React7.createElement(Computer, { size: 15 })),
-      /* @__PURE__ */ React7.createElement("span", null, peer.name || peer.id),
-      /* @__PURE__ */ React7.createElement("i", { className: "rdDot" })
-    ), !expanded && opened.map((p) => /* @__PURE__ */ React7.createElement(
+      /* @__PURE__ */ React9.createElement("span", { className: "rdGlyph", style: colors.get(peer.id) }, /* @__PURE__ */ React9.createElement(Computer, { size: 15 })),
+      /* @__PURE__ */ React9.createElement("span", null, peer.name || peer.id),
+      /* @__PURE__ */ React9.createElement("i", { className: "rdDot" })
+    ), !expanded && opened.map((p) => /* @__PURE__ */ React9.createElement(
       "button",
       {
         key: p.key,
@@ -2926,16 +3521,16 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
           void desk.focus(p.key);
         }
       },
-      /* @__PURE__ */ React7.createElement("span", null, p.title || text("\u65B0\u4F1A\u8BDD", "New session"))
-    )), expanded && route2 && !state.preferences && /* @__PURE__ */ React7.createElement("div", { className: "rdGroup" }, /* @__PURE__ */ React7.createElement("div", { className: "rdLabel" }, text("\u5DE5\u4F5C\u533A", "Workspace")), state.workspaces.length > 0 && /* @__PURE__ */ React7.createElement(
+      /* @__PURE__ */ React9.createElement("span", null, p.title || text("\u65B0\u4F1A\u8BDD", "New session"))
+    )), expanded && route2 && !state.preferences && /* @__PURE__ */ React9.createElement("div", { className: "rdGroup" }, /* @__PURE__ */ React9.createElement("div", { className: "rdLabel" }, text("\u5DE5\u4F5C\u533A", "Workspace")), state.workspaces.length > 0 && /* @__PURE__ */ React9.createElement(
       "select",
       {
         "aria-label": text("\u5DE5\u4F5C\u533A", "Workspace"),
         value: route2.workspaceId || "",
         onChange: (event) => desk.list(event.target.value)
       },
-      state.workspaces.map((w) => /* @__PURE__ */ React7.createElement("option", { key: w.id, value: w.id }, w.name || w.id))
-    ), error(state.error), state.error && active?.capable && active.online && /* @__PURE__ */ React7.createElement("button", { onClick: () => desk.select(active.id) }, text("\u91CD\u65B0\u68C0\u67E5", "Check again")), !state.error && route2.workspaceId && /* @__PURE__ */ React7.createElement("button", { className: "rdNew", "data-desk-new": "", disabled: state.loading, onClick: () => show() }, "\uFF0B ", text("\u65B0\u5EFA\u4F1A\u8BDD", "New session")), /* @__PURE__ */ React7.createElement("div", { className: "rdList" }, state.loading && /* @__PURE__ */ React7.createElement("p", null, text("\u52A0\u8F7D\u4E2D\u2026", "Loading\u2026")), state.sessions.map((row) => /* @__PURE__ */ React7.createElement(
+      state.workspaces.map((w) => /* @__PURE__ */ React9.createElement("option", { key: w.id, value: w.id }, w.name || w.id))
+    ), error(state.error), state.error && active?.capable && active.online && /* @__PURE__ */ React9.createElement("button", { onClick: () => desk.select(active.id) }, text("\u91CD\u65B0\u68C0\u67E5", "Check again")), !state.error && route2.workspaceId && /* @__PURE__ */ React9.createElement("button", { className: "rdNew", "data-desk-new": "", disabled: state.loading, onClick: () => show() }, "\uFF0B ", text("\u65B0\u5EFA\u4F1A\u8BDD", "New session")), /* @__PURE__ */ React9.createElement("div", { className: "rdList" }, state.loading && /* @__PURE__ */ React9.createElement("p", null, text("\u52A0\u8F7D\u4E2D\u2026", "Loading\u2026")), state.sessions.map((row) => /* @__PURE__ */ React9.createElement(
       "button",
       {
         className: "rdItem",
@@ -2945,8 +3540,8 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
         "aria-pressed": state.panes.some((p) => state.visible.includes(p.key) && p.sessionId === row.id && sameWorkspace(p, route2)),
         onClick: () => show(row)
       },
-      /* @__PURE__ */ React7.createElement("span", null, row.title || text("\u672A\u547D\u540D\u4F1A\u8BDD", "Untitled"))
-    )), error(state.moreError), state.next && /* @__PURE__ */ React7.createElement("button", { "data-desk-more": "", className: "rdItem", disabled: state.loadingMore, onClick: () => desk.more() }, state.loadingMore ? text("\u52A0\u8F7D\u4E2D\u2026", "Loading\u2026") : text("\u52A0\u8F7D\u66F4\u591A", "Load more")))));
+      /* @__PURE__ */ React9.createElement("span", null, row.title || text("\u672A\u547D\u540D\u4F1A\u8BDD", "Untitled"))
+    )), error(state.moreError), state.next && /* @__PURE__ */ React9.createElement("button", { "data-desk-more": "", className: "rdItem", disabled: state.loadingMore, onClick: () => desk.more() }, state.loadingMore ? text("\u52A0\u8F7D\u4E2D\u2026", "Loading\u2026") : text("\u52A0\u8F7D\u66F4\u591A", "Load more")))));
   }))));
 }
 function tabTitle(p, text) {
@@ -2958,7 +3553,7 @@ function ChatTabs({ desk, state, text, colors, switching, onPick, available }) {
     "Close the selected tabs and discard their unsent legacy drafts?"
   )));
   const tabs = orderedTabs(state).map((p) => ({ ...p, title: available && !available(p) ? text("\u6682\u505C\u8BBF\u95EE", "Access paused") : tabTitle(p, text) }));
-  return /* @__PURE__ */ React7.createElement(
+  return /* @__PURE__ */ React9.createElement(
     SessionTabs,
     {
       tabs,
@@ -2979,11 +3574,11 @@ function ChatTabs({ desk, state, text, colors, switching, onPick, available }) {
 }
 function SessionDesk({ desk, t, request, onClose, policy }) {
   const text = translate(t);
-  const state = React7.useSyncExternalStore(desk.subscribe, desk.get);
+  const state = React9.useSyncExternalStore(desk.subscribe, desk.get);
   const preferences = !!state.preferences;
   const colors = deviceColors(state.devices?.peers || []);
-  const panel = React7.useRef(null);
-  React7.useEffect(() => {
+  const panel = React9.useRef(null);
+  React9.useEffect(() => {
     const el = panel.current;
     const vp = window.visualViewport;
     if (!el || !vp) return;
@@ -3002,8 +3597,8 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
       window.removeEventListener("resize", fit);
     };
   }, []);
-  const [browse, setBrowse] = React7.useState(!request?.entry && !request?.resume);
-  React7.useLayoutEffect(() => {
+  const [browse, setBrowse] = React9.useState(!request?.entry && !request?.resume);
+  React9.useLayoutEffect(() => {
     let stopped = false, timer, tick = 0;
     const poll = async () => {
       if (stopped) return;
@@ -3031,15 +3626,15 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
       clearTimeout(timer);
     };
   }, [request, desk]);
-  React7.useLayoutEffect(() => () => desk.hide(), [desk]);
-  React7.useEffect(() => {
+  React9.useLayoutEffect(() => () => desk.hide(), [desk]);
+  React9.useEffect(() => {
     if (browse && !state.sidebar && state.indexed) desk.browse();
   }, [browse, state.sidebar, state.indexed, desk]);
   const error = errorRenderer(text);
   const paneName = (p) => tabTitle(p, text);
   const current = state.panes.findIndex((p) => p.key === state.focused);
   const switching = preferences || !state.sidebar && browse || current < 0;
-  return /* @__PURE__ */ React7.createElement(
+  return /* @__PURE__ */ React9.createElement(
     "section",
     {
       ref: panel,
@@ -3049,11 +3644,11 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
         if (event.target.tagName === "TEXTAREA") event.stopPropagation();
       }
     },
-    /* @__PURE__ */ React7.createElement("style", null, deskCss),
-    /* @__PURE__ */ React7.createElement("header", { className: "rdTop" }, /* @__PURE__ */ React7.createElement("button", { className: "rdClose", "aria-label": text("\u8FD4\u56DE\u672C\u673A\u4F1A\u8BDD", "Back to local chat"), title: text("\u8FD4\u56DE\u672C\u673A\u4F1A\u8BDD", "Back to local chat"), onClick: onClose }, "\u2190"), !state.sidebar && /* @__PURE__ */ React7.createElement("button", { className: "rdBrowseToggle", "aria-pressed": browse, onClick: () => {
+    /* @__PURE__ */ React9.createElement("style", null, deskCss),
+    /* @__PURE__ */ React9.createElement("header", { className: "rdTop" }, /* @__PURE__ */ React9.createElement("button", { className: "rdClose", "aria-label": text("\u8FD4\u56DE\u672C\u673A\u4F1A\u8BDD", "Back to local chat"), title: text("\u8FD4\u56DE\u672C\u673A\u4F1A\u8BDD", "Back to local chat"), onClick: onClose }, "\u2190"), !state.sidebar && /* @__PURE__ */ React9.createElement("button", { className: "rdBrowseToggle", "aria-pressed": browse, onClick: () => {
       desk.preferences(false);
       setBrowse((v) => !v);
-    } }, /* @__PURE__ */ React7.createElement(Computer, null), text("\u8BBE\u5907", "Devices")), /* @__PURE__ */ React7.createElement(
+    } }, /* @__PURE__ */ React9.createElement(Computer, null), text("\u8BBE\u5907", "Devices")), /* @__PURE__ */ React9.createElement(
       ChatTabs,
       {
         desk,
@@ -3066,13 +3661,13 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
           setBrowse(false);
         }
       }
-    ), /* @__PURE__ */ React7.createElement("button", { "data-desk-settings": "", "aria-pressed": preferences, onClick: () => desk.preferences(!preferences) }, text("\u8BBE\u5907\u7BA1\u7406", "Device management"))),
+    ), /* @__PURE__ */ React9.createElement("button", { "data-desk-settings": "", "aria-pressed": preferences, onClick: () => desk.preferences(!preferences) }, text("\u8BBE\u5907\u7BA1\u7406", "Device management"))),
     error(state.problem),
-    state.atLimit && /* @__PURE__ */ React7.createElement("div", { className: "rdError", role: "alert" }, text("\u5DF2\u6253\u5F00 6 \u4E2A\u539F\u751F\u4F1A\u8BDD\uFF0C\u8BF7\u5148\u5173\u95ED\u4E00\u4E2A\u4F1A\u8BDD\u9762\u677F\u3002", "Six native chats are open. Close a pane to open another.")),
-    preferences ? /* @__PURE__ */ React7.createElement("section", { className: "rdPreferences" }, /* @__PURE__ */ React7.createElement("h2", null, text("\u8BBE\u5907\u7BA1\u7406", "Device management")), policy?.(text)) : null,
-    /* @__PURE__ */ React7.createElement("div", { hidden: preferences, className: "rdBody" + (!state.sidebar && (browse || !state.empty && !state.visible.length) ? " rdBrowse" : "") }, !state.sidebar && (browse || !state.empty && !state.visible.length) && /* @__PURE__ */ React7.createElement("aside", { className: "rdNav" }, /* @__PURE__ */ React7.createElement(DeviceTree, { desk, state, colors, text, onShow: () => setBrowse(false) })), /* @__PURE__ */ React7.createElement("div", { className: "rdMain" }, !state.visible.length && /* @__PURE__ */ React7.createElement("div", { className: "rdEmpty" }, /* @__PURE__ */ React7.createElement(Computer, { size: 30 }), /* @__PURE__ */ React7.createElement("strong", null, text("\u9009\u62E9\u4F1A\u8BDD", "Choose a chat")), /* @__PURE__ */ React7.createElement("p", null, state.sidebar ? text("\u4ECE\u4FA7\u680F\u6253\u5F00\u5DF2\u6709\u4F1A\u8BDD\uFF0C\u6216\u70B9\u300C\uFF0B\u300D\u65B0\u5EFA\u3002", "Select a chat in the sidebar or use + to start one.") : text("\u70B9\u300C\u8BBE\u5907\u300D\u67E5\u770B\u4F1A\u8BDD\u3002", "Open Devices to browse chats."))), /* @__PURE__ */ React7.createElement("div", { className: "rdPanes" }, state.panes.filter((p) => state.visible.includes(p.key) || p.native && !p.local && !p.blocked).map((p) => {
+    state.atLimit && /* @__PURE__ */ React9.createElement("div", { className: "rdError", role: "alert" }, text("\u5DF2\u6253\u5F00 6 \u4E2A\u539F\u751F\u4F1A\u8BDD\uFF0C\u8BF7\u5148\u5173\u95ED\u4E00\u4E2A\u4F1A\u8BDD\u9762\u677F\u3002", "Six native chats are open. Close a pane to open another.")),
+    preferences ? /* @__PURE__ */ React9.createElement("section", { className: "rdPreferences" }, /* @__PURE__ */ React9.createElement("h2", null, text("\u8BBE\u5907\u7BA1\u7406", "Device management")), policy?.(text)) : null,
+    /* @__PURE__ */ React9.createElement("div", { hidden: preferences, className: "rdBody" + (!state.sidebar && (browse || !state.empty && !state.visible.length) ? " rdBrowse" : "") }, !state.sidebar && (browse || !state.empty && !state.visible.length) && /* @__PURE__ */ React9.createElement("aside", { className: "rdNav" }, /* @__PURE__ */ React9.createElement(DeviceTree, { desk, state, colors, text, onShow: () => setBrowse(false) })), /* @__PURE__ */ React9.createElement("div", { className: "rdMain" }, !state.visible.length && /* @__PURE__ */ React9.createElement("div", { className: "rdEmpty" }, /* @__PURE__ */ React9.createElement(Computer, { size: 30 }), /* @__PURE__ */ React9.createElement("strong", null, text("\u9009\u62E9\u4F1A\u8BDD", "Choose a chat")), /* @__PURE__ */ React9.createElement("p", null, state.sidebar ? text("\u4ECE\u4FA7\u680F\u6253\u5F00\u5DF2\u6709\u4F1A\u8BDD\uFF0C\u6216\u70B9\u300C\uFF0B\u300D\u65B0\u5EFA\u3002", "Select a chat in the sidebar or use + to start one.") : text("\u70B9\u300C\u8BBE\u5907\u300D\u67E5\u770B\u4F1A\u8BDD\u3002", "Open Devices to browse chats."))), /* @__PURE__ */ React9.createElement("div", { className: "rdPanes" }, state.panes.filter((p) => state.visible.includes(p.key) || p.native && !p.local && !p.blocked).map((p) => {
       const Component = p.native ? NativePane : Pane;
-      return /* @__PURE__ */ React7.createElement(
+      return /* @__PURE__ */ React9.createElement(
         Component,
         {
           key: p.key,
@@ -3142,12 +3737,12 @@ function followLegacyPicker(doc, choices2, from, reopen) {
   };
 }
 function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
-  const mount2 = React7.useRef(null);
-  const [large, enlarge] = React7.useState(false);
-  const [state, setState] = React7.useState("loading");
-  const [attempt, retry] = React7.useState(0);
-  const pendingSwitch = React7.useRef(null);
-  React7.useLayoutEffect(() => {
+  const mount2 = React9.useRef(null);
+  const [large, enlarge] = React9.useState(false);
+  const [state, setState] = React9.useState("loading");
+  const [attempt, retry] = React9.useState(0);
+  const pendingSwitch = React9.useRef(null);
+  React9.useLayoutEffect(() => {
     if (p.blocked || !mount2.current) {
       pendingSwitch.current = null;
       return;
@@ -3307,15 +3902,15 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
     return dispose;
   }, [desk, p.key, p.blocked, attempt]);
   const name2 = p.name || p.target;
-  React7.useEffect(() => {
+  React9.useEffect(() => {
     if (hidden || !focused) enlarge(false);
   }, [hidden, focused]);
-  React7.useLayoutEffect(() => {
+  React9.useLayoutEffect(() => {
     if (!p.deviceSettings || p.blocked || hidden || !focused || state !== "visible") return;
     const frame = mount2.current?.querySelector("iframe");
     if (frame?.isConnected && !frame.contentDocument?.hasFocus()) frame.focus({ preventScroll: true });
   }, [p.deviceSettings, p.blocked, hidden, focused, state]);
-  return /* @__PURE__ */ React7.createElement("section", { hidden, className: "rdPane", style: { order: desk.get().visible.indexOf(p.key) }, "data-expanded": large || void 0, "data-desk-pane": p.target, "data-session-id": p.sessionId, "data-focused": focused || void 0 }, /* @__PURE__ */ React7.createElement("div", { className: "rdPaneTop rdNativeTop" }, /* @__PURE__ */ React7.createElement("span", null, /* @__PURE__ */ React7.createElement("i", { className: "rdMarker", style: color }), name2, p.deviceSettings ? " \xB7 " + title : p.workspace && p.workspace !== name2 ? " \xB7 " + p.workspace : ""), /* @__PURE__ */ React7.createElement(
+  return /* @__PURE__ */ React9.createElement("section", { hidden, className: "rdPane", style: { order: desk.get().visible.indexOf(p.key) }, "data-expanded": large || void 0, "data-desk-pane": p.target, "data-session-id": p.sessionId, "data-focused": focused || void 0 }, /* @__PURE__ */ React9.createElement("div", { className: "rdPaneTop rdNativeTop" }, /* @__PURE__ */ React9.createElement("span", null, /* @__PURE__ */ React9.createElement("i", { className: "rdMarker", style: color }), name2, p.deviceSettings ? " \xB7 " + title : p.workspace && p.workspace !== name2 ? " \xB7 " + p.workspace : ""), /* @__PURE__ */ React9.createElement(
     "button",
     {
       className: "rdExpand",
@@ -3326,17 +3921,17 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
         enlarge(!large);
       }
     },
-    /* @__PURE__ */ React7.createElement("svg", { width: "15", height: "15", viewBox: "0 0 16 16", stroke: "currentColor", strokeWidth: "1.5", fill: "none", "aria-hidden": "true" }, /* @__PURE__ */ React7.createElement("path", { d: large ? "M6 1v5H1M10 15v-5h5M1 6l5-5m9 9-5 5" : "M2 7V2h5M14 9v5H9M2 2l5 5m7 7-5-5" }))
-  ), /* @__PURE__ */ React7.createElement("button", { "aria-label": text("\u5173\u95ED\u4F1A\u8BDD\u9762\u677F", "Close pane"), onClick: () => desk.close(p.key) }, "\xD7")), /* @__PURE__ */ React7.createElement("div", { className: "rdNative" }, p.blocked ? error(p.blocked) : /* @__PURE__ */ React7.createElement(React7.Fragment, null, /* @__PURE__ */ React7.createElement("div", { ref: mount2, style: { display: "contents" } }), state !== "visible" && /* @__PURE__ */ React7.createElement("div", { className: "rdWait", role: "status" }, state === "loading" ? p.deviceSettings ? text("\u6B63\u5728\u6253\u5F00\u8BBE\u5907\u8BBE\u7F6E\u2026", "Opening device settings\u2026") : text("\u6B63\u5728\u6253\u5F00\u539F\u751F\u4F1A\u8BDD\u2026", "Opening original conversation\u2026") : state === "SETTINGS_UNSUPPORTED" ? text("\u8BF7\u5148\u5728\u8FD9\u53F0\u8BBE\u5907\u66F4\u65B0\u4E32\u95E8\uFF0C\u518D\u6253\u5F00 DSH \u8BBE\u7F6E\u3002", "Update Hopper on this device to open DSH settings.") : /* @__PURE__ */ React7.createElement(React7.Fragment, null, error(state), /* @__PURE__ */ React7.createElement("small", null, state), /* @__PURE__ */ React7.createElement("button", { onClick: () => retry((v) => v + 1) }, text("\u91CD\u65B0\u6253\u5F00", "Try again")))))));
+    /* @__PURE__ */ React9.createElement("svg", { width: "15", height: "15", viewBox: "0 0 16 16", stroke: "currentColor", strokeWidth: "1.5", fill: "none", "aria-hidden": "true" }, /* @__PURE__ */ React9.createElement("path", { d: large ? "M6 1v5H1M10 15v-5h5M1 6l5-5m9 9-5 5" : "M2 7V2h5M14 9v5H9M2 2l5 5m7 7-5-5" }))
+  ), /* @__PURE__ */ React9.createElement("button", { "aria-label": text("\u5173\u95ED\u4F1A\u8BDD\u9762\u677F", "Close pane"), onClick: () => desk.close(p.key) }, "\xD7")), /* @__PURE__ */ React9.createElement("div", { className: "rdNative" }, p.blocked ? error(p.blocked) : /* @__PURE__ */ React9.createElement(React9.Fragment, null, /* @__PURE__ */ React9.createElement("div", { ref: mount2, style: { display: "contents" } }), state !== "visible" && /* @__PURE__ */ React9.createElement("div", { className: "rdWait", role: "status" }, state === "loading" ? p.deviceSettings ? text("\u6B63\u5728\u6253\u5F00\u8BBE\u5907\u8BBE\u7F6E\u2026", "Opening device settings\u2026") : text("\u6B63\u5728\u6253\u5F00\u539F\u751F\u4F1A\u8BDD\u2026", "Opening original conversation\u2026") : state === "SETTINGS_UNSUPPORTED" ? text("\u8BF7\u5148\u5728\u8FD9\u53F0\u8BBE\u5907\u66F4\u65B0\u4E32\u95E8\uFF0C\u518D\u6253\u5F00 DSH \u8BBE\u7F6E\u3002", "Update Hopper on this device to open DSH settings.") : /* @__PURE__ */ React9.createElement(React9.Fragment, null, error(state), /* @__PURE__ */ React9.createElement("small", null, state), /* @__PURE__ */ React9.createElement("button", { onClick: () => retry((v) => v + 1) }, text("\u91CD\u65B0\u6253\u5F00", "Try again")))))));
 }
 function Pane({ p, title, desk, text, error, focused, color }) {
-  const log = React7.useRef(null);
-  const following = React7.useRef(true);
-  React7.useEffect(() => {
+  const log = React9.useRef(null);
+  const following = React9.useRef(true);
+  React9.useEffect(() => {
     if (log.current && following.current) log.current.scrollTop = log.current.scrollHeight;
   }, [p.messages, focused]);
   const disabled = !!p.blocked || !!p.pending || p.loading;
-  React7.useEffect(() => {
+  React9.useEffect(() => {
     const el = log.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -3350,11 +3945,11 @@ function Pane({ p, title, desk, text, error, focused, color }) {
     void desk.submit(p.key);
   };
   const destination = p.name || p.target;
-  return /* @__PURE__ */ React7.createElement("section", { className: "rdPane", style: { order: desk.get().visible.indexOf(p.key) }, "data-desk-pane": p.target, "data-session-id": p.sessionId, "data-focused": focused || void 0 }, /* @__PURE__ */ React7.createElement("div", { className: "rdPaneTop" }, /* @__PURE__ */ React7.createElement("div", null, /* @__PURE__ */ React7.createElement("strong", null, /* @__PURE__ */ React7.createElement("span", { "aria-hidden": "true", className: "rdMarker", style: color }), destination), /* @__PURE__ */ React7.createElement("div", { title }, p.workspace && p.workspace + " / ", title)), /* @__PURE__ */ React7.createElement("button", { "aria-label": text("\u5173\u95ED\u4F1A\u8BDD\u9762\u677F", "Close pane"), disabled: p.pending, onClick: () => {
+  return /* @__PURE__ */ React9.createElement("section", { className: "rdPane", style: { order: desk.get().visible.indexOf(p.key) }, "data-desk-pane": p.target, "data-session-id": p.sessionId, "data-focused": focused || void 0 }, /* @__PURE__ */ React9.createElement("div", { className: "rdPaneTop" }, /* @__PURE__ */ React9.createElement("div", null, /* @__PURE__ */ React9.createElement("strong", null, /* @__PURE__ */ React9.createElement("span", { "aria-hidden": "true", className: "rdMarker", style: color }), destination), /* @__PURE__ */ React9.createElement("div", { title }, p.workspace && p.workspace + " / ", title)), /* @__PURE__ */ React9.createElement("button", { "aria-label": text("\u5173\u95ED\u4F1A\u8BDD\u9762\u677F", "Close pane"), disabled: p.pending, onClick: () => {
     if (!p.draft || window.confirm(text("\u5173\u95ED\u6B64\u9762\u677F\u5E76\u4E22\u5F03\u672A\u53D1\u9001\u7684\u8349\u7A3F\uFF1F", "Close this pane and discard its draft?"))) desk.close(p.key);
-  } }, "\xD7")), /* @__PURE__ */ React7.createElement("div", { className: "rdLog", ref: log, onScroll: ({ currentTarget: el }) => {
+  } }, "\xD7")), /* @__PURE__ */ React9.createElement("div", { className: "rdLog", ref: log, onScroll: ({ currentTarget: el }) => {
     following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-  } }, p.loading && /* @__PURE__ */ React7.createElement("p", null, text("\u8BFB\u53D6\u4F1A\u8BDD\u2026", "Loading messages\u2026")), error(p.blocked), !p.blocked && p.truncated && /* @__PURE__ */ React7.createElement("p", null, text("\u4EC5\u5C55\u793A\u6700\u8FD1\u7684\u6D88\u606F\uFF0C\u5B8C\u6574\u8BB0\u5F55\u8BF7\u5728\u76EE\u6807\u673A\u67E5\u770B\u3002", "Recent messages only. Open the original session for its full history.")), !p.blocked && p.messages.map((m, i) => /* @__PURE__ */ React7.createElement("div", { className: "rdMessage " + (m.role === "user" ? "rdMine" : ""), key: i }, /* @__PURE__ */ React7.createElement("small", null, m.role === "user" ? text("\u4F60", "You") : destination), /* @__PURE__ */ React7.createElement("div", null, m.text))), !p.sessionId && !p.blocked && /* @__PURE__ */ React7.createElement("p", null, text("\u9996\u6761\u6D88\u606F\u5C06\u5728\u6240\u9009\u5DE5\u4F5C\u533A\u521B\u5EFA\u4F1A\u8BDD\u3002", "Your first message starts a session in this workspace.")), p.busy && /* @__PURE__ */ React7.createElement("p", { role: "status" }, text("\u6B63\u5728\u8FD0\u884C\u2026", "Running\u2026"))), /* @__PURE__ */ React7.createElement("div", { className: "rdCompose" }, !p.blocked && error(p.error === "TOO_LARGE" ? "MESSAGE_TOO_LARGE" : p.error || p.readError), /* @__PURE__ */ React7.createElement(
+  } }, p.loading && /* @__PURE__ */ React9.createElement("p", null, text("\u8BFB\u53D6\u4F1A\u8BDD\u2026", "Loading messages\u2026")), error(p.blocked), !p.blocked && p.truncated && /* @__PURE__ */ React9.createElement("p", null, text("\u4EC5\u5C55\u793A\u6700\u8FD1\u7684\u6D88\u606F\uFF0C\u5B8C\u6574\u8BB0\u5F55\u8BF7\u5728\u76EE\u6807\u673A\u67E5\u770B\u3002", "Recent messages only. Open the original session for its full history.")), !p.blocked && p.messages.map((m, i) => /* @__PURE__ */ React9.createElement("div", { className: "rdMessage " + (m.role === "user" ? "rdMine" : ""), key: i }, /* @__PURE__ */ React9.createElement("small", null, m.role === "user" ? text("\u4F60", "You") : destination), /* @__PURE__ */ React9.createElement("div", null, m.text))), !p.sessionId && !p.blocked && /* @__PURE__ */ React9.createElement("p", null, text("\u9996\u6761\u6D88\u606F\u5C06\u5728\u6240\u9009\u5DE5\u4F5C\u533A\u521B\u5EFA\u4F1A\u8BDD\u3002", "Your first message starts a session in this workspace.")), p.busy && /* @__PURE__ */ React9.createElement("p", { role: "status" }, text("\u6B63\u5728\u8FD0\u884C\u2026", "Running\u2026"))), /* @__PURE__ */ React9.createElement("div", { className: "rdCompose" }, !p.blocked && error(p.error === "TOO_LARGE" ? "MESSAGE_TOO_LARGE" : p.error || p.readError), /* @__PURE__ */ React9.createElement(
     "textarea",
     {
       rows: "3",
@@ -3371,7 +3966,7 @@ function Pane({ p, title, desk, text, error, focused, color }) {
         }
       }
     }
-  ), /* @__PURE__ */ React7.createElement("div", { className: "rdComposeBar" }, /* @__PURE__ */ React7.createElement("small", null, p.target), p.busy ? /* @__PURE__ */ React7.createElement("button", { "data-desk-cancel": "", disabled, onClick: () => desk.submit(p.key, "cancel") }, text("\u505C\u6B62", "Stop")) : /* @__PURE__ */ React7.createElement("button", { "data-desk-send": "", className: "rdPrimary", title: "Ctrl / \u2318 + Enter", disabled: disabled || !p.draft.trim(), onClick: submit }, p.pending ? text("\u53D1\u9001\u4E2D\u2026", "Sending\u2026") : text("\u53D1\u9001", "Send")))));
+  ), /* @__PURE__ */ React9.createElement("div", { className: "rdComposeBar" }, /* @__PURE__ */ React9.createElement("small", null, p.target), p.busy ? /* @__PURE__ */ React9.createElement("button", { "data-desk-cancel": "", disabled, onClick: () => desk.submit(p.key, "cancel") }, text("\u505C\u6B62", "Stop")) : /* @__PURE__ */ React9.createElement("button", { "data-desk-send": "", className: "rdPrimary", title: "Ctrl / \u2318 + Enter", disabled: disabled || !p.draft.trim(), onClick: submit }, p.pending ? text("\u53D1\u9001\u4E2D\u2026", "Sending\u2026") : text("\u53D1\u9001", "Send")))));
 }
 var pickerCss = `
 @supports (appearance:base-select) {
@@ -3617,10 +4212,10 @@ var preference = "dsh-relay.session-list.mode";
 function preferredMode(scope) {
   try {
     const mode = window.localStorage.getItem(scope ? scope + ".mode" : preference);
-    if (mode === "flat" || mode === "machines" || mode === "workspaces") return mode;
+    if (mode === "flat" || mode === "machines" || mode === "workspaces" || mode === "native") return mode;
   } catch {
   }
-  return "native";
+  return "machines";
 }
 function rememberMode(scope, mode) {
   try {
@@ -3677,7 +4272,7 @@ function createWorkspaceNavigation() {
   return navigation;
 }
 function DeviceTip({ anchor, name: name2, dismiss, touch }) {
-  const bubble = React8.useRef(null);
+  const bubble = React10.useRef(null);
   function position() {
     const rect = anchor.getBoundingClientRect();
     const el = bubble.current;
@@ -3691,8 +4286,8 @@ function DeviceTip({ anchor, name: name2, dismiss, touch }) {
     el.style.left = Math.max(8, left) + "px";
     el.style.top = Math.max(8, Math.min(rect.top + (rect.height - height) / 2, window.innerHeight - height - 8)) + "px";
   }
-  React8.useLayoutEffect(position);
-  React8.useEffect(() => {
+  React10.useLayoutEffect(position);
+  React10.useEffect(() => {
     const hide = () => dismiss(null);
     const key = (e) => {
       if (e.key === "Escape" || e.key === "Tab") hide();
@@ -3726,17 +4321,17 @@ function DeviceTip({ anchor, name: name2, dismiss, touch }) {
       document.removeEventListener("focusin", focus);
     };
   }, [anchor, dismiss, touch]);
-  return (0, import_react_dom3.createPortal)(/* @__PURE__ */ React8.createElement("span", { "data-rm-tooltip": "", role: "tooltip", ref: bubble, dir: "auto" }, name2), document.body);
+  return (0, import_react_dom3.createPortal)(/* @__PURE__ */ React10.createElement("span", { "data-rm-tooltip": "", role: "tooltip", ref: bubble, dir: "auto" }, name2), document.body);
 }
 function SessionRow({ row, title, name: name2, flat, selected, open, color, touch }) {
-  const [anchor, setAnchor] = React8.useState(null);
-  const icon = React8.useRef(null);
+  const [anchor, setAnchor] = React10.useState(null);
+  const icon = React10.useRef(null);
   const peer = row.peer;
   const hide = () => setAnchor(null);
   const route2 = { "data-desk-session": row.id, "data-session-machine": peer.id };
   const label = flat ? title + " \xB7 " + name2 : void 0;
-  const caption = /* @__PURE__ */ React8.createElement("span", { className: "rmTitle" }, title);
-  const glyph = flat && (peer.local ? /* @__PURE__ */ React8.createElement(Computer, { size: 15 }) : /* @__PURE__ */ React8.createElement(
+  const caption = /* @__PURE__ */ React10.createElement("span", { className: "rmTitle" }, title);
+  const glyph = flat && (peer.local ? /* @__PURE__ */ React10.createElement(Computer, { size: 15 }) : /* @__PURE__ */ React10.createElement(
     "svg",
     {
       width: "15",
@@ -3749,9 +4344,9 @@ function SessionRow({ row, title, name: name2, flat, selected, open, color, touc
       strokeLinejoin: "round",
       "aria-hidden": "true"
     },
-    /* @__PURE__ */ React8.createElement("path", { d: "M7 19h10.5a4.5 4.5 0 0 0 .6-8.96A6.5 6.5 0 0 0 5.4 9.3 5 5 0 0 0 7 19Z" })
+    /* @__PURE__ */ React10.createElement("path", { d: "M7 19h10.5a4.5 4.5 0 0 0 .6-8.96A6.5 6.5 0 0 0 5.4 9.3 5 5 0 0 0 7 19Z" })
   ));
-  if (flat && touch) return /* @__PURE__ */ React8.createElement("div", { className: "rmRow", ...route2, "data-selected": selected || void 0 }, /* @__PURE__ */ React8.createElement(
+  if (flat && touch) return /* @__PURE__ */ React10.createElement("div", { className: "rmRow", ...route2, "data-selected": selected || void 0 }, /* @__PURE__ */ React10.createElement(
     "button",
     {
       type: "button",
@@ -3761,7 +4356,7 @@ function SessionRow({ row, title, name: name2, flat, selected, open, color, touc
       onClick: (e) => open(row, e?.altKey)
     },
     caption
-  ), /* @__PURE__ */ React8.createElement(
+  ), /* @__PURE__ */ React10.createElement(
     "button",
     {
       type: "button",
@@ -3774,8 +4369,8 @@ function SessionRow({ row, title, name: name2, flat, selected, open, color, touc
       onClick: (e) => setAnchor(anchor ? null : e.currentTarget)
     },
     glyph
-  ), anchor && /* @__PURE__ */ React8.createElement(DeviceTip, { touch: true, anchor, name: name2, dismiss: setAnchor }));
-  return /* @__PURE__ */ React8.createElement(
+  ), anchor && /* @__PURE__ */ React10.createElement(DeviceTip, { touch: true, anchor, name: name2, dismiss: setAnchor }));
+  return /* @__PURE__ */ React10.createElement(
     "button",
     {
       type: "button",
@@ -3794,7 +4389,7 @@ function SessionRow({ row, title, name: name2, flat, selected, open, color, touc
       }
     },
     caption,
-    flat && /* @__PURE__ */ React8.createElement(
+    flat && /* @__PURE__ */ React10.createElement(
       "span",
       {
         className: "rmDevice",
@@ -3810,16 +4405,16 @@ function SessionRow({ row, title, name: name2, flat, selected, open, color, touc
       },
       glyph
     ),
-    flat && anchor && /* @__PURE__ */ React8.createElement(DeviceTip, { anchor, name: name2, dismiss: setAnchor })
+    flat && anchor && /* @__PURE__ */ React10.createElement(DeviceTip, { anchor, name: name2, dismiss: setAnchor })
   );
 }
 function WorkspaceHeading({ group: group2, color, touch, text, expanded, toggle, create }) {
   const { peer, workspace, label } = group2;
   const name2 = peer.name || peer.id;
   const caption = label + " \xB7 " + name2;
-  const [anchor, setAnchor] = React8.useState(null);
+  const [anchor, setAnchor] = React10.useState(null);
   const hide = () => setAnchor(null);
-  return /* @__PURE__ */ React8.createElement("div", { className: "rmHeading" }, /* @__PURE__ */ React8.createElement(
+  return /* @__PURE__ */ React10.createElement("div", { className: "rmHeading" }, /* @__PURE__ */ React10.createElement(
     "button",
     {
       type: "button",
@@ -3829,9 +4424,9 @@ function WorkspaceHeading({ group: group2, color, touch, text, expanded, toggle,
       "aria-label": caption,
       onClick: toggle
     },
-    /* @__PURE__ */ React8.createElement("i", null),
-    /* @__PURE__ */ React8.createElement("span", null, label)
-  ), /* @__PURE__ */ React8.createElement(
+    /* @__PURE__ */ React10.createElement("i", null),
+    /* @__PURE__ */ React10.createElement("span", null, label)
+  ), /* @__PURE__ */ React10.createElement(
     "button",
     {
       type: "button",
@@ -3852,8 +4447,8 @@ function WorkspaceHeading({ group: group2, color, touch, text, expanded, toggle,
       },
       onClick: (e) => setAnchor(touch && anchor ? null : e.currentTarget)
     },
-    /* @__PURE__ */ React8.createElement(Computer, { size: 15 })
-  ), anchor && /* @__PURE__ */ React8.createElement(DeviceTip, { touch, anchor, name: name2, dismiss: hide }), /* @__PURE__ */ React8.createElement(
+    /* @__PURE__ */ React10.createElement(Computer, { size: 15 })
+  ), anchor && /* @__PURE__ */ React10.createElement(DeviceTip, { touch, anchor, name: name2, dismiss: hide }), /* @__PURE__ */ React10.createElement(
     "button",
     {
       type: "button",
@@ -3867,8 +4462,8 @@ function WorkspaceHeading({ group: group2, color, touch, text, expanded, toggle,
   ));
 }
 function LocalTabs({ desk, state, text, colors, snap, onSettings }) {
-  const [mount2, setMount] = React8.useState(null);
-  React8.useLayoutEffect(() => {
+  const [mount2, setMount] = React10.useState(null);
+  React10.useLayoutEffect(() => {
     const node = document.createElement("div");
     node.setAttribute("data-dsh-local-tabs", "");
     node.style.cssText = "flex:none;min-width:0";
@@ -3888,10 +4483,10 @@ function LocalTabs({ desk, state, text, colors, snap, onSettings }) {
     };
   }, []);
   const available = (p) => p.local || !snap.error && snap.devices?.self === state.devices?.self && snap.devices?.instance === state.devices?.instance && snap.groups.some((g) => !g.error && g.peer.id === p.target && g.peer.instance === p.instance && (p.deviceSettings ? g.peer.native && g.peer.mutual : g.workspaces.some((w) => w.id === p.workspaceId)));
-  return mount2 && (0, import_react_dom3.createPortal)(/* @__PURE__ */ React8.createElement("div", { "data-dsh-session-tree": "", style: { padding: "var(--dsh-frame-top-clearance,0px) 0 0" } }, /* @__PURE__ */ React8.createElement("style", null, deskCss), /* @__PURE__ */ React8.createElement("header", { className: "rdTop" }, /* @__PURE__ */ React8.createElement(ChatTabs, { desk, state, colors, text, available }), /* @__PURE__ */ React8.createElement("button", { "data-desk-settings": "", onClick: onSettings }, text("\u8BBE\u5907\u7BA1\u7406", "Device management")))), mount2);
+  return mount2 && (0, import_react_dom3.createPortal)(/* @__PURE__ */ React10.createElement("div", { "data-dsh-session-tree": "", style: { padding: "var(--dsh-frame-top-clearance,0px) 0 0" } }, /* @__PURE__ */ React10.createElement("style", null, deskCss), /* @__PURE__ */ React10.createElement("header", { className: "rdTop" }, /* @__PURE__ */ React10.createElement(ChatTabs, { desk, state, colors, text, available }), /* @__PURE__ */ React10.createElement("button", { "data-desk-settings": "", onClick: onSettings }, text("\u8BBE\u5907\u7BA1\u7406", "Device management")))), mount2);
 }
 function SettingsIcon() {
-  return /* @__PURE__ */ React8.createElement(
+  return /* @__PURE__ */ React10.createElement(
     "svg",
     {
       width: "16",
@@ -3903,39 +4498,38 @@ function SettingsIcon() {
       strokeLinejoin: "round",
       "aria-hidden": "true"
     },
-    /* @__PURE__ */ React8.createElement("circle", { cx: "12", cy: "12", r: "3.2" }),
-    /* @__PURE__ */ React8.createElement("path", { d: "M10 2h4l.6 2.6 2 .9 2.3-1.4 2.7 3-1.5 2.1.7 1.8 2.2.6v3l-2.6.6-.9 1.8 1.3 2-2.7 2.5-2.2-1.4-1.7.6-.5 2h-3.4l-.5-2-1.7-.6-2.2 1.4L3.2 19l1.3-2-.9-1.8-2.6-.6v-3l2.2-.6.7-1.8-1.5-2.1 2.7-3 2.3 1.4 2-.9Z" })
+    /* @__PURE__ */ React10.createElement("circle", { cx: "12", cy: "12", r: "3.2" }),
+    /* @__PURE__ */ React10.createElement("path", { d: "M10 2h4l.6 2.6 2 .9 2.3-1.4 2.7 3-1.5 2.1.7 1.8 2.2.6v3l-2.6.6-.9 1.8 1.3 2-2.7 2.5-2.2-1.4-1.7.6-.5 2h-3.4l-.5-2-1.7-.6-2.2 1.4L3.2 19l1.3-2-.9-1.8-2.6-.6v-3l2.2-.6.7-1.8-1.5-2.1 2.7-3 2.3 1.4 2-.9Z" })
   );
 }
 function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLocalSettings, self, relayOrigin, registry, renderUpdate, navigation: clientNavigation }) {
   const text = t?.("localeTag") === "en" ? (_, en2) => en2 : (zh2) => zh2;
-  const label = text("\u4F1A\u8BDD\u5C55\u793A\u65B9\u5F0F", "Session list view");
-  const button = React8.useRef(null);
-  const [area, setArea] = React8.useState(null);
+  const button = React10.useRef(null);
+  const [area, setArea] = React10.useState(null);
   const scope = bookmarkKey(relayOrigin, self);
-  const [viewMode, setMode] = React8.useState(() => ({ scope, mode: preferredMode(scope) }));
-  const [navigation] = React8.useState(() => clientNavigation ?? createWorkspaceNavigation());
-  React8.useEffect(() => navigation.bindScope(scope), [navigation, scope]);
-  const native = React8.useSyncExternalStore(navigation.subscribe, navigation.get);
+  const [viewMode, setMode] = React10.useState(() => ({ scope, mode: preferredMode(scope) }));
+  const [navigation] = React10.useState(() => clientNavigation ?? createWorkspaceNavigation());
+  React10.useEffect(() => navigation.bindScope(scope), [navigation, scope]);
+  const native = React10.useSyncExternalStore(navigation.subscribe, navigation.get);
   const mode = native ? "native" : viewMode.scope === scope ? viewMode.mode : preferredMode(scope);
-  const startup = React8.useRef({ scope, position: null, initialized: false });
-  const [status, setStatus] = React8.useState("");
-  const [folded, fold] = React8.useState({});
-  const [depth, setDepth] = React8.useState({});
-  const [limit, setLimit] = React8.useState(80);
-  const snap = React8.useSyncExternalStore(index.subscribe, index.get);
-  const state = React8.useSyncExternalStore(desk.subscribe, desk.get);
+  const startup = React10.useRef({ scope, position: null, initialized: false });
+  const [status, setStatus] = React10.useState("");
+  const [folded, fold] = React10.useState({});
+  const [depth, setDepth] = React10.useState({});
+  const [limit, setLimit] = React10.useState(80);
+  const snap = React10.useSyncExternalStore(index.subscribe, index.get);
+  const state = React10.useSyncExternalStore(desk.subscribe, desk.get);
   const active = !!area && mode !== "native";
   const [order, setOrder] = useSessionSort(scope, area, active, snap.rows);
   const filter = snap.filter || "active";
+  const batch = useBatchArchive(index, JSON.stringify([scope, snap.devices?.instance, mode, filter]), text, setStatus);
   const setFilter = (value) => index.setFilter(value);
-  useNativeViewOptions(active, (group2) => choose(group2 === "workspace-tree" ? "native" : group2 === "workspace" ? "workspaces" : "flat"), setOrder, setFilter);
-  React8.useEffect(() => {
-    const header = button.current?.closest("[data-sidebar-workspace-header]");
-    const region = header?.parentElement?.querySelector(":scope > [data-sidebar-list-area]");
-    if (region && region.parentElement === header.parentElement) setArea(region);
+  React10.useEffect(() => {
+    const header2 = button.current?.closest("[data-sidebar-workspace-header]");
+    const region = header2?.parentElement?.querySelector(":scope > [data-sidebar-list-area]");
+    if (region && region.parentElement === header2.parentElement) setArea(region);
   }, []);
-  React8.useEffect(() => {
+  React10.useEffect(() => {
     const view = window.matchMedia("(min-width: 1024px), (min-width: 901px) and (pointer: fine)");
     const sync = () => desk.sidebar(active && view.matches);
     sync();
@@ -3945,8 +4539,8 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       desk.sidebar(false);
     };
   }, [active, desk]);
-  const pins = React8.useRef(null);
-  React8.useEffect(() => {
+  const pins = React10.useRef(null);
+  React10.useEffect(() => {
     if (!scope) return;
     const saved = pins.current = { entries: loadPins(scope) };
     const current = () => {
@@ -3965,7 +4559,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       savePins(scope, tabs2);
     });
   }, [scope, self, desk]);
-  React8.useEffect(() => {
+  React10.useEffect(() => {
     if (!scope || !active) return;
     if (!startup.current.initialized && startup.current.scope === scope) {
       startup.current = { scope, initialized: true, position: navigation.cancelled ? null : loadPosition(scope) };
@@ -3989,7 +4583,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     save();
     return desk.subscribe(save);
   }, [active, desk, scope, self, navigation]);
-  React8.useEffect(() => {
+  React10.useEffect(() => {
     if (!scope || !registry?.current.known || registry.self !== self) return;
     const ids = /* @__PURE__ */ new Set([self, ...registry.remotes.map((p) => p.id)]);
     if (ids.has("")) return;
@@ -3999,7 +4593,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     const start = startup.current;
     if (start.scope === scope && start.position) start.position = loadPosition(scope);
   }, [registry, scope, self]);
-  React8.useEffect(() => {
+  React10.useEffect(() => {
     const saved = pins.current;
     if (!active || !scope || !saved?.entries.length || startup.current.position || snap.loading || snap.error || snap.devices?.self !== self || state.inView && !state.panes.length) return;
     saved.restoring = true;
@@ -4009,7 +4603,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       saved.restoring = false;
     }
   }, [scope, self, active, snap, desk, state.inView, state.panes.length]);
-  React8.useEffect(() => {
+  React10.useEffect(() => {
     const start = startup.current;
     if (!active || !scope || start.scope !== scope || !start.position) return;
     if (navigation.cancelled || state.inView || state.panes.length) {
@@ -4023,7 +4617,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       onOpen("", false, null, resume);
     }
   }, [active, scope, snap, self, state.inView, state.panes.length, onOpen, navigation]);
-  React8.useEffect(() => {
+  React10.useEffect(() => {
     if (!active || !desk.warmup) return;
     const pool = desk.warmup;
     let timer;
@@ -4082,12 +4676,17 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     };
   }, [active, desk, index, area]);
   const openIds = state.panes.map((p) => p.sessionId || "").join("/");
-  React8.useEffect(() => {
+  React10.useEffect(() => {
     if (!active) return;
-    let stopped = false, timer;
+    let stopped = false, timer, first = true;
     const refresh = async () => {
       clearTimeout(timer);
-      if (!document.hidden) await index.refresh();
+      if (!document.hidden) {
+        const saved = first && nativeArchiveFilter();
+        first = false;
+        if (saved && saved !== index.get().filter) await index.setFilter(saved);
+        else await index.refresh();
+      }
       if (!stopped) timer = setTimeout(refresh, 9e3);
     };
     void refresh();
@@ -4098,8 +4697,8 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       document.removeEventListener("visibilitychange", refresh);
       index.clear();
     };
-  }, [active, index, self]);
-  React8.useEffect(() => {
+  }, [active, index, self, scope]);
+  React10.useEffect(() => {
     if (!active || !openIds) return;
     const timer = setTimeout(() => index.refresh(), 600);
     return () => clearTimeout(timer);
@@ -4113,10 +4712,6 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     if (area) area.scrollTop = 0;
     rememberMode(scope, value);
   }
-  const toggle = () => {
-    if (!area) return onOpen();
-    choose(active ? "native" : "machines");
-  };
   const alert = text("\u4F1A\u8BDD\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u5217\u8868\u3002", "Session unavailable. Refresh the list.");
   const open = async (row, split = false) => {
     navigation.cancelled = true;
@@ -4173,22 +4768,22 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     if (peer.local && !(split && state.inView)) return open({ peer, fallback: workspace.id });
     return open({ peer, workspaceId: workspace.id }, split);
   }
-  const act = async (row, action2, title) => {
+  const act = async (row, action, title) => {
     const interaction = navigation.interaction;
     setStatus("");
     try {
-      if (action2 === "copy") {
+      if (action === "copy") {
         await navigator.clipboard.writeText(row.id);
         setStatus(text("\u5DF2\u590D\u5236 Session ID", "Session ID copied"));
         return;
       }
-      const result = await index.organize(row, action2, title);
+      const result = await index.organize(row, action, title);
       if (navigation.get() || index.get().devices?.instance !== snap.devices?.instance) return;
-      if (action2 === "archive") {
-        setStatus(/* @__PURE__ */ React8.createElement(React8.Fragment, null, text("\u5DF2\u5F52\u6863", "Archived"), " ", /* @__PURE__ */ React8.createElement("button", { type: "button", onClick: () => act(row, "restore") }, text("\u64A4\u9500", "Undo"))));
+      if (action === "archive") {
+        setStatus(/* @__PURE__ */ React10.createElement(React10.Fragment, null, text("\u5DF2\u5F52\u6863", "Archived"), " ", /* @__PURE__ */ React10.createElement("button", { type: "button", onClick: () => act(row, "restore") }, text("\u64A4\u9500", "Undo"))));
       }
-      if (action2 === "restore") setStatus(text("\u5DF2\u53D6\u6D88\u5F52\u6863", "Unarchived"));
-      if (action2 === "fork" && result.sessionId && interaction === navigation.interaction) {
+      if (action === "restore") setStatus(text("\u5DF2\u53D6\u6D88\u5F52\u6863", "Unarchived"));
+      if (action === "fork" && result.sessionId && interaction === navigation.interaction) {
         const clone = index.get().rows.find((r) => r.peer.id === row.peer.id && r.peer.instance === row.peer.instance && r.workspaceId === row.workspaceId && r.id === result.sessionId);
         if (clone) await open(clone);
         else setStatus(text("\u5DF2\u5206\u53C9\uFF0C\u8BF7\u5237\u65B0\u5217\u8868\u3002", "Fork created. Refresh the list."));
@@ -4203,8 +4798,10 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
   const rowButton = (row, flat) => {
     const title = row.title || text("\u672A\u547D\u540D\u4F1A\u8BDD", "Untitled");
     const peer = row.peer;
+    const checkbox = batch.entry(row, title, machine(peer));
+    if (checkbox) return checkbox;
     const selected = state.panes.some((p) => (state.inView ? state.visible.includes(p.key) : p.local && state.focused === p.key) && p.target === peer.id && p.instance === peer.instance && p.sessionId === row.id && p.workspaceId === row.workspaceId);
-    return /* @__PURE__ */ React8.createElement(SortableSession, { key: JSON.stringify([peer.id, peer.instance, row.workspaceId, row.id]), row, order, text }, /* @__PURE__ */ React8.createElement(
+    return /* @__PURE__ */ React10.createElement(SortableSession, { key: JSON.stringify([peer.id, peer.instance, row.workspaceId, row.id]), row, order, text }, /* @__PURE__ */ React10.createElement(
       SessionActions,
       {
         row,
@@ -4212,10 +4809,10 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
         act,
         split: state.inView && !row.archived ? () => open(row, true) : void 0
       },
-      /* @__PURE__ */ React8.createElement(SessionRow, { row, touch, color: colors.get(peer.id), title, name: machine(peer), flat, selected, open })
+      /* @__PURE__ */ React10.createElement(SessionRow, { row, touch, color: colors.get(peer.id), title, name: machine(peer), flat, selected, open })
     ));
   };
-  const more = (g) => g.next && /* @__PURE__ */ React8.createElement(
+  const more = (g) => g.next && /* @__PURE__ */ React10.createElement(
     "button",
     {
       key: g.peer.id,
@@ -4234,35 +4831,36 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
   const projects = active && mode === "workspaces" ? workspaceGroups(groups, rows, order).filter((group2) => filter !== "archived" || group2.rows.length) : [];
   const updates = (peer) => !peer.local && peer.online && renderUpdate?.(peer);
   const canPair = (peer) => !peer.local && peer.online && peer.pairing === true && peer.mutual !== true;
-  const connect = (peer) => canPair(peer) && /* @__PURE__ */ React8.createElement("button", { type: "button", className: "rmConnect", "data-rm-connect": peer.id, onClick: () => onOpen(peer.id, true) }, text("\u8FDE\u63A5", "Connect"));
+  const connect = (peer) => canPair(peer) && /* @__PURE__ */ React10.createElement("button", { type: "button", className: "rmConnect", "data-rm-connect": peer.id, onClick: () => onOpen(peer.id, true) }, text("\u8FDE\u63A5", "Connect"));
   const hint = text("\u5C1A\u672A\u8FDE\u63A5\uFF0C\u8BF7\u5728\u8BBE\u5907\u7BA1\u7406\u4E2D\u8F93\u5165\u8BBE\u5907\u7801\u3002", "Enter the device code under Device management to connect.");
-  const settings = text("\u8BBE\u5907\u7BA1\u7406", "Device management");
-  const action = /* @__PURE__ */ React8.createElement(
-    "button",
+  const tabs = !state.inView && (state.panes.some((p) => p.local && p.key === state.focused) || !state.focused && !!state.pinnedKeys?.length) && /* @__PURE__ */ React10.createElement(LocalTabs, { desk, state, text, colors, snap, onSettings: () => onOpen("", true) });
+  const header = () => /* @__PURE__ */ React10.createElement(
+    WorkspaceMenu,
     {
-      type: "button",
-      ref: button,
-      disabled: !!busy,
-      title: label,
-      "aria-label": label,
-      "aria-expanded": active,
-      "aria-pressed": active,
-      "data-dsh-device-icon": "",
-      onClick: toggle,
-      style: active ? { color: "var(--dsw-alias-brand-primary,#457edf)" } : void 0
-    },
-    /* @__PURE__ */ React8.createElement(Computer, null)
+      button,
+      area,
+      busy,
+      text,
+      mode: active ? mode : "native",
+      order: order?.mode || order,
+      filter,
+      group: choose,
+      sort: setOrder,
+      archive: setFilter,
+      batch: active ? batch.action() : null,
+      manage: () => onOpen("", true),
+      settingsIcon: /* @__PURE__ */ React10.createElement(SettingsIcon, null)
+    }
   );
-  const tabs = !state.inView && (state.panes.some((p) => p.local && p.key === state.focused) || !state.focused && !!state.pinnedKeys?.length) && /* @__PURE__ */ React8.createElement(LocalTabs, { desk, state, text, colors, snap, onSettings: () => onOpen("", true) });
-  if (!active) return /* @__PURE__ */ React8.createElement(React8.Fragment, null, action, tabs);
-  return /* @__PURE__ */ React8.createElement(React8.Fragment, null, action, tabs, (0, import_react_dom3.createPortal)(/* @__PURE__ */ React8.createElement("div", { "data-relay-index": mode }, /* @__PURE__ */ React8.createElement("style", null, css4), /* @__PURE__ */ React8.createElement("div", { className: "rmModes" }, /* @__PURE__ */ React8.createElement("div", { role: "group", "aria-label": label }, /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "flat", "aria-pressed": mode === "flat", onClick: () => choose("flat") }, text("\u5E73\u94FA", "Flat")), /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "workspaces", "aria-pressed": mode === "workspaces", onClick: () => choose("workspaces") }, text("\u6309\u5DE5\u4F5C\u533A", "By workspace")), /* @__PURE__ */ React8.createElement("button", { "data-rm-mode": "machines", "aria-pressed": mode === "machines", onClick: () => choose("machines") }, text("\u6309\u673A\u5668", "By device"))), /* @__PURE__ */ React8.createElement("button", { type: "button", className: "rmSettings", "data-rm-settings": "", title: settings, "aria-label": settings, onClick: () => onOpen("", true) }, /* @__PURE__ */ React8.createElement(SettingsIcon, null))), /* @__PURE__ */ React8.createElement("div", { className: "rmTools" }, /* @__PURE__ */ React8.createElement(SessionSort, { order, onChange: setOrder, text }), /* @__PURE__ */ React8.createElement(SessionFilter, { filter, onChange: setFilter, text })), status && /* @__PURE__ */ React8.createElement("div", { role: "alert" }, status), snap.error && /* @__PURE__ */ React8.createElement("button", { className: "rmMore", onClick: () => index.refresh() }, text("\u91CD\u65B0\u8FDE\u63A5", "Reconnect")), !groups.length && !snap.error && /* @__PURE__ */ React8.createElement("p", null, text("\u8BFB\u53D6\u4F1A\u8BDD\u2026", "Loading\u2026")), mode !== "machines" ? /* @__PURE__ */ React8.createElement(React8.Fragment, null, groups.map((g) => {
-    const action2 = !g.peer.maintenance && updates(g.peer), pair = connect(g.peer);
-    return action2 || pair ? /* @__PURE__ */ React8.createElement("div", { key: g.peer.id, className: "rmHeading" }, /* @__PURE__ */ React8.createElement("span", { style: { flex: 1 } }, machine(g.peer)), pair, action2) : null;
-  }), mode === "workspaces" ? /* @__PURE__ */ React8.createElement(React8.Fragment, null, projects.slice(0, limit).map((group2) => {
+  if (!active) return /* @__PURE__ */ React10.createElement(React10.Fragment, null, header(), tabs);
+  const list = /* @__PURE__ */ React10.createElement(React10.Fragment, null, snap.error && /* @__PURE__ */ React10.createElement("button", { className: "rmMore", onClick: () => index.refresh() }, text("\u91CD\u65B0\u8FDE\u63A5", "Reconnect")), !groups.length && !snap.error && /* @__PURE__ */ React10.createElement("p", null, text("\u8BFB\u53D6\u4F1A\u8BDD\u2026", "Loading\u2026")), mode !== "machines" ? /* @__PURE__ */ React10.createElement(React10.Fragment, null, groups.map((g) => {
+    const action = !g.peer.maintenance && updates(g.peer), pair = connect(g.peer);
+    return action || pair ? /* @__PURE__ */ React10.createElement("div", { key: g.peer.id, className: "rmHeading" }, /* @__PURE__ */ React10.createElement("span", { style: { flex: 1 } }, machine(g.peer)), pair, action) : null;
+  }), mode === "workspaces" ? /* @__PURE__ */ React10.createElement(React10.Fragment, null, projects.slice(0, limit).map((group2) => {
     const { key, peer, workspace, rows: rows2 } = group2;
     const expanded = folded[key] === void 0 ? rows2.length > 0 : !folded[key];
     const count = depth[key] || 6;
-    return /* @__PURE__ */ React8.createElement("section", { key, className: "rmWorkspace", "data-rm-workspace": workspace.id, "data-rm-host": peer.id }, /* @__PURE__ */ React8.createElement(
+    return /* @__PURE__ */ React10.createElement("section", { key, className: "rmWorkspace", "data-rm-workspace": workspace.id, "data-rm-host": peer.id }, /* @__PURE__ */ React10.createElement(
       WorkspaceHeading,
       {
         group: group2,
@@ -4276,13 +4874,13 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
           void open({ peer, workspaceId: workspace.id, workspaceName: workspace.name }, e?.altKey);
         }
       }
-    ), expanded && /* @__PURE__ */ React8.createElement("div", { className: "rmChildren" }, !rows2.length && /* @__PURE__ */ React8.createElement("p", null, group2.loading ? text("\u8BFB\u53D6\u4E2D\u2026", "Loading\u2026") : group2.hasMore ? text("\u53EF\u5728\u5217\u8868\u5E95\u90E8\u52A0\u8F7D\u66F4\u65E9\u7684\u4F1A\u8BDD", "Load older sessions below") : text("\u6682\u65E0\u4F1A\u8BDD", "No sessions")), rows2.slice(0, count).map((r) => rowButton(r, true)), rows2.length > count && /* @__PURE__ */ React8.createElement("button", { className: "rmMore", onClick: () => setDepth({ ...depth, [key]: count + 50 }) }, text("\u663E\u793A\u66F4\u591A", "Show more"))));
-  }), !projects.length && !snap.loading && /* @__PURE__ */ React8.createElement("p", null, text("\u6682\u65E0\u53EF\u89C1\u5DE5\u4F5C\u533A", "No workspaces available"))) : /* @__PURE__ */ React8.createElement(React8.Fragment, null, rows.slice(0, limit).map((r) => rowButton(r, true)), !rows.length && !snap.loading && /* @__PURE__ */ React8.createElement("p", null, text("\u6682\u65E0\u53EF\u89C1\u4F1A\u8BDD", "No sessions available"))), limit < (mode === "workspaces" ? projects : rows).length && /* @__PURE__ */ React8.createElement("button", { className: "rmMore", onClick: () => setLimit(limit + 80) }, text("\u663E\u793A\u66F4\u591A", "Show more")), (mode === "workspaces" || limit >= rows.length) && groups.map(more), groups.some((g) => g.error === "DENIED" && !g.peer.mutual) && /* @__PURE__ */ React8.createElement("p", null, hint)) : groups.map((g) => {
+    ), expanded && /* @__PURE__ */ React10.createElement("div", { className: "rmChildren" }, !rows2.length && /* @__PURE__ */ React10.createElement("p", null, group2.loading ? text("\u8BFB\u53D6\u4E2D\u2026", "Loading\u2026") : group2.hasMore ? text("\u53EF\u5728\u5217\u8868\u5E95\u90E8\u52A0\u8F7D\u66F4\u65E9\u7684\u4F1A\u8BDD", "Load older sessions below") : text("\u6682\u65E0\u4F1A\u8BDD", "No sessions")), rows2.slice(0, count).map((r) => rowButton(r, true)), rows2.length > count && /* @__PURE__ */ React10.createElement("button", { className: "rmMore", onClick: () => setDepth({ ...depth, [key]: count + 50 }) }, text("\u663E\u793A\u66F4\u591A", "Show more"))));
+  }), !projects.length && !snap.loading && /* @__PURE__ */ React10.createElement("p", null, text("\u6682\u65E0\u53EF\u89C1\u5DE5\u4F5C\u533A", "No workspaces available"))) : /* @__PURE__ */ React10.createElement(React10.Fragment, null, rows.slice(0, limit).map((r) => rowButton(r, true)), !rows.length && !snap.loading && /* @__PURE__ */ React10.createElement("p", null, text("\u6682\u65E0\u53EF\u89C1\u4F1A\u8BDD", "No sessions available"))), limit < (mode === "workspaces" ? projects : rows).length && /* @__PURE__ */ React10.createElement("button", { className: "rmMore", onClick: () => setLimit(limit + 80) }, text("\u663E\u793A\u66F4\u591A", "Show more")), (mode === "workspaces" || limit >= rows.length) && groups.map(more), groups.some((g) => g.error === "DENIED" && !g.peer.mutual) && /* @__PURE__ */ React10.createElement("p", null, hint)) : groups.map((g) => {
     const peer = g.peer, name2 = machine(peer), msg = info(g);
     const expanded = folded[peer.id] === void 0 ? !msg : !folded[peer.id];
     const count = depth[peer.id] || 6;
     const ready = peer.online && peer.capable && !canPair(peer) && !g.error;
-    return /* @__PURE__ */ React8.createElement("section", { className: "rmMachine", key: peer.id, "data-rm-host": peer.id }, /* @__PURE__ */ React8.createElement("div", { className: "rmHeading" }, /* @__PURE__ */ React8.createElement(
+    return /* @__PURE__ */ React10.createElement("section", { className: "rmMachine", key: peer.id, "data-rm-host": peer.id }, /* @__PURE__ */ React10.createElement("div", { className: "rmHeading" }, /* @__PURE__ */ React10.createElement(
       "button",
       {
         className: "rmFold",
@@ -4291,11 +4889,11 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
         "aria-expanded": expanded,
         onClick: () => fold({ ...folded, [peer.id]: expanded })
       },
-      /* @__PURE__ */ React8.createElement("i", null),
-      /* @__PURE__ */ React8.createElement("span", { className: "rmGlyph", style: colors.get(peer.id) }, /* @__PURE__ */ React8.createElement(Computer, { size: 14 })),
-      /* @__PURE__ */ React8.createElement("span", null, name2),
-      msg ? !canPair(peer) && (peer.capable || !peer.online || !renderUpdate) && msg.trim() && /* @__PURE__ */ React8.createElement("small", null, msg) : /* @__PURE__ */ React8.createElement("small", null, peer.local ? text("\u672C\u673A", "Local") : "")
-    ), connect(peer), updates(peer), (peer.local ? !!onLocalSettings : ready && peer.native && peer.mutual && peer.instance && snap.devices) && /* @__PURE__ */ React8.createElement(
+      /* @__PURE__ */ React10.createElement("i", null),
+      /* @__PURE__ */ React10.createElement("span", { className: "rmGlyph", style: colors.get(peer.id) }, /* @__PURE__ */ React10.createElement(Computer, { size: 14 })),
+      /* @__PURE__ */ React10.createElement("span", null, name2),
+      msg ? !canPair(peer) && (peer.capable || !peer.online || !renderUpdate) && msg.trim() && /* @__PURE__ */ React10.createElement("small", null, msg) : /* @__PURE__ */ React10.createElement("small", null, peer.local ? text("\u672C\u673A", "Local") : "")
+    ), connect(peer), updates(peer), (peer.local ? !!onLocalSettings : ready && peer.native && peer.mutual && peer.instance && snap.devices) && /* @__PURE__ */ React10.createElement(
       "button",
       {
         type: "button",
@@ -4305,8 +4903,8 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
         "aria-label": text("DSH \u8BBE\u7F6E \xB7 ", "DSH settings \xB7 ") + name2,
         onClick: () => openSettings(peer)
       },
-      /* @__PURE__ */ React8.createElement(SettingsIcon, null)
-    ), ready && g.workspaces?.length > 0 && /* @__PURE__ */ React8.createElement(
+      /* @__PURE__ */ React10.createElement(SettingsIcon, null)
+    ), ready && g.workspaces?.length > 0 && /* @__PURE__ */ React10.createElement(
       "button",
       {
         type: "button",
@@ -4317,8 +4915,9 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
         onClick: (e) => void newOnMachine(g, e?.altKey)
       },
       "\uFF0B"
-    )), expanded && /* @__PURE__ */ React8.createElement("div", { className: "rmChildren" }, msg && /* @__PURE__ */ React8.createElement("p", null, g.error === "DENIED" && !g.peer.mutual ? hint : msg), g.error && peer.online && peer.capable && /* @__PURE__ */ React8.createElement("button", { className: "rmMore", onClick: () => index.refresh() }, text("\u91CD\u65B0\u68C0\u67E5", "Check again")), ready && !g.rows?.length && /* @__PURE__ */ React8.createElement("p", null, g.loading ? text("\u8BFB\u53D6\u4E2D\u2026", "Loading\u2026") : text("\u6682\u65E0\u4F1A\u8BDD", "No sessions")), ready && sortRows(g.rows || [], order).slice(0, count).map((r) => rowButton(r, false)), ready && (g.rows.length > count ? /* @__PURE__ */ React8.createElement("button", { className: "rmMore", onClick: () => setDepth({ ...depth, [peer.id]: count + 50 }) }, text("\u663E\u793A\u66F4\u591A", "Show more")) : more(g))));
-  })), area));
+    )), expanded && /* @__PURE__ */ React10.createElement("div", { className: "rmChildren" }, msg && /* @__PURE__ */ React10.createElement("p", null, g.error === "DENIED" && !g.peer.mutual ? hint : msg), g.error && peer.online && peer.capable && /* @__PURE__ */ React10.createElement("button", { className: "rmMore", onClick: () => index.refresh() }, text("\u91CD\u65B0\u68C0\u67E5", "Check again")), ready && !g.rows?.length && /* @__PURE__ */ React10.createElement("p", null, g.loading ? text("\u8BFB\u53D6\u4E2D\u2026", "Loading\u2026") : text("\u6682\u65E0\u4F1A\u8BDD", "No sessions")), ready && sortRows(g.rows || [], order).slice(0, count).map((r) => rowButton(r, false)), ready && (g.rows.length > count ? /* @__PURE__ */ React10.createElement("button", { className: "rmMore", onClick: () => setDepth({ ...depth, [peer.id]: count + 50 }) }, text("\u663E\u793A\u66F4\u591A", "Show more")) : more(g))));
+  }));
+  return /* @__PURE__ */ React10.createElement(React10.Fragment, null, header(), tabs, (0, import_react_dom3.createPortal)(/* @__PURE__ */ React10.createElement("div", { "data-relay-index": mode }, /* @__PURE__ */ React10.createElement("style", null, css4), batch.toolbar(), status && /* @__PURE__ */ React10.createElement("div", { role: "alert" }, status), list), area));
 }
 var css4 = pickerCss + `
 /* Search temporarily restores native results. No host nodes are moved. */
@@ -4329,6 +4928,21 @@ var css4 = pickerCss + `
 [data-relay-index] button{background:transparent;color:inherit;border:none;cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap;min-height:29px;font:inherit;text-align:left;padding:4px 7px;border-radius:7px}
 [data-relay-index] button:hover{background:var(--hover)}
 [data-relay-index] button:disabled{opacity:.5;cursor:default}
+[data-relay-index] .rmBatch{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px;padding:2px 4px;color:var(--accent)}
+[data-relay-index] .rmBatch[data-selecting]{position:sticky;top:0;z-index:3;background:var(--dsw-alias-bg-layer-1,Canvas)}
+[data-relay-index]:has(.rmCheck){position:relative}
+[data-relay-index] .rmCheck{user-select:none;-webkit-user-select:none}
+[data-relay-index] .rmCheck:has(input:checked){background:color-mix(in srgb,var(--accent) 10%,transparent)}
+[data-relay-index] .rmMarquee{position:absolute;left:2px;right:2px;pointer-events:none;border:1px solid var(--accent);border-radius:7px;z-index:2}
+[data-relay-index] .rmDragHint{width:100%;font-size:11px;color:var(--muted);padding:2px 7px}
+@media(pointer:coarse){[data-relay-index] .rmDragHint{display:none}}
+[data-relay-index] .rmCheck .rmTitle{flex:1;white-space:nowrap}
+@media(pointer:coarse){[data-relay-index] label.rmCheck{min-height:44px}}
+[data-relay-index] .rmCheck{display:flex;align-items:center;gap:6px;min-height:34px;padding:4px 7px;cursor:pointer;border-radius:7px}
+[data-relay-index] .rmCheck:hover{background:var(--hover)}
+[data-relay-index] .rmCheck input{flex:none;accent-color:var(--accent)}
+[data-relay-index] .rmCheck:has(input:disabled){opacity:.55;cursor:default}
+[data-relay-index] .rmCheck small{max-width:35%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted)}
 [data-relay-index] .rmEntry{position:relative;display:flex;align-items:center;flex:1;min-width:0}
 [data-relay-index] .rmEntry>.rmRow{width:0;flex:1}
 [data-relay-index] .rmInline{display:none;flex-shrink:0}
@@ -4356,13 +4970,7 @@ body[data-ds-dark-theme] [data-relay-index] .rmUnread{background:#80b8ff}
  [data-relay-index] .rmInline button:not([data-rm-action=menu]){display:none}
  [data-relay-index] .rmInline button,[data-rm-options] button{min-height:44px;min-width:40px}
 }
-[data-relay-index] :is(.rmModes,.rmTools,.rmHeading),[data-relay-index] .rmModes>div{display:flex;align-items:center;gap:3px}
-[data-relay-index] :is(.rmModes,.rmTools){justify-content:space-between;padding:0 3px 5px 5px}
-[data-relay-index] .rmModes>div{background:var(--hover);padding:2px;border-radius:8px;flex:1}
-[data-relay-index] .rmModes button{color:var(--muted);font-size:12px;min-height:24px;padding:2px 5px;justify-content:center;text-align:center}
-[data-relay-index] .rmModes button[data-rm-mode]{flex:1 1 0;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
-[data-relay-index] .rmModes .rmSettings{flex:none}
-[data-relay-index] .rmModes button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 1px 3px #0001;color:var(--ink)}
+[data-relay-index] .rmHeading{display:flex;align-items:center;gap:3px}
 [data-relay-index] .rmHeading{margin-top:1px}
 [data-relay-index] .rmHeading button,[data-relay-index] button.rmRow{min-height:32px}
 [data-relay-index] .rmFold{flex:1;font-weight:500}
@@ -4389,227 +4997,20 @@ body[data-ds-dark-theme] [data-relay-index] :is(.rmDevice,.rmGlyph)>svg{color:va
 [data-relay-index] button.rmDevice svg{width:18px;height:18px}
 [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings,button.rmPlus){flex:0 0 28px;height:32px;padding:0;justify-content:center}
 [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings) svg{width:15px;height:15px}
-[data-relay-index] select{background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;font:inherit;border:1px solid var(--dsw-alias-border-l2,#aaa);border-radius:6px;padding:4px;width:100%}
 @media(pointer:coarse){
  [data-relay-index]{font-size:14px;padding-bottom:env(safe-area-inset-bottom,0px)}
- [data-relay-index] button,[data-relay-index] button.rmRow,[data-relay-index] .rmModes button,[data-relay-index] .rmHeading button{min-height:44px;touch-action:manipulation}
+ [data-relay-index] button,[data-relay-index] button.rmRow,[data-relay-index] .rmHeading button{min-height:44px;touch-action:manipulation}
  [data-relay-index] button[data-rm-move]{min-width:32px}
- [data-relay-index] :is(.rmModes,.rmTools){gap:2px;padding:0 0 5px;flex-wrap:wrap}
- [data-relay-index] .rmModes button{font-size:13px;padding:4px;min-width:44px;justify-content:center}
- [data-relay-index] .rmModes button[data-rm-mode],[data-relay-index] .rmTools select{padding-inline:1px}
- [data-relay-index] .rmModes>div{padding:0}
  [data-relay-index] .rmHeading{gap:0}
  [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings,button.rmPlus){flex-basis:44px;height:44px}
  [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings) svg{width:18px;height:18px}
  [data-relay-index] .rmHeading :is(.rmPlus,.rmAsk){min-width:44px;justify-content:center}
- [data-relay-index] select{font-size:16px;min-height:44px}
  [data-relay-index] .rmFold{padding-inline:4px}
  [data-relay-index] .rmFold>span:last-of-type{white-space:normal;overflow-wrap:anywhere}
 }
-[data-relay-index] .rmTools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 [data-rm-tooltip]{position:fixed;z-index:1601;pointer-events:none;box-sizing:border-box;width:max-content;max-width:min(320px,100vw - 16px);overflow-wrap:anywhere;padding:3px 8px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-tooltip-bg,#26292d);color:var(--dsw-alias-tooltip-label,#fff);font-size:13px;line-height:20px}
 [data-relay-index] p,[data-relay-index] .rmMore,[data-relay-index] [role=alert]{font:inherit;font-size:12px;color:var(--muted);padding:4px 8px;margin:0}
 `;
-
-// client/machine-index.js
-var PARALLEL = 4;
-var MAX_PAGES = 10;
-var MAX_ROWS = 2e3;
-var latest = (a, b) => b.updatedAt - a.updatedAt;
-var empty = () => ({ devices: null, groups: [], rows: [], loading: false, error: null });
-var group = (peer, error = null) => ({ peer, workspaces: [], rows: [], next: null, loading: !error, error });
-var failure2 = (e) => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : "UNAVAILABLE";
-function createMachineIndex(call) {
-  const registry = createRegistryFilter();
-  let filter = "active", state = { ...empty(), filter }, epoch = 0, discovering = false;
-  const pending = /* @__PURE__ */ new Set();
-  const sources = /* @__PURE__ */ new WeakMap(), undoable = /* @__PURE__ */ new WeakSet();
-  const listeners = /* @__PURE__ */ new Set();
-  const cursors = /* @__PURE__ */ new Map();
-  function publish(snapshot) {
-    state = { ...snapshot, filter };
-    for (const listener of listeners) listener();
-  }
-  function update(devices, groups) {
-    publish({
-      devices,
-      groups,
-      rows: groups.flatMap((g) => g.rows).sort(latest),
-      loading: groups.some((g) => g.loading),
-      error: null
-    });
-  }
-  function replace(item) {
-    update(state.devices, state.groups.map((g) => g.peer.id === item.peer.id ? item : g));
-  }
-  async function load(ticket, item, append) {
-    const { peer } = item;
-    const current = () => ticket === epoch && state.devices?.peers.includes(peer);
-    if (!current()) return;
-    const route2 = { target: peer.id, instance: peer.instance };
-    const local = peer.id === state.devices.self;
-    try {
-      const catalog = append ? item : local ? state.devices : await call({ op: "catalog", ...route2 });
-      if (!current()) return;
-      const { workspaces } = catalog;
-      const all = !local && catalog.all === true;
-      if (!local && !all && (workspaces.length !== 1 || !workspaces[0].id)) {
-        cursors.delete(peer.id);
-        replace(group(peer, "DENIED"));
-        return;
-      }
-      const names2 = new Map(workspaces.filter((w) => w?.id).map((w) => [w.id, w.name || w.id]));
-      if (all && !names2.size) {
-        cursors.delete(peer.id);
-        replace({ ...group(peer), all, loading: false });
-        return;
-      }
-      const request = local ? { op: "localList" } : all ? { op: "list", all: true } : { op: "list", workspaceId: workspaces[0].id };
-      if (filter !== "active" && (local || peer.native)) request.filter = filter;
-      const seen = new Set(append ? cursors.get(peer.id) : []);
-      const rows = new Map(append ? item.rows.map((r) => [r.id, r]) : []);
-      let next = append ? item.next : null;
-      const depth = Math.min(MAX_ROWS, item.rows.length);
-      do {
-        if (next) seen.add(next);
-        const result = await call({ ...route2, ...request, page: true, ...next ? { after: next } : {} });
-        if (!current()) return;
-        const page = Array.isArray(result) ? { items: result } : result;
-        for (const entry of page.items) {
-          const { id, workspaceId, title, updatedAt } = entry;
-          if (!id || rows.has(id) || !names2.has(workspaceId)) continue;
-          if (filter === "archived" && !entry.archived || filter === "active" && entry.archived) continue;
-          const row = { id, workspaceId, title, updatedAt, peer, workspaceName: names2.get(workspaceId) };
-          if (entry.manageable && (local || peer.native)) Object.assign(row, {
-            manageable: true,
-            archived: !!entry.archived,
-            pinned: !!entry.pinned,
-            pinRank: entry.pinRank,
-            unread: entry.unread,
-            completedTurn: entry.completedTurn
-          });
-          sources.set(row, state.devices.instance);
-          rows.set(id, row);
-          if (rows.size >= MAX_ROWS) break;
-        }
-        next = typeof page.next === "string" && page.next && !seen.has(page.next) && seen.size + 1 < MAX_PAGES && rows.size < MAX_ROWS ? page.next : null;
-      } while (!append && next && rows.size < depth);
-      cursors.set(peer.id, seen);
-      replace({ peer, workspaces, ...all ? { all } : {}, rows: [...rows.values()].sort(latest), next, loading: false, error: null });
-    } catch (e) {
-      if (!current()) return;
-      cursors.delete(peer.id);
-      replace(group(peer, failure2(e)));
-    }
-  }
-  async function refresh() {
-    const ticket = ++epoch;
-    discovering = true;
-    publish({ ...state, loading: true, error: null });
-    try {
-      const filterDevices = registry.begin();
-      const devices = filterDevices(await call({ op: "devices" }));
-      if (ticket !== epoch) return;
-      discovering = false;
-      cursors.clear();
-      const sameSource = devices.self === state.devices?.self && devices.instance === state.devices?.instance;
-      const old = new Map(sameSource ? state.groups.map((g) => [g.peer.id, g]) : []);
-      const groups = devices.peers.map((peer) => {
-        if (!peer.online) return group(peer, "OFFLINE");
-        if (!peer.capable || !peer.instance) return group(peer, "UNAVAILABLE");
-        if (!peer.local && peer.mutual === false) return group(peer, "DENIED");
-        const previous = old.get(peer.id);
-        return previous && previous.peer.instance === peer.instance ? { ...previous, peer, error: null, loading: true } : group(peer);
-      });
-      update(devices, groups);
-      const pending2 = groups.filter((g) => g.loading);
-      async function worker() {
-        while (ticket === epoch && pending2.length) await load(ticket, pending2.shift(), false);
-      }
-      await Promise.all(Array.from({ length: Math.min(PARALLEL, pending2.length) }, worker));
-    } catch (e) {
-      if (ticket !== epoch) return;
-      discovering = false;
-      cursors.clear();
-      publish({ ...empty(), error: failure2(e) });
-    }
-  }
-  async function more(id) {
-    const item = state.groups.find((g) => g.peer.id === id);
-    if (discovering || !item?.next || item.loading) return;
-    const ticket = epoch;
-    replace({ ...item, loading: true });
-    await load(ticket, item, true);
-  }
-  function prune(snapshot) {
-    const ids = registry.observe(snapshot);
-    if (!ids || state.devices?.self !== snapshot.self) return;
-    const peers = state.devices.peers.filter((p) => ids.has(p.id));
-    if (peers.length === state.devices.peers.length) return;
-    const groups = state.groups.filter((g) => ids.has(g.peer.id));
-    for (const id of cursors.keys()) if (!ids.has(id)) cursors.delete(id);
-    update({ ...state.devices, peers }, groups);
-  }
-  function clear() {
-    epoch++;
-    discovering = false;
-    cursors.clear();
-    publish(empty());
-  }
-  async function setFilter(value) {
-    if (!["active", "all", "archived"].includes(value) || filter === value) return;
-    filter = value;
-    clear();
-    await refresh();
-  }
-  async function organize(row, action, title) {
-    const current = state.rows.find((r) => r.peer.id === row.peer.id && r.peer.instance === row.peer.instance && r.workspaceId === row.workspaceId && r.id === row.id);
-    const undo = action === "restore" && undoable.has(row) && (!current || current.manageable && current.archived) && state.groups.some((g) => g.peer.id === row.peer.id && g.peer.instance === row.peer.instance && !g.error);
-    if (!sources.has(row) || sources.get(row) !== state.devices?.instance || !undo && (!current?.manageable || current.archived !== row.archived || current.pinned !== row.pinned)) {
-      throw Object.assign(new Error("OFFLINE"), { code: "OFFLINE" });
-    }
-    const key = JSON.stringify([row.peer.id, row.peer.instance, row.id]);
-    if (pending.has(key)) throw Object.assign(new Error("BUSY"), { code: "BUSY" });
-    pending.add(key);
-    try {
-      const requestId2 = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join("");
-      const result = await call({
-        op: "organize",
-        requestId: requestId2,
-        action,
-        target: row.peer.id,
-        instance: row.peer.instance,
-        workspaceId: row.workspaceId,
-        sessionId: row.id,
-        ...action === "rename" ? { title } : {},
-        ...action === "read" ? { throughTurn: row.completedTurn } : {}
-      });
-      if (result?.ok !== true) throw new Error("HOST_ERROR");
-      if (action === "archive") undoable.add(row);
-      if (action === "restore") undoable.delete(row);
-      if (state.devices?.instance === sources.get(row)) {
-        if (action === "fork" && result.sessionId && row.archived && filter === "archived") await setFilter("all");
-        else await refresh();
-      }
-      return result;
-    } finally {
-      pending.delete(key);
-    }
-  }
-  return {
-    get: () => state,
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
-    refresh,
-    more,
-    clear,
-    prune,
-    setFilter,
-    organize
-  };
-}
 
 // client/settings.jsx
 var name = "dsh-session-hopper";

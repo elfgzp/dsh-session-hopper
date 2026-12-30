@@ -1,9 +1,11 @@
 import * as React from 'react';
 import {createPortal} from 'react-dom';
 import {deviceColors} from './device-colors.js';
+import {useBatchArchive} from './batch-archive.jsx';
 import {workspaceGroups} from './workspace-groups.js';
-import {sortRows} from './session-order.js';
-import {SessionFilter, SessionSort, SortableSession, useNativeViewOptions, useSessionSort} from './session-sort.jsx';
+import {nativeArchiveFilter, sortRows} from './session-order.js';
+import {SortableSession, useSessionSort} from './session-sort.jsx';
+import {WorkspaceMenu} from './workspace-menu.jsx';
 import {SessionActions} from './session-actions.jsx';
 import {ChatTabs,Computer,deskCss,pickerCss} from './session-desk.jsx';
 import {bookmarkKey, capture, loadPins, savePins, loadPosition, resolvePosition, savePosition, pruneBookmarks} from './session-bookmarks.js';
@@ -12,9 +14,9 @@ const preference = 'dsh-relay.session-list.mode';
 function preferredMode(scope) {
   try {
     const mode = window.localStorage.getItem(scope ? scope+'.mode' : preference);
-    if (mode === 'flat' || mode === 'machines' || mode === 'workspaces') return mode;
+    if (mode === 'flat' || mode === 'machines' || mode === 'workspaces' || mode === 'native') return mode;
   } catch { /* Storage may be disabled. */ }
-  return 'native';
+  return 'machines';
 }
 function rememberMode(scope, mode) {
   try { window.localStorage.setItem(scope ? scope+'.mode' : preference,mode); }
@@ -225,7 +227,6 @@ function SettingsIcon(){
 
 export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLocalSettings,self,relayOrigin,registry,renderUpdate,navigation:clientNavigation}) {
   const text = t?.('localeTag') === 'en' ? (_, en) => en : zh => zh;
-  const label = text('会话展示方式','Session list view');
   const button = React.useRef(null);
   const [area, setArea] = React.useState(null);
   const scope = bookmarkKey(relayOrigin,self);
@@ -244,8 +245,8 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   const active = !!area && mode !== 'native';
   const [order,setOrder] = useSessionSort(scope,area,active,snap.rows);
   const filter=snap.filter || 'active';
+  const batch=useBatchArchive(index,JSON.stringify([scope,snap.devices?.instance,mode,filter]),text,setStatus);
   const setFilter=value=>index.setFilter(value);
-  useNativeViewOptions(active,group=>choose(group==='workspace-tree'?'native':group==='workspace'?'workspaces':'flat'),setOrder,setFilter);
   React.useEffect(()=>{
     const header = button.current?.closest('[data-sidebar-workspace-header]');
     const region = header?.parentElement?.querySelector(':scope > [data-sidebar-list-area]');
@@ -396,10 +397,16 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   const openIds = state.panes.map(p=>p.sessionId || '').join('/');
   React.useEffect(()=>{
     if (!active) return;
-    let stopped = false, timer;
+    let stopped = false, timer, first = true;
     const refresh = async () => {
       clearTimeout(timer);
-      if (!document.hidden) await index.refresh();
+      if (!document.hidden) {
+        // Changing the initial filter already refreshes the index.
+        const saved = first && nativeArchiveFilter();
+        first = false;
+        if (saved && saved !== index.get().filter) await index.setFilter(saved);
+        else await index.refresh();
+      }
       if (!stopped) timer = setTimeout(refresh, 9000);
     };
     void refresh();
@@ -410,7 +417,7 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
       document.removeEventListener('visibilitychange',refresh);
       index.clear();
     };
-  },[active,index,self]);
+  },[active,index,self,scope]);
   React.useEffect(()=>{
     if (!active || !openIds) return;
     const timer = setTimeout(()=>index.refresh(),600);
@@ -426,10 +433,6 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
     if (area) area.scrollTop=0;
     rememberMode(scope,value);
   }
-  const toggle = () => {
-    if (!area) return onOpen();
-    choose(active ? 'native' : 'machines');
-  };
   const alert = text('会话暂不可用，请刷新列表。','Session unavailable. Refresh the list.');
   const open = async (row,split=false) => {
     navigation.cancelled = true;
@@ -515,6 +518,8 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   const rowButton = (row, flat) => {
     const title = row.title || text('未命名会话','Untitled');
     const peer = row.peer;
+    const checkbox=batch.entry(row,title,machine(peer));
+    if(checkbox) return checkbox;
     const selected = state.panes.some(p => (state.inView ? state.visible.includes(p.key) : p.local && state.focused===p.key) &&
       p.target===peer.id && p.instance===peer.instance && p.sessionId===row.id && p.workspaceId===row.workspaceId);
     return <SortableSession key={JSON.stringify([peer.id,peer.instance,row.workspaceId,row.id])} row={row} order={order} text={text}>
@@ -539,32 +544,16 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
     <button type="button" className="rmConnect" data-rm-connect={peer.id} onClick={()=>onOpen(peer.id,true)}>
       {text('连接','Connect')}</button>;
   const hint = text('尚未连接，请在设备管理中输入设备码。','Enter the device code under Device management to connect.');
-  const settings = text('设备管理','Device management');
-  const action = <button type="button" ref={button} disabled={!!busy} title={label} aria-label={label}
-    aria-expanded={active} aria-pressed={active} data-dsh-device-icon="" onClick={toggle}
-    style={active?{color:'var(--dsw-alias-brand-primary,#457edf)'}:undefined}><Computer/></button>;
   const tabs=!state.inView && (state.panes.some(p=>p.local && p.key===state.focused) ||
     (!state.focused && !!state.pinnedKeys?.length)) &&
     <LocalTabs desk={desk} state={state} text={text} colors={colors} snap={snap} onSettings={()=>onOpen('',true)}/>;
-  if (!active) return <>{action}{tabs}</>;
-  return <>{action}{tabs}
-    {createPortal(<div data-relay-index={mode}>
-    <style>{css}</style>
-    <div className="rmModes">
-      <div role="group" aria-label={label}>
-        <button data-rm-mode="flat" aria-pressed={mode==='flat'} onClick={()=>choose('flat')}>{text('平铺','Flat')}</button>
-        <button data-rm-mode="workspaces" aria-pressed={mode==='workspaces'} onClick={()=>choose('workspaces')}>{text('按工作区','By workspace')}</button>
-        <button data-rm-mode="machines" aria-pressed={mode==='machines'} onClick={()=>choose('machines')}>{text('按机器','By device')}</button>
-      </div>
-      <button type="button" className="rmSettings" data-rm-settings="" title={settings} aria-label={settings} onClick={()=>onOpen('',true)}>
-        <SettingsIcon/>
-      </button>
-    </div>
-    <div className="rmTools">
-      <SessionSort order={order} onChange={setOrder} text={text}/>
-      <SessionFilter filter={filter} onChange={setFilter} text={text}/>
-    </div>
-    {status && <div role="alert">{status}</div>}
+  // Collect visible rows before evaluating the batch action.
+  const header = () => <WorkspaceMenu button={button} area={area} busy={busy} text={text}
+    mode={active ? mode : 'native'} order={order?.mode || order} filter={filter}
+    group={choose} sort={setOrder} archive={setFilter}
+    batch={active ? batch.action() : null} manage={()=>onOpen('',true)} settingsIcon={<SettingsIcon/>}/>;
+  if (!active) return <>{header()}{tabs}</>;
+  const list=<>
     {snap.error && <button className="rmMore" onClick={()=>index.refresh()}>{text('重新连接','Reconnect')}</button>}
     {!groups.length && !snap.error && <p>{text('读取会话…','Loading…')}</p>}
     {mode!=='machines' ? <>
@@ -631,6 +620,13 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
         </div>}
       </section>;
     })}
+  </>;
+  return <>{header()}{tabs}
+    {createPortal(<div data-relay-index={mode}>
+    <style>{css}</style>
+    {batch.toolbar()}
+    {status && <div role="alert">{status}</div>}
+    {list}
   </div>,area)}</>;
 }
 
@@ -643,6 +639,21 @@ const css=pickerCss+`
 [data-relay-index] button{background:transparent;color:inherit;border:none;cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap;min-height:29px;font:inherit;text-align:left;padding:4px 7px;border-radius:7px}
 [data-relay-index] button:hover{background:var(--hover)}
 [data-relay-index] button:disabled{opacity:.5;cursor:default}
+[data-relay-index] .rmBatch{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px;padding:2px 4px;color:var(--accent)}
+[data-relay-index] .rmBatch[data-selecting]{position:sticky;top:0;z-index:3;background:var(--dsw-alias-bg-layer-1,Canvas)}
+[data-relay-index]:has(.rmCheck){position:relative}
+[data-relay-index] .rmCheck{user-select:none;-webkit-user-select:none}
+[data-relay-index] .rmCheck:has(input:checked){background:color-mix(in srgb,var(--accent) 10%,transparent)}
+[data-relay-index] .rmMarquee{position:absolute;left:2px;right:2px;pointer-events:none;border:1px solid var(--accent);border-radius:7px;z-index:2}
+[data-relay-index] .rmDragHint{width:100%;font-size:11px;color:var(--muted);padding:2px 7px}
+@media(pointer:coarse){[data-relay-index] .rmDragHint{display:none}}
+[data-relay-index] .rmCheck .rmTitle{flex:1;white-space:nowrap}
+@media(pointer:coarse){[data-relay-index] label.rmCheck{min-height:44px}}
+[data-relay-index] .rmCheck{display:flex;align-items:center;gap:6px;min-height:34px;padding:4px 7px;cursor:pointer;border-radius:7px}
+[data-relay-index] .rmCheck:hover{background:var(--hover)}
+[data-relay-index] .rmCheck input{flex:none;accent-color:var(--accent)}
+[data-relay-index] .rmCheck:has(input:disabled){opacity:.55;cursor:default}
+[data-relay-index] .rmCheck small{max-width:35%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted)}
 [data-relay-index] .rmEntry{position:relative;display:flex;align-items:center;flex:1;min-width:0}
 [data-relay-index] .rmEntry>.rmRow{width:0;flex:1}
 [data-relay-index] .rmInline{display:none;flex-shrink:0}
@@ -670,13 +681,7 @@ body[data-ds-dark-theme] [data-relay-index] .rmUnread{background:#80b8ff}
  [data-relay-index] .rmInline button:not([data-rm-action=menu]){display:none}
  [data-relay-index] .rmInline button,[data-rm-options] button{min-height:44px;min-width:40px}
 }
-[data-relay-index] :is(.rmModes,.rmTools,.rmHeading),[data-relay-index] .rmModes>div{display:flex;align-items:center;gap:3px}
-[data-relay-index] :is(.rmModes,.rmTools){justify-content:space-between;padding:0 3px 5px 5px}
-[data-relay-index] .rmModes>div{background:var(--hover);padding:2px;border-radius:8px;flex:1}
-[data-relay-index] .rmModes button{color:var(--muted);font-size:12px;min-height:24px;padding:2px 5px;justify-content:center;text-align:center}
-[data-relay-index] .rmModes button[data-rm-mode]{flex:1 1 0;white-space:normal;overflow-wrap:anywhere;line-height:1.25}
-[data-relay-index] .rmModes .rmSettings{flex:none}
-[data-relay-index] .rmModes button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 1px 3px #0001;color:var(--ink)}
+[data-relay-index] .rmHeading{display:flex;align-items:center;gap:3px}
 [data-relay-index] .rmHeading{margin-top:1px}
 [data-relay-index] .rmHeading button,[data-relay-index] button.rmRow{min-height:32px}
 [data-relay-index] .rmFold{flex:1;font-weight:500}
@@ -703,24 +708,17 @@ body[data-ds-dark-theme] [data-relay-index] :is(.rmDevice,.rmGlyph)>svg{color:va
 [data-relay-index] button.rmDevice svg{width:18px;height:18px}
 [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings,button.rmPlus){flex:0 0 28px;height:32px;padding:0;justify-content:center}
 [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings) svg{width:15px;height:15px}
-[data-relay-index] select{background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;font:inherit;border:1px solid var(--dsw-alias-border-l2,#aaa);border-radius:6px;padding:4px;width:100%}
 @media(pointer:coarse){
  [data-relay-index]{font-size:14px;padding-bottom:env(safe-area-inset-bottom,0px)}
- [data-relay-index] button,[data-relay-index] button.rmRow,[data-relay-index] .rmModes button,[data-relay-index] .rmHeading button{min-height:44px;touch-action:manipulation}
+ [data-relay-index] button,[data-relay-index] button.rmRow,[data-relay-index] .rmHeading button{min-height:44px;touch-action:manipulation}
  [data-relay-index] button[data-rm-move]{min-width:32px}
- [data-relay-index] :is(.rmModes,.rmTools){gap:2px;padding:0 0 5px;flex-wrap:wrap}
- [data-relay-index] .rmModes button{font-size:13px;padding:4px;min-width:44px;justify-content:center}
- [data-relay-index] .rmModes button[data-rm-mode],[data-relay-index] .rmTools select{padding-inline:1px}
- [data-relay-index] .rmModes>div{padding:0}
  [data-relay-index] .rmHeading{gap:0}
  [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings,button.rmPlus){flex-basis:44px;height:44px}
  [data-relay-index] .rmHeading :is(button.rmDevice,button.rmDeviceSettings) svg{width:18px;height:18px}
  [data-relay-index] .rmHeading :is(.rmPlus,.rmAsk){min-width:44px;justify-content:center}
- [data-relay-index] select{font-size:16px;min-height:44px}
  [data-relay-index] .rmFold{padding-inline:4px}
  [data-relay-index] .rmFold>span:last-of-type{white-space:normal;overflow-wrap:anywhere}
 }
-[data-relay-index] .rmTools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 [data-rm-tooltip]{position:fixed;z-index:1601;pointer-events:none;box-sizing:border-box;width:max-content;max-width:min(320px,100vw - 16px);overflow-wrap:anywhere;padding:3px 8px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-tooltip-bg,#26292d);color:var(--dsw-alias-tooltip-label,#fff);font-size:13px;line-height:20px}
 [data-relay-index] p,[data-relay-index] .rmMore,[data-relay-index] [role=alert]{font:inherit;font-size:12px;color:var(--muted);padding:4px 8px;margin:0}
 `;

@@ -31,8 +31,10 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 ## Pair two computers
 
 1. Install the plugin on both computers. Request enrollment on the same [self-hosted HTTPS relay](packages/server/README.md). Compare each full request fingerprint before approving in the relay admin console.
-2. From the computer icon beside **Workspace**, open device management on the first computer. Generate a single-use code and enter it on the second computer within five minutes. Web PINs and device codes are separate.
-3. Expand a computer to resume a conversation, or click **+** next to its name to start one. In the preview build, **+** opens a new chat directly. Use the workspace menu above the native composer to switch projects. Switch to the flat list for recent activity across computers. Hover over a colored icon to see the computer name.
+2. Open **Workspace → … → Device management** on the first computer. Version 0.9.0 uses the computer icon. Generate a single-use code and enter it on the second computer within five minutes. Web PINs and device codes are separate.
+3. Expand a computer to resume a conversation, or click **+** next to its name to start one. In the preview build, **+** opens a new chat directly. Use the workspace menu above the native composer to switch projects. The preview defaults to **By device**. Choose **View options → In one list** beside Search to see recent activity across computers. Use **… → Bulk archive** to select conversations. Hover over a colored icon to see the computer name.
+
+[Preview sidebar and menus](docs/workspace-menu.md) · The screenshots below show the earlier layout.
 
 | Recent conversations | Grouped by computer |
 | --- | --- |

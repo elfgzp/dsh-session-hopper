@@ -10,6 +10,9 @@ const empty = () => ({ devices: null, groups: [], rows: [], loading: false, erro
 const group = (peer, error = null) => ({ peer, workspaces: [], rows: [], next: null, loading: !error, error });
 const failure = e => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : 'UNAVAILABLE';
 
+export const archiveKey = row => JSON.stringify([row.peer.id,row.peer.instance,row.workspaceId,row.id]);
+export const canArchive = row => row.manageable && !row.archived;
+
 export function createMachineIndex(call) {
   const registry = createRegistryFilter();
   let filter='active', state = {...empty(),filter}, epoch = 0, discovering = false;
@@ -153,7 +156,7 @@ export function createMachineIndex(call) {
     clear();
     await refresh();
   }
-  async function organize(row,action,title) {
+  async function write(row,action,title,refreshAfter) {
     const current=state.rows.find(r=>r.peer.id===row.peer.id && r.peer.instance===row.peer.instance &&
       r.workspaceId===row.workspaceId && r.id===row.id);
     const undo=action==='restore' && undoable.has(row) && (!current || (current.manageable && current.archived)) &&
@@ -173,7 +176,7 @@ export function createMachineIndex(call) {
       if (result?.ok!==true)throw new Error('HOST_ERROR');
       if(action==='archive')undoable.add(row);
       if(action==='restore')undoable.delete(row);
-      if (state.devices?.instance===sources.get(row)) {
+      if (refreshAfter && state.devices?.instance===sources.get(row)) {
         // The new copy is active even when the original is archived.
         if (action==='fork' && result.sessionId && row.archived && filter==='archived') await setFilter('all');
         else await refresh();
@@ -181,6 +184,21 @@ export function createMachineIndex(call) {
       return result;
     } finally {pending.delete(key)}
   }
+  const organize=(row,action,title)=>write(row,action,title,true);
+  async function archiveMany(rows,onProgress) {
+    const batch=new Map(rows.filter(canArchive).map(row=>[archiveKey(row),row]));
+    const source=state.devices?.instance;
+    const failed=[];
+    let done=0;
+    // Keep the original route for each write, even if the roster refreshes mid-batch.
+    for(const row of batch.values()) {
+      try { await write(row,'archive',undefined,false); }
+      catch { failed.push(row); }
+      onProgress?.(++done);
+    }
+    if(batch.size && source && state.devices?.instance===source) await refresh();
+    return failed;
+  }
   return { get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    refresh, more, clear, prune, setFilter, organize };
+    refresh, more, clear, prune, setFilter, organize, archiveMany };
 }

@@ -10,6 +10,10 @@ export function nativeView(storage) {
   try { return JSON.parse((storage || window.localStorage).getItem('dsh.workspace.view.v5')) || {}; }
   catch { return {}; }
 }
+export function nativeArchiveFilter(storage) {
+  const value=nativeView(storage).archivedFilter;
+  return value==='only' ? 'archived' : value==='show' ? 'all' : 'active';
+}
 export function orderPreference(scope,storage) {
   const native = nativeView(storage);
   const fallback = native.orderBy==='manual' ? 'manual' : 'updated';

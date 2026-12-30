@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  sortRows, rowKey, orderPreference, saveOrder, manualKeys, moveKey, nativeChoice, moveWithinVisible,
+  sortRows, rowKey, orderPreference, saveOrder, manualKeys, moveKey, nativeChoice, nativeArchiveFilter, moveWithinVisible,
 } from '../client/session-order.js';
 
 const a={id:'same',workspaceId:'w',peer:{id:'local',local:true},updatedAt:4,title:'Work 10',workspaceName:'Beta'};
@@ -65,4 +65,12 @@ test('moving a filtered row preserves manual positions for hidden sessions',()=>
   assert.deepEqual(moveWithinVisible(saved,['1','3'],'3','1',true),['hidden','3','2','1']);
   assert.deepEqual(moveWithinVisible(saved,['1','3','4'],'4','1',true),['hidden','4','2','1','3']);
   assert.deepEqual(moveWithinVisible(saved,['1','3'],'1','missing',true),saved);
+});
+
+test('restore the native archive filter without changing the host preferences',()=>{
+  for (const [stored,expected] of [['only','archived'],['show','all'],['default','active'],['broken','active']]) {
+    const storage={getItem:key=>{assert.equal(key,'dsh.workspace.view.v5');return JSON.stringify({archivedFilter:stored})}};
+    assert.equal(nativeArchiveFilter(storage),expected);
+  }
+  assert.equal(nativeArchiveFilter({getItem:()=>'{'}),'active');
 });

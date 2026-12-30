@@ -1,25 +1,5 @@
 import * as React from 'react';
-import {manualKeys,moveWithinVisible,nativeChoice,nativeView,orderPreference,rowKey,saveOrder} from './session-order.js';
-
-// Keep the native DSH menu active. React's handlers continue to own the
-// underlying native view and storage. Never intercept other plugin menus.
-export function useNativeViewOptions(active,onGroup,onOrder,onFilter) {
-  const callbacks=React.useRef({});
-  callbacks.current={group:onGroup,order:onOrder,filter:onFilter};
-  React.useEffect(()=>{
-    if (!active) return;
-    const choose=event=>{
-      const item=event.target.closest?.('button[role="menuitem"]');
-      const menu=item?.closest('[role="menu"],[data-menu-popup]');
-      if (!menu || item.disabled || item.getAttribute('aria-disabled')==='true') return;
-      const items=[...menu.querySelectorAll('button[role="menuitem"]')];
-      const choice=nativeChoice(items.map(i=>i.textContent.trim()),items.indexOf(item));
-      if (choice) callbacks.current[choice[0]](choice[1]);
-    };
-    document.addEventListener('click',choose,true);
-    return ()=>document.removeEventListener('click',choose,true);
-  },[active]);
-}
+import {manualKeys,moveWithinVisible,nativeView,orderPreference,rowKey,saveOrder} from './session-order.js';
 
 export function useSessionSort(scope,area,active,rows=[]) {
   const [pref,setPref]=React.useState(()=>({scope,...orderPreference(scope)}));
@@ -47,32 +27,6 @@ export function useSessionSort(scope,area,active,rows=[]) {
     if (next!==current.keys) save('manual',next);
   };
   return [{mode:'manual',ranks,drag,move},choose];
-}
-
-const toolStyle={display:'flex',alignItems:'center',minWidth:0};
-export function SessionSort({order,onChange,text}) {
-  const title=text('会话排序','Sort sessions');
-  return <label className="rmSort" style={toolStyle}>
-    <select data-rm-sort="" value={order?.mode || order} aria-label={title} title={title}
-      onChange={e=>onChange(e.target.value)}>
-      <option value="updated">{text('最近更新','Last updated')}</option>
-      <option value="manual">{text('手动排序','Manual')}</option>
-      <option value="oldest">{text('最早更新','Oldest first')}</option>
-      <option value="title">{text('会话标题','Title')}</option>
-      <option value="workspace">{text('工作区名','Workspace')}</option>
-    </select>
-  </label>;
-}
-
-export function SessionFilter({filter,onChange,text}) {
-  const title=text('筛选会话','Filter sessions');
-  return <label className="rmFilter" style={toolStyle}>
-    <select data-rm-filter="" value={filter} aria-label={title} title={title} onChange={e=>onChange(e.target.value)}>
-      <option value="active">{text('隐藏已归档','Hide archived')}</option>
-      <option value="all">{text('全部会话','All sessions')}</option>
-      <option value="archived">{text('仅已归档','Archived only')}</option>
-    </select>
-  </label>;
 }
 
 export function SortableSession({row,order,text,children}) {

@@ -253,3 +253,38 @@ test('forking an archived session in archived-only view reveals both records und
   assert.equal(index.get().filter,'all');
   assert.deepEqual(index.get().rows.filter(r=>r.peer.local).map(r=>r.id),['copy','original']);
 });
+
+test('batch archive routes identical IDs independently, skips ineligible rows and refreshes once',async()=>{
+  const {index,api,calls,devices}=fixture();
+  devices.peers[1].native=true;
+  api.localList=()=>({items:[{...row('same',4),manageable:true},row('readonly',3),
+    {...row('old',2),manageable:true,archived:true}]});
+  api.list=()=>({items:[{...row('same',5),manageable:true}]});
+  api.organize=p=>{
+    if(p.target==='desktop') throw Object.assign(new Error(),{code:'BUSY'});
+    return {ok:true};
+  };
+  await index.setFilter('all');
+  const rows=index.get().rows;
+  const progress=[];
+  const failed=await index.archiveMany([...rows,rows[0]],n=>progress.push(n));
+  assert.deepEqual(progress,[1,2]);
+  assert.deepEqual(failed,[rows[0]]);
+  assert.deepEqual(calls.filter(c=>c.op==='organize').map(c=>[c.target,c.instance,c.sessionId,c.action]),
+    [['desktop','desktop-1','same','archive'],['here','here-1','same','archive']]);
+  assert.equal(calls.filter(c=>c.op==='devices').length,2);
+});
+
+test('batch archive never forwards the rest of a selection to a replacement device',async()=>{
+  const {index,api,calls,devices}=fixture();
+  api.localList=()=>({items:['a','b'].map(id=>({...row(id,1),manageable:true}))});
+  api.organize=async()=>{
+    devices.instance=devices.peers[0].instance='here-2';
+    await index.refresh();
+    return {ok:true};
+  };
+  await index.refresh();
+  const rows=index.get().rows.filter(r=>r.manageable);
+  assert.deepEqual(await index.archiveMany(rows),[rows[1]]);
+  assert.equal(calls.filter(c=>c.op==='organize').length,1);
+});
