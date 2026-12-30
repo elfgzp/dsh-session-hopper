@@ -47,6 +47,22 @@ function Get-HopperNode {
         if ([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) {
             throw 'The Hopper runtime directory must not be a link.'
         }
+        # Check the portable layout without starting a process in the staging
+        # directory. Windows can retain image handles after a process exits.
+        $portableFiles = {
+            param([string]$folder)
+            try {
+                foreach ($path in @($folder, "$folder\node_modules", "$folder\node_modules\npm", "$folder\node_modules\npm\bin")) {
+                    if (-not [IO.Directory]::Exists($path) -or
+                        ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+                }
+                foreach ($path in @("$folder\node.exe", "$folder\npm.cmd", "$folder\node_modules\npm\bin\npm-cli.js")) {
+                    if (-not [IO.File]::Exists($path) -or
+                        ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+                }
+                return $true
+            } catch { return $false }
+        }
         if (-not [IO.Directory]::Exists($target)) {
             if ($sha -notmatch '^[a-fA-F0-9]{64}$') { throw 'Missing Node.js archive checksum.' }
             $stage = Join-Path $root ([guid]::NewGuid().ToString('N'))
@@ -62,17 +78,29 @@ function Get-HopperNode {
                 Add-Type -AssemblyName System.IO.Compression.FileSystem
                 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
                 $candidate = Join-Path $stage $name
-                if (-not (& $usable (Join-Path $candidate 'node.exe') $true)) {
+                if (-not (& $portableFiles $candidate)) {
                     throw 'The downloaded Node.js or npm failed verification.'
                 }
-                # Publish atomically. A concurrent install may have finished first.
-                try { [IO.Directory]::Move($candidate, $target) }
-                catch [IO.IOException] { if (-not [IO.Directory]::Exists($target)) { throw } }
+                # Publish by rename only. Retry transient file locks, never
+                # overwrite a concurrent install. Both paths are verified below.
+                $delays = @(150, 300, 600, 1200, 1500, 1500, 1500)
+                for ($attempt = 0; $attempt -le $delays.Count; $attempt++) {
+                    try {
+                        [IO.Directory]::Move($candidate, $target)
+                        break
+                    } catch {
+                        $cause = $_.Exception.GetBaseException()
+                        if ($cause -isnot [UnauthorizedAccessException] -and $cause -isnot [IO.IOException]) { throw }
+                        if ([IO.Directory]::Exists($target)) { break }
+                        if ($attempt -eq $delays.Count -or [IO.File]::Exists($target)) { throw }
+                        Start-Sleep -Milliseconds $delays[$attempt]
+                    }
+                }
             } finally {
                 Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
-        if (([IO.File]::GetAttributes($target) -band [IO.FileAttributes]::ReparsePoint) -or
+        if (-not (& $portableFiles $target) -or
             -not (& $usable $selected $true)) {
             throw 'Existing Hopper Node.js runtime is unusable. Its files have been preserved.'
         }

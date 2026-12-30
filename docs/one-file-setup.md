@@ -20,12 +20,13 @@
 
 ## 0.9.1-setup.1 验收 · 2026-12-30
 
-安装文件 SHA-256 为 `5d05191a7e35bec3cc61168ec9fe8d311c95c854431ea9a37441ae6661bc6c45`。在 Linux x64 使用 Node.js 24.22.3 构建。检查同一文件可用 `sha256sum DSH-Setup.ps1`、`shasum -a 256 DSH-Setup.ps1` 或 `Get-FileHash .\DSH-Setup.ps1`。
+安装文件 SHA-256 为 `11e44d79eb4e822b2b18ffff5a7917b93be4cbdb9b35823816ae2f8a9312f416`。在 Linux x64 使用 Node.js 24.22.3 构建。检查同一文件可用 `sha256sum DSH-Setup.ps1`、`shasum -a 256 DSH-Setup.ps1` 或 `Get-FileHash .\DSH-Setup.ps1`。
 
 - 安装器、插件和中继共 304 项测试通过，0 项失败。复现时在项目根目录安装开发依赖后运行 `sh installer/build.sh`，再运行 `node --test --test-force-exit --test-timeout=60000 installer/test/*.mjs packages/plugin/test/*.test.mjs packages/server/test/*.test.mjs`。重新打包使用仓内已构建的插件文件。修改宿主源码后需先重新构建。
 - 使用独立用户目录和旧版 Node，校验自动补齐运行时及复用。测试故意提供错误配置，两次都在写 DSH 配置前停止。
 - 使用全新目录直接回车对应的空配置，启动本地 Web，验证未申请入网。再次运行保留原配置且未启动重复实例。
 - 在临时 HTTPS 中继上使用两份真实 DSH Web，核对入网申请再批准，建立双向配对，分别读取工作区。首次验收浏览器在启动阶段退出。缩短隔离目录后通过，随后在另一份新目录重跑，实际点击远程输入框、输入并清空草稿，未发送消息。测试结束检查两个服务都已关闭。
+- 第二次构建调整了 Windows 的 Node.js 目录发布顺序，先把校验过的文件移入独立目录，移动遇到文件锁时限次等待，最后才启动 Node.js 验证。重新构建摘要一致，304 项测试重新通过。
 - 本版本的端到端结果仅覆盖 Linux x64。PowerShell 7.5.4 在 Linux 校验过脚本入口。尚未在 Windows 和 macOS 完成本公开构建的端到端验收。
 
 ![双向配对后新机打开 Studio 原生输入框，可见隔离测试模型](assets/one-file-setup.png)
