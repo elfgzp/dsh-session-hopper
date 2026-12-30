@@ -7,3 +7,4 @@ client/client.js.bak
 .DS_Store
 *.tar.gz
 data/
+installer/distribution/

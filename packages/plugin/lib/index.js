@@ -34,9 +34,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// ../../node_modules/ws/lib/constants.js
+// ../../../../project/node_modules/ws/lib/constants.js
 var require_constants = __commonJS({
-  "../../node_modules/ws/lib/constants.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/constants.js"(exports, module) {
     "use strict";
     var BINARY_TYPES = ["nodebuffer", "arraybuffer", "fragments"];
     var hasBlob = typeof Blob !== "undefined";
@@ -57,9 +57,9 @@ var require_constants = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/buffer-util.js
+// ../../../../project/node_modules/ws/lib/buffer-util.js
 var require_buffer_util = __commonJS({
-  "../../node_modules/ws/lib/buffer-util.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/buffer-util.js"(exports, module) {
     "use strict";
     var { EMPTY_BUFFER } = require_constants();
     var FastBuffer = Buffer[Symbol.species];
@@ -132,9 +132,9 @@ var require_buffer_util = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/limiter.js
+// ../../../../project/node_modules/ws/lib/limiter.js
 var require_limiter = __commonJS({
-  "../../node_modules/ws/lib/limiter.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/limiter.js"(exports, module) {
     "use strict";
     var kDone = Symbol("kDone");
     var kRun = Symbol("kRun");
@@ -182,9 +182,9 @@ var require_limiter = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/permessage-deflate.js
+// ../../../../project/node_modules/ws/lib/permessage-deflate.js
 var require_permessage_deflate = __commonJS({
-  "../../node_modules/ws/lib/permessage-deflate.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/permessage-deflate.js"(exports, module) {
     "use strict";
     var zlib = __require("zlib");
     var bufferUtil = require_buffer_util();
@@ -565,9 +565,9 @@ var require_permessage_deflate = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/validation.js
+// ../../../../project/node_modules/ws/lib/validation.js
 var require_validation = __commonJS({
-  "../../node_modules/ws/lib/validation.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/validation.js"(exports, module) {
     "use strict";
     var { isUtf8 } = __require("buffer");
     var { hasBlob } = require_constants();
@@ -766,9 +766,9 @@ var require_validation = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/receiver.js
+// ../../../../project/node_modules/ws/lib/receiver.js
 var require_receiver = __commonJS({
-  "../../node_modules/ws/lib/receiver.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/receiver.js"(exports, module) {
     "use strict";
     var { Writable } = __require("stream");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -1389,9 +1389,9 @@ var require_receiver = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/sender.js
+// ../../../../project/node_modules/ws/lib/sender.js
 var require_sender = __commonJS({
-  "../../node_modules/ws/lib/sender.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/sender.js"(exports, module) {
     "use strict";
     var { Duplex } = __require("stream");
     var { randomFillSync } = __require("crypto");
@@ -1882,9 +1882,9 @@ var require_sender = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/event-target.js
+// ../../../../project/node_modules/ws/lib/event-target.js
 var require_event_target = __commonJS({
-  "../../node_modules/ws/lib/event-target.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/event-target.js"(exports, module) {
     "use strict";
     var { kForOnEventAttribute, kListener } = require_constants();
     var kCode = Symbol("kCode");
@@ -2111,9 +2111,9 @@ var require_event_target = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/extension.js
+// ../../../../project/node_modules/ws/lib/extension.js
 var require_extension = __commonJS({
-  "../../node_modules/ws/lib/extension.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/extension.js"(exports, module) {
     "use strict";
     var { tokenChars } = require_validation();
     function push(dest, name2, elem) {
@@ -2264,9 +2264,9 @@ var require_extension = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/websocket.js
+// ../../../../project/node_modules/ws/lib/websocket.js
 var require_websocket = __commonJS({
-  "../../node_modules/ws/lib/websocket.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/websocket.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events");
     var https = __require("https");
@@ -3173,9 +3173,9 @@ var require_websocket = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/stream.js
+// ../../../../project/node_modules/ws/lib/stream.js
 var require_stream = __commonJS({
-  "../../node_modules/ws/lib/stream.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/stream.js"(exports, module) {
     "use strict";
     var WebSocket2 = require_websocket();
     var { Duplex } = __require("stream");
@@ -3271,9 +3271,9 @@ var require_stream = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/subprotocol.js
+// ../../../../project/node_modules/ws/lib/subprotocol.js
 var require_subprotocol = __commonJS({
-  "../../node_modules/ws/lib/subprotocol.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/subprotocol.js"(exports, module) {
     "use strict";
     var { tokenChars } = require_validation();
     function parse2(header) {
@@ -3316,9 +3316,9 @@ var require_subprotocol = __commonJS({
   }
 });
 
-// ../../node_modules/ws/lib/websocket-server.js
+// ../../../../project/node_modules/ws/lib/websocket-server.js
 var require_websocket_server = __commonJS({
-  "../../node_modules/ws/lib/websocket-server.js"(exports, module) {
+  "../../../../project/node_modules/ws/lib/websocket-server.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events");
     var http = __require("http");
@@ -3717,18 +3717,18 @@ var require_websocket_server = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/can-promise.js
+// ../../../../project/node_modules/qrcode/lib/can-promise.js
 var require_can_promise = __commonJS({
-  "../../node_modules/qrcode/lib/can-promise.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/can-promise.js"(exports, module) {
     module.exports = function() {
       return typeof Promise === "function" && Promise.prototype && Promise.prototype.then;
     };
   }
 });
 
-// ../../node_modules/qrcode/lib/core/utils.js
+// ../../../../project/node_modules/qrcode/lib/core/utils.js
 var require_utils = __commonJS({
-  "../../node_modules/qrcode/lib/core/utils.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/utils.js"(exports) {
     var toSJISFunction;
     var CODEWORDS_COUNT = [
       0,
@@ -3805,9 +3805,9 @@ var require_utils = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/error-correction-level.js
+// ../../../../project/node_modules/qrcode/lib/core/error-correction-level.js
 var require_error_correction_level = __commonJS({
-  "../../node_modules/qrcode/lib/core/error-correction-level.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/error-correction-level.js"(exports) {
     exports.L = { bit: 1 };
     exports.M = { bit: 0 };
     exports.Q = { bit: 3 };
@@ -3850,9 +3850,9 @@ var require_error_correction_level = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/bit-buffer.js
+// ../../../../project/node_modules/qrcode/lib/core/bit-buffer.js
 var require_bit_buffer = __commonJS({
-  "../../node_modules/qrcode/lib/core/bit-buffer.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/core/bit-buffer.js"(exports, module) {
     function BitBuffer() {
       this.buffer = [];
       this.length = 0;
@@ -3885,9 +3885,9 @@ var require_bit_buffer = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/bit-matrix.js
+// ../../../../project/node_modules/qrcode/lib/core/bit-matrix.js
 var require_bit_matrix = __commonJS({
-  "../../node_modules/qrcode/lib/core/bit-matrix.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/core/bit-matrix.js"(exports, module) {
     function BitMatrix(size) {
       if (!size || size < 1) {
         throw new Error("BitMatrix size must be defined and greater than 0");
@@ -3914,9 +3914,9 @@ var require_bit_matrix = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/alignment-pattern.js
+// ../../../../project/node_modules/qrcode/lib/core/alignment-pattern.js
 var require_alignment_pattern = __commonJS({
-  "../../node_modules/qrcode/lib/core/alignment-pattern.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/alignment-pattern.js"(exports) {
     var getSymbolSize = require_utils().getSymbolSize;
     exports.getRowColCoords = function getRowColCoords(version) {
       if (version === 1) return [];
@@ -3949,9 +3949,9 @@ var require_alignment_pattern = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/finder-pattern.js
+// ../../../../project/node_modules/qrcode/lib/core/finder-pattern.js
 var require_finder_pattern = __commonJS({
-  "../../node_modules/qrcode/lib/core/finder-pattern.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/finder-pattern.js"(exports) {
     var getSymbolSize = require_utils().getSymbolSize;
     var FINDER_PATTERN_SIZE = 7;
     exports.getPositions = function getPositions(version) {
@@ -3968,9 +3968,9 @@ var require_finder_pattern = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/mask-pattern.js
+// ../../../../project/node_modules/qrcode/lib/core/mask-pattern.js
 var require_mask_pattern = __commonJS({
-  "../../node_modules/qrcode/lib/core/mask-pattern.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/mask-pattern.js"(exports) {
     exports.Patterns = {
       PATTERN000: 0,
       PATTERN001: 1,
@@ -4110,9 +4110,9 @@ var require_mask_pattern = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/error-correction-code.js
+// ../../../../project/node_modules/qrcode/lib/core/error-correction-code.js
 var require_error_correction_code = __commonJS({
-  "../../node_modules/qrcode/lib/core/error-correction-code.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/error-correction-code.js"(exports) {
     var ECLevel = require_error_correction_level();
     var EC_BLOCKS_TABLE = [
       // L  M  Q  H
@@ -4471,9 +4471,9 @@ var require_error_correction_code = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/galois-field.js
+// ../../../../project/node_modules/qrcode/lib/core/galois-field.js
 var require_galois_field = __commonJS({
-  "../../node_modules/qrcode/lib/core/galois-field.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/galois-field.js"(exports) {
     var EXP_TABLE = new Uint8Array(512);
     var LOG_TABLE = new Uint8Array(256);
     (function initTables() {
@@ -4504,9 +4504,9 @@ var require_galois_field = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/polynomial.js
+// ../../../../project/node_modules/qrcode/lib/core/polynomial.js
 var require_polynomial = __commonJS({
-  "../../node_modules/qrcode/lib/core/polynomial.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/polynomial.js"(exports) {
     var GF = require_galois_field();
     exports.mul = function mul(p1, p2) {
       const coeff = new Uint8Array(p1.length + p2.length - 1);
@@ -4540,9 +4540,9 @@ var require_polynomial = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/reed-solomon-encoder.js
+// ../../../../project/node_modules/qrcode/lib/core/reed-solomon-encoder.js
 var require_reed_solomon_encoder = __commonJS({
-  "../../node_modules/qrcode/lib/core/reed-solomon-encoder.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/core/reed-solomon-encoder.js"(exports, module) {
     var Polynomial = require_polynomial();
     function ReedSolomonEncoder(degree) {
       this.genPoly = void 0;
@@ -4572,18 +4572,18 @@ var require_reed_solomon_encoder = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/version-check.js
+// ../../../../project/node_modules/qrcode/lib/core/version-check.js
 var require_version_check = __commonJS({
-  "../../node_modules/qrcode/lib/core/version-check.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/version-check.js"(exports) {
     exports.isValid = function isValid(version) {
       return !isNaN(version) && version >= 1 && version <= 40;
     };
   }
 });
 
-// ../../node_modules/qrcode/lib/core/regex.js
+// ../../../../project/node_modules/qrcode/lib/core/regex.js
 var require_regex = __commonJS({
-  "../../node_modules/qrcode/lib/core/regex.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/regex.js"(exports) {
     var numeric = "[0-9]+";
     var alphanumeric = "[A-Z $%*+\\-./:]+";
     var kanji = "(?:[u3000-u303F]|[u3040-u309F]|[u30A0-u30FF]|[uFF00-uFFEF]|[u4E00-u9FAF]|[u2605-u2606]|[u2190-u2195]|u203B|[u2010u2015u2018u2019u2025u2026u201Cu201Du2225u2260]|[u0391-u0451]|[u00A7u00A8u00B1u00B4u00D7u00F7])+";
@@ -4609,9 +4609,9 @@ var require_regex = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/mode.js
+// ../../../../project/node_modules/qrcode/lib/core/mode.js
 var require_mode = __commonJS({
-  "../../node_modules/qrcode/lib/core/mode.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/mode.js"(exports) {
     var VersionCheck = require_version_check();
     var Regex = require_regex();
     exports.NUMERIC = {
@@ -4690,9 +4690,9 @@ var require_mode = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/version.js
+// ../../../../project/node_modules/qrcode/lib/core/version.js
 var require_version = __commonJS({
-  "../../node_modules/qrcode/lib/core/version.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/version.js"(exports) {
     var Utils = require_utils();
     var ECCode = require_error_correction_code();
     var ECLevel = require_error_correction_level();
@@ -4785,9 +4785,9 @@ var require_version = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/format-info.js
+// ../../../../project/node_modules/qrcode/lib/core/format-info.js
 var require_format_info = __commonJS({
-  "../../node_modules/qrcode/lib/core/format-info.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/format-info.js"(exports) {
     var Utils = require_utils();
     var G15 = 1 << 10 | 1 << 8 | 1 << 5 | 1 << 4 | 1 << 2 | 1 << 1 | 1 << 0;
     var G15_MASK = 1 << 14 | 1 << 12 | 1 << 10 | 1 << 4 | 1 << 1;
@@ -4803,9 +4803,9 @@ var require_format_info = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/numeric-data.js
+// ../../../../project/node_modules/qrcode/lib/core/numeric-data.js
 var require_numeric_data = __commonJS({
-  "../../node_modules/qrcode/lib/core/numeric-data.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/core/numeric-data.js"(exports, module) {
     var Mode = require_mode();
     function NumericData(data) {
       this.mode = Mode.NUMERIC;
@@ -4838,9 +4838,9 @@ var require_numeric_data = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/alphanumeric-data.js
+// ../../../../project/node_modules/qrcode/lib/core/alphanumeric-data.js
 var require_alphanumeric_data = __commonJS({
-  "../../node_modules/qrcode/lib/core/alphanumeric-data.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/core/alphanumeric-data.js"(exports, module) {
     var Mode = require_mode();
     var ALPHA_NUM_CHARS = [
       "0",
@@ -4917,9 +4917,9 @@ var require_alphanumeric_data = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/byte-data.js
+// ../../../../project/node_modules/qrcode/lib/core/byte-data.js
 var require_byte_data = __commonJS({
-  "../../node_modules/qrcode/lib/core/byte-data.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/core/byte-data.js"(exports, module) {
     var Mode = require_mode();
     function ByteData(data) {
       this.mode = Mode.BYTE;
@@ -4947,9 +4947,9 @@ var require_byte_data = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/kanji-data.js
+// ../../../../project/node_modules/qrcode/lib/core/kanji-data.js
 var require_kanji_data = __commonJS({
-  "../../node_modules/qrcode/lib/core/kanji-data.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/core/kanji-data.js"(exports, module) {
     var Mode = require_mode();
     var Utils = require_utils();
     function KanjiData(data) {
@@ -4986,9 +4986,9 @@ var require_kanji_data = __commonJS({
   }
 });
 
-// ../../node_modules/dijkstrajs/dijkstra.js
+// ../../../../project/node_modules/dijkstrajs/dijkstra.js
 var require_dijkstra = __commonJS({
-  "../../node_modules/dijkstrajs/dijkstra.js"(exports, module) {
+  "../../../../project/node_modules/dijkstrajs/dijkstra.js"(exports, module) {
     "use strict";
     var dijkstra = {
       single_source_shortest_paths: function(graph, s, d) {
@@ -5087,9 +5087,9 @@ var require_dijkstra = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/segments.js
+// ../../../../project/node_modules/qrcode/lib/core/segments.js
 var require_segments = __commonJS({
-  "../../node_modules/qrcode/lib/core/segments.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/segments.js"(exports) {
     var Mode = require_mode();
     var NumericData = require_numeric_data();
     var AlphanumericData = require_alphanumeric_data();
@@ -5273,9 +5273,9 @@ var require_segments = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/core/qrcode.js
+// ../../../../project/node_modules/qrcode/lib/core/qrcode.js
 var require_qrcode = __commonJS({
-  "../../node_modules/qrcode/lib/core/qrcode.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/core/qrcode.js"(exports) {
     var Utils = require_utils();
     var ECLevel = require_error_correction_level();
     var BitBuffer = require_bit_buffer();
@@ -5534,9 +5534,9 @@ var require_qrcode = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/chunkstream.js
+// ../../../../project/node_modules/pngjs/lib/chunkstream.js
 var require_chunkstream = __commonJS({
-  "../../node_modules/pngjs/lib/chunkstream.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/chunkstream.js"(exports, module) {
     "use strict";
     var util = __require("util");
     var Stream = __require("stream");
@@ -5672,9 +5672,9 @@ var require_chunkstream = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/interlace.js
+// ../../../../project/node_modules/pngjs/lib/interlace.js
 var require_interlace = __commonJS({
-  "../../node_modules/pngjs/lib/interlace.js"(exports) {
+  "../../../../project/node_modules/pngjs/lib/interlace.js"(exports) {
     "use strict";
     var imagePasses = [
       {
@@ -5755,9 +5755,9 @@ var require_interlace = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/paeth-predictor.js
+// ../../../../project/node_modules/pngjs/lib/paeth-predictor.js
 var require_paeth_predictor = __commonJS({
-  "../../node_modules/pngjs/lib/paeth-predictor.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/paeth-predictor.js"(exports, module) {
     "use strict";
     module.exports = function paethPredictor(left, above, upLeft) {
       let paeth = left + above - upLeft;
@@ -5775,9 +5775,9 @@ var require_paeth_predictor = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/filter-parse.js
+// ../../../../project/node_modules/pngjs/lib/filter-parse.js
 var require_filter_parse = __commonJS({
-  "../../node_modules/pngjs/lib/filter-parse.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/filter-parse.js"(exports, module) {
     "use strict";
     var interlaceUtils = require_interlace();
     var paethPredictor = require_paeth_predictor();
@@ -5916,9 +5916,9 @@ var require_filter_parse = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/filter-parse-async.js
+// ../../../../project/node_modules/pngjs/lib/filter-parse-async.js
 var require_filter_parse_async = __commonJS({
-  "../../node_modules/pngjs/lib/filter-parse-async.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/filter-parse-async.js"(exports, module) {
     "use strict";
     var util = __require("util");
     var ChunkStream = require_chunkstream();
@@ -5942,9 +5942,9 @@ var require_filter_parse_async = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/constants.js
+// ../../../../project/node_modules/pngjs/lib/constants.js
 var require_constants2 = __commonJS({
-  "../../node_modules/pngjs/lib/constants.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/constants.js"(exports, module) {
     "use strict";
     module.exports = {
       PNG_SIGNATURE: [137, 80, 78, 71, 13, 10, 26, 10],
@@ -5977,9 +5977,9 @@ var require_constants2 = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/crc.js
+// ../../../../project/node_modules/pngjs/lib/crc.js
 var require_crc = __commonJS({
-  "../../node_modules/pngjs/lib/crc.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/crc.js"(exports, module) {
     "use strict";
     var crcTable = [];
     (function() {
@@ -6017,9 +6017,9 @@ var require_crc = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/parser.js
+// ../../../../project/node_modules/pngjs/lib/parser.js
 var require_parser = __commonJS({
-  "../../node_modules/pngjs/lib/parser.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/parser.js"(exports, module) {
     "use strict";
     var constants = require_constants2();
     var CrcCalculator = require_crc();
@@ -6238,9 +6238,9 @@ var require_parser = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/bitmapper.js
+// ../../../../project/node_modules/pngjs/lib/bitmapper.js
 var require_bitmapper = __commonJS({
-  "../../node_modules/pngjs/lib/bitmapper.js"(exports) {
+  "../../../../project/node_modules/pngjs/lib/bitmapper.js"(exports) {
     "use strict";
     var interlaceUtils = require_interlace();
     var pixelBppMapper = [
@@ -6486,9 +6486,9 @@ var require_bitmapper = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/format-normaliser.js
+// ../../../../project/node_modules/pngjs/lib/format-normaliser.js
 var require_format_normaliser = __commonJS({
-  "../../node_modules/pngjs/lib/format-normaliser.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/format-normaliser.js"(exports, module) {
     "use strict";
     function dePalette(indata, outdata, width, height, palette) {
       let pxPos = 0;
@@ -6567,9 +6567,9 @@ var require_format_normaliser = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/parser-async.js
+// ../../../../project/node_modules/pngjs/lib/parser-async.js
 var require_parser_async = __commonJS({
-  "../../node_modules/pngjs/lib/parser-async.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/parser-async.js"(exports, module) {
     "use strict";
     var util = __require("util");
     var zlib = __require("zlib");
@@ -6693,9 +6693,9 @@ var require_parser_async = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/bitpacker.js
+// ../../../../project/node_modules/pngjs/lib/bitpacker.js
 var require_bitpacker = __commonJS({
-  "../../node_modules/pngjs/lib/bitpacker.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/bitpacker.js"(exports, module) {
     "use strict";
     var constants = require_constants2();
     module.exports = function(dataIn, width, height, options) {
@@ -6843,9 +6843,9 @@ var require_bitpacker = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/filter-pack.js
+// ../../../../project/node_modules/pngjs/lib/filter-pack.js
 var require_filter_pack = __commonJS({
-  "../../node_modules/pngjs/lib/filter-pack.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/filter-pack.js"(exports, module) {
     "use strict";
     var paethPredictor = require_paeth_predictor();
     function filterNone(pxData, pxPos, byteWidth, rawData, rawPos) {
@@ -6985,9 +6985,9 @@ var require_filter_pack = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/packer.js
+// ../../../../project/node_modules/pngjs/lib/packer.js
 var require_packer = __commonJS({
-  "../../node_modules/pngjs/lib/packer.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/packer.js"(exports, module) {
     "use strict";
     var constants = require_constants2();
     var CrcStream = require_crc();
@@ -7085,9 +7085,9 @@ var require_packer = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/packer-async.js
+// ../../../../project/node_modules/pngjs/lib/packer-async.js
 var require_packer_async = __commonJS({
-  "../../node_modules/pngjs/lib/packer-async.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/packer-async.js"(exports, module) {
     "use strict";
     var util = __require("util");
     var Stream = __require("stream");
@@ -7127,9 +7127,9 @@ var require_packer_async = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/sync-inflate.js
+// ../../../../project/node_modules/pngjs/lib/sync-inflate.js
 var require_sync_inflate = __commonJS({
-  "../../node_modules/pngjs/lib/sync-inflate.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/sync-inflate.js"(exports, module) {
     "use strict";
     var assert = __require("assert").ok;
     var zlib = __require("zlib");
@@ -7264,9 +7264,9 @@ var require_sync_inflate = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/sync-reader.js
+// ../../../../project/node_modules/pngjs/lib/sync-reader.js
 var require_sync_reader = __commonJS({
-  "../../node_modules/pngjs/lib/sync-reader.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/sync-reader.js"(exports, module) {
     "use strict";
     var SyncReader = module.exports = function(buffer) {
       this._buffer = buffer;
@@ -7302,9 +7302,9 @@ var require_sync_reader = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/filter-parse-sync.js
+// ../../../../project/node_modules/pngjs/lib/filter-parse-sync.js
 var require_filter_parse_sync = __commonJS({
-  "../../node_modules/pngjs/lib/filter-parse-sync.js"(exports) {
+  "../../../../project/node_modules/pngjs/lib/filter-parse-sync.js"(exports) {
     "use strict";
     var SyncReader = require_sync_reader();
     var Filter = require_filter_parse();
@@ -7326,9 +7326,9 @@ var require_filter_parse_sync = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/parser-sync.js
+// ../../../../project/node_modules/pngjs/lib/parser-sync.js
 var require_parser_sync = __commonJS({
-  "../../node_modules/pngjs/lib/parser-sync.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/parser-sync.js"(exports, module) {
     "use strict";
     var hasSyncZlib = true;
     var zlib = __require("zlib");
@@ -7417,9 +7417,9 @@ var require_parser_sync = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/packer-sync.js
+// ../../../../project/node_modules/pngjs/lib/packer-sync.js
 var require_packer_sync = __commonJS({
-  "../../node_modules/pngjs/lib/packer-sync.js"(exports, module) {
+  "../../../../project/node_modules/pngjs/lib/packer-sync.js"(exports, module) {
     "use strict";
     var hasSyncZlib = true;
     var zlib = __require("zlib");
@@ -7462,9 +7462,9 @@ var require_packer_sync = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/png-sync.js
+// ../../../../project/node_modules/pngjs/lib/png-sync.js
 var require_png_sync = __commonJS({
-  "../../node_modules/pngjs/lib/png-sync.js"(exports) {
+  "../../../../project/node_modules/pngjs/lib/png-sync.js"(exports) {
     "use strict";
     var parse2 = require_parser_sync();
     var pack = require_packer_sync();
@@ -7477,9 +7477,9 @@ var require_png_sync = __commonJS({
   }
 });
 
-// ../../node_modules/pngjs/lib/png.js
+// ../../../../project/node_modules/pngjs/lib/png.js
 var require_png = __commonJS({
-  "../../node_modules/pngjs/lib/png.js"(exports) {
+  "../../../../project/node_modules/pngjs/lib/png.js"(exports) {
     "use strict";
     var util = __require("util");
     var Stream = __require("stream");
@@ -7614,9 +7614,9 @@ var require_png = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/utils.js
+// ../../../../project/node_modules/qrcode/lib/renderer/utils.js
 var require_utils2 = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/utils.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/utils.js"(exports) {
     function hex2rgba(hex) {
       if (typeof hex === "number") {
         hex = hex.toString();
@@ -7694,9 +7694,9 @@ var require_utils2 = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/png.js
+// ../../../../project/node_modules/qrcode/lib/renderer/png.js
 var require_png2 = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/png.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/png.js"(exports) {
     var fs = __require("fs");
     var PNG = require_png().PNG;
     var Utils = require_utils2();
@@ -7761,9 +7761,9 @@ var require_png2 = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/utf8.js
+// ../../../../project/node_modules/qrcode/lib/renderer/utf8.js
 var require_utf8 = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/utf8.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/utf8.js"(exports) {
     var Utils = require_utils2();
     var BLOCK_CHAR = {
       WW: " ",
@@ -7823,9 +7823,9 @@ var require_utf8 = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/terminal/terminal.js
+// ../../../../project/node_modules/qrcode/lib/renderer/terminal/terminal.js
 var require_terminal = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/terminal/terminal.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/terminal/terminal.js"(exports) {
     exports.render = function(qrData, options, cb) {
       const size = qrData.modules.size;
       const data = qrData.modules.data;
@@ -7851,9 +7851,9 @@ var require_terminal = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/terminal/terminal-small.js
+// ../../../../project/node_modules/qrcode/lib/renderer/terminal/terminal-small.js
 var require_terminal_small = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/terminal/terminal-small.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/terminal/terminal-small.js"(exports) {
     var backgroundWhite = "\x1B[47m";
     var backgroundBlack = "\x1B[40m";
     var foregroundWhite = "\x1B[37m";
@@ -7910,9 +7910,9 @@ var require_terminal_small = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/terminal.js
+// ../../../../project/node_modules/qrcode/lib/renderer/terminal.js
 var require_terminal2 = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/terminal.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/terminal.js"(exports) {
     var big = require_terminal();
     var small = require_terminal_small();
     exports.render = function(qrData, options, cb) {
@@ -7924,9 +7924,9 @@ var require_terminal2 = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/svg-tag.js
+// ../../../../project/node_modules/qrcode/lib/renderer/svg-tag.js
 var require_svg_tag = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/svg-tag.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/svg-tag.js"(exports) {
     var Utils = require_utils2();
     function getColorAttrib(color, attrib) {
       const alpha = color.a / 255;
@@ -7982,9 +7982,9 @@ var require_svg_tag = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/svg.js
+// ../../../../project/node_modules/qrcode/lib/renderer/svg.js
 var require_svg = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/svg.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
     exports.renderToFile = function renderToFile(path, qrData, options, cb) {
@@ -8000,9 +8000,9 @@ var require_svg = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/renderer/canvas.js
+// ../../../../project/node_modules/qrcode/lib/renderer/canvas.js
 var require_canvas = __commonJS({
-  "../../node_modules/qrcode/lib/renderer/canvas.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/renderer/canvas.js"(exports) {
     var Utils = require_utils2();
     function clearCanvas(ctx, canvas, size) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -8053,9 +8053,9 @@ var require_canvas = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/browser.js
+// ../../../../project/node_modules/qrcode/lib/browser.js
 var require_browser = __commonJS({
-  "../../node_modules/qrcode/lib/browser.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/browser.js"(exports) {
     var canPromise = require_can_promise();
     var QRCode2 = require_qrcode();
     var CanvasRenderer = require_canvas();
@@ -8123,9 +8123,9 @@ var require_browser = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/server.js
+// ../../../../project/node_modules/qrcode/lib/server.js
 var require_server = __commonJS({
-  "../../node_modules/qrcode/lib/server.js"(exports) {
+  "../../../../project/node_modules/qrcode/lib/server.js"(exports) {
     var canPromise = require_can_promise();
     var QRCode2 = require_qrcode();
     var PngRenderer = require_png2();
@@ -8243,16 +8243,16 @@ var require_server = __commonJS({
   }
 });
 
-// ../../node_modules/qrcode/lib/index.js
+// ../../../../project/node_modules/qrcode/lib/index.js
 var require_lib = __commonJS({
-  "../../node_modules/qrcode/lib/index.js"(exports, module) {
+  "../../../../project/node_modules/qrcode/lib/index.js"(exports, module) {
     module.exports = require_server();
   }
 });
 
 // src/index.js
-import { readFileSync as readFileSync5, writeFileSync as writeFileSync4, mkdirSync as mkdirSync4 } from "node:fs";
-import { join as join3, dirname as dirname4 } from "node:path";
+import { readFileSync as readFileSync6, writeFileSync as writeFileSync4, mkdirSync as mkdirSync4 } from "node:fs";
+import { join as join4, dirname as dirname4 } from "node:path";
 import { homedir as homedir3 } from "node:os";
 import { randomInt as randomInt2 } from "node:crypto";
 
@@ -8390,7 +8390,7 @@ function createNativeTarget(ctx, { roster, preferences, host, port }) {
 // src/native-source.mjs
 import { Agent, request } from "node:http";
 
-// ../../node_modules/ws/wrapper.mjs
+// ../../../../project/node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
 var import_extension = __toESM(require_extension(), 1);
 var import_permessage_deflate = __toESM(require_permessage_deflate(), 1);
@@ -8501,7 +8501,6 @@ function tunnelAgent(open, peer) {
 function installNativeRoutes(web, { roster, open, owns }) {
   const routes = /* @__PURE__ */ new Map();
   const authorized = (req, peer) => peer?.principal?.kind === "owner" && !peer.signal?.aborted && !owns(peer) && !["cross-site", "same-site"].includes(req.headers["sec-fetch-site"]);
-  const respond = (res, code) => res.writeHead(code, { "cache-control": "no-store" }).end();
   function prepare(req, peer, upgrade2) {
     if (!authorized(req, peer)) return;
     const route = nativeRoute(roster(), req.url);
@@ -8518,23 +8517,44 @@ function installNativeRoutes(web, { roster, open, owns }) {
     };
   }
   function handle(req, res, peer) {
+    let answered = false, streaming;
+    const ended = () => res.destroyed || res.closed || res.writableEnded;
+    const canReply = () => !answered && !ended() && !res.headersSent;
+    function begin(status, headers) {
+      if (!canReply()) return false;
+      answered = true;
+      try {
+        res.writeHead(status, headers);
+        return true;
+      } catch {
+        res.destroy();
+        return false;
+      }
+    }
+    function respond(code) {
+      if (begin(code, { "cache-control": "no-store" })) res.end();
+    }
     const opts = prepare(req, peer, false);
-    if (!opts) return respond(res, 403);
+    if (!opts) return respond(403);
     const upstream = request(opts, (reply) => {
+      reply.on("error", () => {
+        if (streaming === reply && !ended()) res.destroy();
+      });
+      if (!canReply()) return reply.destroy();
       const status = reply.statusCode || 502;
       if (status >= 300 && status < 400) {
         reply.resume();
-        respond(res, 502);
-        return;
+        return respond(502);
       }
-      res.writeHead(status, responseHeaders(reply.headers));
-      reply.on("error", () => res.destroy());
+      if (!begin(status, responseHeaders(reply.headers))) return reply.destroy();
+      streaming = reply;
       res.once("close", () => reply.destroy());
       reply.pipe(res);
     });
     upstream.on("error", () => {
-      if (res.headersSent) res.destroy();
-      else if (!res.destroyed) respond(res, 502);
+      if (ended()) return;
+      if (streaming) res.destroy();
+      else respond(502);
     });
     res.once("close", () => {
       if (!res.writableEnded) upstream.destroy();
@@ -11254,9 +11274,54 @@ function createSessionHost(ctx) {
   };
 }
 
+// src/setup.mjs
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { lstatSync, readFileSync as readFileSync4, renameSync as renameSync2, unlinkSync } from "node:fs";
+import { join as join2 } from "node:path";
+function matchesProfile(home, dir, profile) {
+  return (profile === "web" || profile === "desktop") && dir === join2(home, "profiles", profile);
+}
+function settings(home) {
+  return JSON.parse(readFileSync4(join2(home, "dsh-relay", "settings.json"), "utf8"));
+}
+function nativeForProfile(home, profileDir, configured) {
+  if (configured !== void 0) return configured === true;
+  if (!home || !profileDir) return false;
+  try {
+    return matchesProfile(home, profileDir, settings(home).setupProfile);
+  } catch {
+    return false;
+  }
+}
+async function activateJoin({ home, profileDir, service, url }) {
+  const file = join2(home, "dsh-relay", "setup-request.json");
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  const local = settings(home);
+  if (local.setupProfile !== void 0 && !matchesProfile(home, profileDir, local.setupProfile)) return;
+  const claim = file + ".claimed." + randomUUID4();
+  try {
+    renameSync2(file, claim);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  let request2;
+  try {
+    const stat = lstatSync(claim);
+    if (!stat.isFile() || stat.size > 4096) return;
+    request2 = JSON.parse(readFileSync4(claim, "utf8"));
+  } finally {
+    unlinkSync(claim);
+  }
+  if (local.relayToken || !url || url !== local.relayUrl || request2?.url !== url || !Number.isSafeInteger(request2.expires) || request2.expires <= Date.now()) return;
+  const relay = new URL(url);
+  if (relay.protocol !== "https:" || url !== relay.origin && url !== relay.origin + "/") return;
+  await service.enroll(url, "", { onlyIfUnconfigured: true });
+}
+
 // src/settings.mjs
-import { readFileSync as readFileSync4, writeFileSync as writeFileSync3, mkdirSync as mkdirSync3, rmSync as rmSync3 } from "node:fs";
-import { join as join2, dirname as dirname3 } from "node:path";
+import { readFileSync as readFileSync5, writeFileSync as writeFileSync3, mkdirSync as mkdirSync3, rmSync as rmSync3 } from "node:fs";
+import { join as join3, dirname as dirname3 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 
 // src/ip.mjs
@@ -11268,13 +11333,13 @@ function isValidIpv4(value) {
 }
 
 // src/settings.mjs
-var SETTINGS_REL = join2("dsh-relay", "settings.json");
+var SETTINGS_REL = join3("dsh-relay", "settings.json");
 function settingsPath() {
-  return join2(process.env.DSH_HOME ?? join2(homedir2(), ".dsh"), SETTINGS_REL);
+  return join3(process.env.DSH_HOME ?? join3(homedir2(), ".dsh"), SETTINGS_REL);
 }
 function read() {
   try {
-    const raw = JSON.parse(readFileSync4(settingsPath(), "utf8"));
+    const raw = JSON.parse(readFileSync5(settingsPath(), "utf8"));
     return raw && typeof raw === "object" ? raw : {};
   } catch {
     return {};
@@ -11390,14 +11455,14 @@ var name = "dsh-session-hopper";
 var inject = ["connection", "webServer"];
 var PIN_RE = /^[a-zA-Z0-9]{8}$/;
 function homeDir() {
-  return process.env.DSH_HOME ?? join3(homedir3(), ".dsh");
+  return process.env.DSH_HOME ?? join4(homedir3(), ".dsh");
 }
 function pinPath(kind) {
-  return join3(homeDir(), "dsh-relay", kind === "public" ? "token" : "token-lan");
+  return join4(homeDir(), "dsh-relay", kind === "public" ? "token" : "token-lan");
 }
 function readPin(kind) {
   try {
-    const v = readFileSync5(pinPath(kind), "utf8").trim();
+    const v = readFileSync6(pinPath(kind), "utf8").trim();
     if (PIN_RE.test(v)) return v;
   } catch {
   }
@@ -11439,12 +11504,14 @@ function apply(ctx, config = {}, internals = {}) {
   const dshHost = internals.dshHost ?? ctx.webServer?.host ?? "127.0.0.1";
   const pluginVersion = (() => {
     try {
-      return JSON.parse(readFileSync5(new URL("../package.json", import.meta.url), "utf8")).version;
+      return JSON.parse(readFileSync6(new URL("../package.json", import.meta.url), "utf8")).version;
     } catch {
       return "";
     }
   })();
-  const nativeEnabled = config.nativeViews === true;
+  const home = internals.home ?? homeDir();
+  const profileDir = ctx.get?.("profileContext")?.dir;
+  const nativeEnabled = nativeForProfile(home, profileDir, config.nativeViews);
   let target, routes;
   const native = {
     enabled: () => !!target && !!routes,
@@ -11516,7 +11583,7 @@ function apply(ctx, config = {}, internals = {}) {
     log: logger
   });
   let sessionHost = null;
-  const preferences = createPreferences(join3(internals.home ?? homeDir(), "dsh-relay", "session-permissions.json"), relayUrl);
+  const preferences = createPreferences(join4(home, "dsh-relay", "session-permissions.json"), relayUrl);
   if (nativeEnabled && typeof ctx.webServer?.registerUpgrade === "function") {
     ctx.inject?.(["connection:authentication"], (scope) => {
       const roster = () => service.sessionPeers();
@@ -11680,13 +11747,17 @@ function apply(ctx, config = {}, internals = {}) {
     return { ok: true, value };
   }
   const disposeRpc = installRpc(ctx, { channel: "/dsh-relay", handler, log: logger });
+  let disposed = false;
   void service.startProxy().then((p) => {
     logger.info("dsh-session-hopper: proxy ready on :%d | \u672C\u5730\u4EE3\u7406\u5DF2\u5C31\u7EEA", p.port);
     return service.restoreIfNeeded();
+  }).then(() => {
+    if (!disposed) return activateJoin({ home, profileDir, service, url: relayUrl() }).catch(() => logger.warn("dsh-session-hopper: open settings to retry enrollment"));
   }).catch((err) => {
     logger.error("dsh-session-hopper: proxy start failed | \u4EE3\u7406\u542F\u52A8\u5931\u8D25: %s", err?.message ?? err);
   });
   ctx.effect(() => async () => {
+    disposed = true;
     clearInterval(maintenance);
     sessions.clear();
     try {

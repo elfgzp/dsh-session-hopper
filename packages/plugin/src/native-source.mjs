@@ -92,7 +92,6 @@ export function installNativeRoutes(web,{roster,open,owns}) {
   const routes=new Map();
   const authorized=(req,peer)=>peer?.principal?.kind==='owner' && !peer.signal?.aborted &&
     !owns(peer) && !['cross-site','same-site'].includes(req.headers['sec-fetch-site']);
-  const respond=(res,code)=>res.writeHead(code,{'cache-control':'no-store'}).end();
   function prepare(req,peer,upgrade) {
     if (!authorized(req,peer))return;
     const route=nativeRoute(roster(),req.url);
@@ -103,17 +102,35 @@ export function installNativeRoutes(web,{roster,open,owns}) {
       headers:nativeHeaders(req.headers,upgrade)};
   }
   function handle(req,res,peer) {
+    // The tunnel can deliver a response after reporting an error.
+    let answered=false,streaming;
+    const ended=()=>res.destroyed || res.closed || res.writableEnded;
+    const canReply=()=>!answered && !ended() && !res.headersSent;
+    function begin(status,headers) {
+      if(!canReply())return false;
+      answered=true;
+      try {res.writeHead(status,headers);return true;}
+      catch {res.destroy();return false;}
+    }
+    function respond(code) {
+      if(begin(code,{'cache-control':'no-store'}))res.end();
+    }
     const opts=prepare(req,peer,false);
-    if(!opts)return respond(res,403);
+    if(!opts)return respond(403);
     const upstream=request(opts,reply=>{
+      reply.on('error',()=>{if(streaming===reply && !ended())res.destroy();});
+      if(!canReply())return reply.destroy();
       const status=reply.statusCode||502;
-      if(status>=300 && status<400){reply.resume();respond(res,502);return;}
-      res.writeHead(status,responseHeaders(reply.headers));
-      reply.on('error',()=>res.destroy());
+      if(status>=300 && status<400){reply.resume();return respond(502);}
+      if(!begin(status,responseHeaders(reply.headers)))return reply.destroy();
+      streaming=reply;
       res.once('close',()=>reply.destroy());
       reply.pipe(res);
     });
-    upstream.on('error',()=>{if(res.headersSent)res.destroy();else if(!res.destroyed)respond(res,502);});
+    upstream.on('error',()=>{
+      if(ended())return;
+      if(streaming)res.destroy();else respond(502);
+    });
     res.once('close',()=>{if(!res.writableEnded)upstream.destroy()});
     req.on('error',()=>upstream.destroy());
     req.pipe(upstream);

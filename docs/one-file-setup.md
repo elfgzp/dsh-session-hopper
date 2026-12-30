@@ -1,0 +1,33 @@
+# 在新电脑上安装 DSH 串门
+
+[下载 DSH-Setup.ps1](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/install/DSH-Setup.ps1) ｜ [查看安装器源文件](https://github.com/elfgzp/dsh-session-hopper/tree/install/installer)
+
+如果浏览器直接显示脚本，用「另存为」保留原文件名。Windows、macOS 和 Linux 使用同一份文件。下载后在所在目录打开终端。
+
+| 系统 | 运行命令 |
+| --- | --- |
+| Windows，PowerShell 7 | `pwsh -NoProfile -File .\DSH-Setup.ps1` |
+| macOS、Linux | `sh ./DSH-Setup.ps1` |
+
+1. 保存当前任务，完全退出已安装的 DSH 桌面版。安装器会复用已初始化的桌面版。没有桌面版时使用 DSH Web，终端需要保持打开。
+2. 输入可信的 HTTPS 中继地址或由旧设备生成的配置。直接按回车只装本地版，日后在 **设置 → DSH 串门 → 中继连接** 中配置中继。已有设置会保留。
+3. 配置里有可选插件时，先核对包名和版本，输入 `YES` 才会安装。仅支持固定版本的 npm 插件，跳过 Git 依赖。安装器不复制原机的账号、凭据或会话，不配置持续设置同步。
+4. 需要远程会话时，先由管理员批准新设备，再到 **设备管理** 输入可信设备生成的设备码。请先核对组成员。配对后允许的设备可双向访问原生会话、模型、插件、文件与设置。
+
+**运行条件**　无需 Git 或 SSH。优先使用带 npm 的 Node.js 24.22.3 以上的 24.x，或 26.13.1 及更高版本。缺少时从 nodejs.org 下载并校验，存放于当前用户目录。内置的是串门安装包。全新 Web 安装仍需访问 npm 软件源，以安装 DSH 0.4.0-rc.1 和 pnpm 11.28.5。系统策略禁止运行脚本时请使用所在组织批准的分发流程。
+
+**已有环境**　遇到旧版 Relay、不同版本的串门、缺失清单的非空配置时会停止。请先按[迁移说明](../README.md#从-dsh-relay-迁移)处理。新建 Web 默认在本机回环地址选择空闲端口。`--no-open` 只控制 Web 自动打开浏览器。
+
+## 0.9.1-setup.1 验收 · 2026-12-30
+
+安装文件 SHA-256 为 `5d05191a7e35bec3cc61168ec9fe8d311c95c854431ea9a37441ae6661bc6c45`。在 Linux x64 使用 Node.js 24.22.3 构建。检查同一文件可用 `sha256sum DSH-Setup.ps1`、`shasum -a 256 DSH-Setup.ps1` 或 `Get-FileHash .\DSH-Setup.ps1`。
+
+- 安装器、插件和中继共 304 项测试通过，0 项失败。复现时在项目根目录安装开发依赖后运行 `sh installer/build.sh`，再运行 `node --test --test-force-exit --test-timeout=60000 installer/test/*.mjs packages/plugin/test/*.test.mjs packages/server/test/*.test.mjs`。重新打包使用仓内已构建的插件文件。修改宿主源码后需先重新构建。
+- 使用独立用户目录和旧版 Node，校验自动补齐运行时及复用。测试故意提供错误配置，两次都在写 DSH 配置前停止。
+- 使用全新目录直接回车对应的空配置，启动本地 Web，验证未申请入网。再次运行保留原配置且未启动重复实例。
+- 在临时 HTTPS 中继上使用两份真实 DSH Web，核对入网申请再批准，建立双向配对，分别读取工作区。首次验收浏览器在启动阶段退出。缩短隔离目录后通过，随后在另一份新目录重跑，实际点击远程输入框、输入并清空草稿，未发送消息。测试结束检查两个服务都已关闭。
+- 本版本的端到端结果仅覆盖 Linux x64。PowerShell 7.5.4 在 Linux 校验过脚本入口。尚未在 Windows 和 macOS 完成本公开构建的端到端验收。
+
+![双向配对后新机打开 Studio 原生输入框，可见隔离测试模型](assets/one-file-setup.png)
+
+使用虚构设备和本地回声模型。截图为完成首次使用提示后的真实远程区域。

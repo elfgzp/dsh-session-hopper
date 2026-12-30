@@ -57,7 +57,7 @@
     "url": "https://github.com/elfgzp/dsh-session-hopper/issues"
   },
   "homepage": "https://github.com/elfgzp/dsh-session-hopper#readme",
-  "version": "0.9.0",
+  "version": "0.9.1-setup.1",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

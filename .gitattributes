@@ -1,0 +1,4 @@
+DSH-Setup.ps1 text eol=lf
+installer/**/*.mjs text eol=lf
+installer/**/*.ps1 text eol=lf
+installer/**/*.sh text eol=lf

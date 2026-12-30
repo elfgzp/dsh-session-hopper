@@ -10,6 +10,8 @@
 
 ## 快速开始
 
+**新电脑**　[下载单文件安装器](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/install/DSH-Setup.ps1) · [安装步骤和验收记录](docs/one-file-setup.md)。保存为 `DSH-Setup.ps1`，Windows 在下载目录运行 `pwsh -NoProfile -File .\DSH-Setup.ps1`，macOS 或 Linux 运行 `sh ./DSH-Setup.ps1`。按提示输入 HTTPS 中继地址，或回车先在本机使用。
+
 ### 1. 安装插件
 
 > 本版请使用下方完整的 GitHub Release 安装包地址。若已使用 DSH Relay，请先按[迁移步骤](#从-dsh-relay-迁移)停用旧插件。

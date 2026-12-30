@@ -20,6 +20,7 @@ import { createSessionAccess, sessionError } from './session-access.mjs';
 import { createPreferences } from './permissions.mjs';
 import { createUpdateRunner } from './update-runner.mjs';
 import { createSessionHost } from './session-host.mjs';
+import { activateJoin, nativeForProfile } from './setup.mjs';
 import {
   lanEnabled, setLanEnabled, lanAuthEnabled, setLanAuthEnabled,
   lanIpOverride, setLanIpOverride, pinCustom, setPinCustom,
@@ -95,7 +96,9 @@ export function apply(ctx, config = {}, internals = {}) {
   const pluginVersion = (() => {
       try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version; } catch { return ''; }
     })();
-  const nativeEnabled = config.nativeViews === true;
+  const home = internals.home ?? homeDir();
+  const profileDir = ctx.get?.('profileContext')?.dir;
+  const nativeEnabled = nativeForProfile(home, profileDir, config.nativeViews);
   let target, routes;
   const native = {
     enabled: () => !!target && !!routes,
@@ -159,7 +162,7 @@ export function apply(ctx, config = {}, internals = {}) {
   // Optional on older DSH builds. Keep the owner's UI usable as a client even
   // when this host has no controller. No incoming workspace access by default.
   let sessionHost = null;
-  const preferences = createPreferences(join(internals.home ?? homeDir(), 'dsh-relay', 'session-permissions.json'), relayUrl);
+  const preferences = createPreferences(join(home, 'dsh-relay', 'session-permissions.json'), relayUrl);
   if (nativeEnabled && typeof ctx.webServer?.registerUpgrade==='function') {
     ctx.inject?.(['connection:authentication'],scope=>{
       const roster=()=>service.sessionPeers();
@@ -321,17 +324,23 @@ export function apply(ctx, config = {}, internals = {}) {
 
   const disposeRpc = installRpc(ctx, { channel: '/dsh-relay', handler, log: logger });
 
-  // 代理随插件启动，仅恢复此前明确启用的自建中继。
+  // Restore existing access before consuming a first-run enrollment request.
+  let disposed = false;
   void service.startProxy()
     .then((p) => {
       logger.info('dsh-session-hopper: proxy ready on :%d | 本地代理已就绪', p.port);
       return service.restoreIfNeeded();
+    })
+    .then(() => {
+      if (!disposed) return activateJoin({ home, profileDir, service, url: relayUrl() })
+        .catch(() => logger.warn('dsh-session-hopper: open settings to retry enrollment'));
     })
     .catch((err) => {
       logger.error('dsh-session-hopper: proxy start failed | 代理启动失败: %s', err?.message ?? err);
     });
 
   ctx.effect(() => async () => {
+    disposed = true;
     clearInterval(maintenance);
     sessions.clear();
     try { disposeRpc?.(); } catch { /* 忽略 */ }
