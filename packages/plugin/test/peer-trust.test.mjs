@@ -91,6 +91,24 @@ async function joinGroup(a,b){
   assert.equal(reply.value.connected,b.sessionPeers().self);
 }
 
+test('immediate update signals require mutual pairing, exact payloads and relay rate limiting',async t=>{
+  const {connect}=await fixture(t);
+  const received=[];
+  const a=connect('a'), b=connect('b',async msg=>{
+    received.push(msg.body);
+    return {ok:true,value:{received:true,state:'pending'}};
+  });
+  await until(()=>peer(a,'b') && peer(b,'a'));
+  const send=(fields={})=>a.requestSession({...peer(a,'b'),body:{op:'updateNow',...fields}});
+  await assert.rejects(send(),{code:'SESSION_INVALID'});
+  await joinGroup(a,b);
+  await until(()=>peer(a,'b').mutual && peer(b,'a').mutual);
+  await assert.rejects(send({confirm:true}),{code:'SESSION_INVALID'});
+  assert.deepEqual(await send(),{ok:true,value:{received:true,state:'pending'}});
+  await assert.rejects(send(),{code:'SESSION_BUSY'});
+  assert.deepEqual(received,[{op:'updateNow'}]);
+});
+
 test('only negotiated clients can pair, code stays off public snapshots, and pairing survives restart',async t=>{
   const {connect,snapshot,request,login}=await fixture(t);
   const a=connect('a'), b=connect('b'), old=connect('legacy');

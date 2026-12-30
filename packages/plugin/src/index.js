@@ -18,6 +18,7 @@ import { checkRelayScope } from './relay.mjs';
 import { installRpc } from './rpc.mjs';
 import { createSessionAccess, sessionError } from './session-access.mjs';
 import { createPreferences } from './permissions.mjs';
+import { managedRestart } from './managed-restart.mjs';
 import { createUpdateRunner } from './update-runner.mjs';
 import { createSessionHost } from './session-host.mjs';
 import { activateJoin, nativeForProfile } from './setup.mjs';
@@ -186,7 +187,7 @@ export function apply(ctx, config = {}, internals = {}) {
       }, 'dsh-session-hopper: withdraw native views');
     });
   }
-  const updater = createUpdateRunner(ctx, {name, currentVersion:pluginVersion, release:config.updateRelease, restart:internals.restart});
+  const updater = createUpdateRunner(ctx, {name, currentVersion:pluginVersion, release:config.updateRelease, restart:internals.restart ?? managedRestart(ctx, home)});
   const sessions = createSessionAccess({service, host: () => sessionHost, preferences, updater});
   const maintenance = setInterval(() => { void sessions.tick(); }, 15000);
   maintenance.unref?.();

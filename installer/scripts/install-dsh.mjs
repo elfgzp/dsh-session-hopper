@@ -89,11 +89,13 @@ async function start(bin, args, opts) {
     const web = args.includes('--profile')
     // The standard web CLI provides the browser entry and startup diagnostics.
     // Keep it attached so a headless user can open the page and stop the server.
-    const child = spawn(bin, args, { ...opts, detached: !web, stdio: web ? 'inherit' : 'ignore', shell: false })
+    const ipc = web && opts.env.DSH_HOPPER_WEB_PARENT === String(process.pid)
+    const stdio = ipc ? ['inherit','inherit','inherit','ipc'] : web ? 'inherit' : 'ignore'
+    const child = spawn(bin, args, { ...opts, detached: !web, stdio, shell: false })
     child.once('error', () => fail(new Error('启动 DSH 失败。')))
     child.once('spawn', () => {
       if (!web) child.unref()
-      else child.once('exit', code => { if (code) process.exitCode = code })
+
       ok(child)
     })
   })
@@ -307,7 +309,7 @@ function runningWeb(lock) {
   }
 }
 
-async function launchWeb(vendor, launch) {
+export async function launchWeb(vendor, launch, managed = false) {
   const lock = join(vendor, 'web-running.json')
   if (regular(lock)) {
     if (runningWeb(lock)) return false
@@ -322,15 +324,30 @@ async function launchWeb(vendor, launch) {
   const release = () => {
     if (regular(lock) && fs.readFileSync(lock, 'utf8') === owner) fs.unlinkSync(lock)
   }
-  try {
-    // Web CLI stays attached to this installer for its full lifetime.
+  // Keep the same instance lock across a requested, clean DSH shutdown.
+  // Leave an ordinary exit, crash, kill or launch failure stopped.
+  const supervise = async () => {
     const child = await launch()
-    child?.once?.('exit', release)
-    return true
-  } catch (error) {
-    release()
-    throw error
+    let armed = false
+    if (managed) child?.on?.('message', msg => {
+      if (msg === 'hopper:web:restart:1') armed = true
+    })
+    child?.once?.('exit', (code,signal) => {
+      if (armed && code === 75 && !signal && regular(lock) && fs.readFileSync(lock,'utf8') === owner) {
+        void supervise().catch(() => {
+          release()
+          process.exitCode = 1
+          console.error('DSH Web 重启失败，请按原方式启动该实例。')
+        })
+        return
+      }
+      if (code && child.spawnfile) process.exitCode = code
+      release()
+    })
   }
+  try { await supervise(); return true }
+  catch (error) { release(); throw error }
+
 }
 
 /** The caller owns enrollment and confirmation of each validated, missing plugin spec. */
@@ -440,7 +457,10 @@ export async function installDSH({ artifact, sha256, home, platform = process.pl
         const args = [...prefix, '--profile', 'web', '--host', '127.0.0.1']
         if (managedWeb) args.push('--port', '0')
         if (!openBrowser) args.push('--no-open')
-        if (!await launchWeb(vendor, () => launchProcess(bin, args, { env: cliOptions }))) return false
+        const webEnv = { ...cliOptions }
+        delete webEnv.DSH_HOPPER_WEB_PARENT
+        if (managedWeb) webEnv.DSH_HOPPER_WEB_PARENT = String(process.pid)
+        if (!await launchWeb(vendor, () => launchProcess(bin, args, { env: webEnv }), managedWeb)) return false
       }
       return true
     }

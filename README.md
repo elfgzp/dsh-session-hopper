@@ -10,7 +10,7 @@
 
 ## 快速开始
 
-**新电脑 · 预览版**　[下载 0.9.1-setup.3 单文件安装器](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1) · [安装步骤和验收记录](docs/one-file-setup.md)。保存为 `DSH-Setup.ps1`，Windows 在下载目录运行 `pwsh -NoProfile -File .\DSH-Setup.ps1`，macOS 或 Linux 运行 `sh ./DSH-Setup.ps1`。按提示输入 HTTPS 中继地址，或回车先在本机使用。
+**新电脑 · 预览版**　[下载 0.9.1-setup.4 单文件安装器](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1) · [安装步骤和验收记录](docs/one-file-setup.md)。保存为 `DSH-Setup.ps1`，Windows 在下载目录运行 `pwsh -NoProfile -File .\DSH-Setup.ps1`，macOS 或 Linux 运行 `sh ./DSH-Setup.ps1`。按提示输入 HTTPS 中继地址，或回车先在本机使用。
 
 ### 1. 安装插件
 

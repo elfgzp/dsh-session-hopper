@@ -77,7 +77,7 @@ test('A status message can be dismissed without responding to a pending upgrade'
   const {NoticeArea,find}=fixture([{items:[{id:'n',from:'peer',op:'updateNotice'}]}]);
   const calls=[];
   NoticeArea({call:req=>calls.push(req),t:()=> 'en',
-    notices:{get:()=> 'Sent',show:value=>calls.push(value)}});
+    notices:{get:()=> 'Sent',getChoice:()=>null,show:value=>calls.push(value)}});
   assert.ok(find('button','data-relay-upgrade'));
   const dismiss=find('button','data-relay-dismiss-toast');
   assert.ok(dismiss?.['aria-label']);
@@ -98,7 +98,8 @@ test('Update receipt identifies the target and never implies installation on del
   ]) {
     const {createNotices}=fixture();
     const notices=createNotices(async()=>reply,()=> 'zh');
-    await notices.renderUpdate({id:'id',name:'Office',instance:'i',maintenance:true,mutual:true}).props.onClick();
+    notices.renderUpdate({id:'id',name:'Office',instance:'i',maintenance:true,mutual:true}).props.onClick();
+    await notices.choose(notices.getChoice(),'idle');
     assert.match(notices.get(),/^Office · /);
     assert.match(notices.get(),expected);
     assert.doesNotMatch(notices.get(),/other private info/);
@@ -111,10 +112,115 @@ test('A double click sends one update notice, then allows a new check',async()=>
   let calls=0,resolve;
   const notices=createNotices(()=>{calls++;return new Promise(r=>resolve=r)},()=> 'en');
   const click=notices.renderUpdate({id:'office',instance:'i',maintenance:true,mutual:true}).props.onClick;
-  const first=click();click();
+  click();click();
+  const first=notices.choose(notices.getChoice(),'idle');click();
+  assert.equal(notices.getChoice(),null);
   assert.equal(calls,1);
   assert.match(notices.get(),/Checking/);
   resolve({received:true,state:'pending'});await first;
-  const second=click();assert.equal(calls,2);
+  click();
+  const second=notices.choose(notices.getChoice(),'idle');assert.equal(calls,2);
   resolve({received:true,state:'manual'});await second;notices.show('');
+});
+
+test('A remote restart needs a fresh confirmation bound to the chosen device and instance',async()=>{
+  const calls=[];
+  const {createNotices}=fixture();
+  const notices=createNotices(async p=>{calls.push(p);return {received:true,state:'manual'};},()=> 'zh');
+  const open=instance=>notices.renderUpdate({id:'a',instance,name:'Office',maintenance:true,mutual:true}).props.onClick();
+  function dialog(){
+    const {NoticeArea,find}=fixture();
+    const view=NoticeArea({call:()=>{},notices,t:()=> 'zh'});
+    return {view,click:key=>find('button','data-relay-'+key).onClick(),find};
+  }
+  open('old');
+  assert.equal(dialog().find('button','data-relay-confirm-now'),undefined);
+  dialog().click('update-now');
+  const first=dialog();
+  assert.match(JSON.stringify(first.view),/Office/);
+  assert.match(JSON.stringify(first.view),/中断/);
+  first.find('dialog').onCancel({preventDefault(){}});
+  assert.equal(notices.getChoice(),null);
+  open('current');
+  dialog().click('update-now');
+  first.click('confirm-now');
+  assert.equal(calls.length,0);
+  const confirm=dialog();
+  const sent=confirm.click('confirm-now');confirm.click('confirm-now');await sent;
+  assert.deepEqual(calls,[{op:'updateNow',target:'a',instance:'current',confirm:true}]);
+  assert.match(notices.get(),/本地安装包/);
+  notices.show('');
+  open('current');
+  await dialog().click('update-idle');
+  assert.deepEqual(calls[1],{op:'updateNotice',target:'a',instance:'current'});
+  notices.show('');
+});
+
+test('No immediate restart is silently downgraded on old relays or old plugins',async()=>{
+  const calls=[];
+  const {createNotices}=fixture();
+  const notices=createNotices(async p=>{calls.push(p);throw Object.assign(new Error(),{code:'INVALID'});},()=> 'en');
+  notices.renderUpdate({id:'old',maintenance:false}).props.onClick();
+  assert.equal(notices.getChoice(),null);
+  assert.match(notices.get(),/cannot receive/);
+  notices.renderUpdate({id:'new',instance:'i',mutual:true,maintenance:true}).props.onClick();
+  const menu=notices.getChoice();
+  notices.choose(menu,'confirm');
+  assert.equal(calls.length,0);
+  notices.choose(menu,'now');
+  await notices.choose(notices.getChoice(),'confirm');
+  assert.match(notices.get(),/relay/i);
+  assert.deepEqual(calls.map(p=>p.op),['updateNow']);
+  notices.show('');
+});
+
+test('Immediate requests disclose interruptions, distinguish installed updates and allow declining',async()=>{
+  for(const restartOnly of [true,false]){
+    const {NoticeArea,find}=fixture([{items:[
+      {id:'old',instance:'i',from:'a',op:'updateNotice',accepted:true},
+      {id:'n',instance:'i',from:'a',op:'updateNow',restartOnly},
+    ]}]);
+    const calls=[];
+    const notices={get:()=>'',getChoice:()=>null};
+    const view=NoticeArea({call:async p=>calls.push(p),notices,t:()=> 'zh'});
+    assert.match(JSON.stringify(view),/中断/);
+    assert.equal(JSON.stringify(view).includes('已安装'),restartOnly);
+    await find('button',restartOnly?'data-relay-upgrade':'data-relay-decline').onClick();
+    assert.deepEqual(calls[0],{op:restartOnly?'acceptUpdate':'decline',target:'a',instance:'i',noticeId:'n',confirm:true});
+  }
+});
+
+test('Only the separate immediate policy sends immediate approval',async()=>{
+  const calls=[];
+  const {UpdatePolicy,find}=fixture(['auto']);
+  UpdatePolicy({call:async p=>{calls.push(p);return {ok:true};},text:zh=>zh});
+  const select=find('select','data-relay-policy');
+  assert.equal(select.value,'auto');
+  for(const value of ['auto','immediate','manual']) await select.onChange({target:{value}});
+  assert.deepEqual(calls,[
+    {op:'autoUpdate',confirm:true,enabled:true},
+    {op:'autoUpdate',confirm:true,enabled:true,immediate:true},
+    {op:'autoUpdate',confirm:true,enabled:false},
+  ]);
+});
+
+test('update follow-up reports the actual version after reconnection, never just a delivery',async()=>{
+  for (const version of ['0.9.0','0.9.1']) {
+    const {createNotices}=fixture();
+    const notices=createNotices(async()=>({received:true,state:'automatic'}),()=> 'zh');
+    const peer={id:'head',name:'Studio',version:'0.9.0',instance:'i',online:true,mutual:true,maintenance:true};
+    notices.renderUpdate(peer).props.onClick();
+    notices.choose(notices.getChoice(),'now');
+    await notices.choose(notices.getChoice(),'confirm');
+    notices.observe({peers:[peer]});
+    notices.observe({peers:[{...peer,online:false,instance:''}]});
+    assert.doesNotMatch(notices.get(),/已重新连接/);
+    notices.observe({peers:[{...peer,instance:'new',version}]});
+    assert.match(notices.get(),/已重新连接/);
+    assert(notices.get().includes(version));
+    assert.equal(notices.get().includes('版本未变化'),version===peer.version);
+    notices.show('');
+    notices.observe({peers:[{...peer,instance:'third',version}]});
+    assert.equal(notices.get(),'');
+  }
 });

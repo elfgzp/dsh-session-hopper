@@ -9,7 +9,7 @@ const read=file=>readFileSync(new URL(file,root))
 const files=[
   'LICENSE','lib/bootstrap.mjs','lib/bootstrap-sync.mjs',
   'scripts/standalone-main.mjs','scripts/bootstrap.mjs','scripts/install-dsh.mjs',
-  'scripts/confirm-import.mjs','distribution/SHA256SUMS','distribution/dsh-session-hopper-0.9.1-setup.3.tgz'
+  'scripts/confirm-import.mjs','distribution/SHA256SUMS','distribution/dsh-session-hopper-0.9.1-setup.4.tgz'
 ]
 
 // Embedded via node -e. Backticks avoid PowerShell 5's native argument quoting.

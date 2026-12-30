@@ -97,7 +97,7 @@ test('the local exception survives reboots, blocks only inbound traffic and rema
  assert.equal((await receive(a,'catalog')).ok,true);
 });
 
-function updateTarget(t) {
+function updateTarget(t,restart) {
   const f=setup(t),calls=[];
   const name='dsh-session-hopper',currentVersion='0.8.0',version='0.9.0';
   const bundle={name,installed:true,enabled:true,availability:'profile',version:currentVersion,
@@ -113,13 +113,116 @@ function updateTarget(t) {
   };
   const agent={id:'agent',status:'idle',inbox:{nextTurn:[],nextStep:[]}};
   const ctx={pluginManager:manager,agents:{list:()=>[agent]},jobs:{list:()=>[]},waterfall:async()=>[]};
-  const app=createSessionAccess({service:{sessionPeers:()=>f.roster},preferences:createPreferences(f.file,()=> 'https://relay.invalid'),
-    updater:createUpdateRunner(ctx,{name,currentVersion})});
+  const open=()=>createSessionAccess({service:{sessionPeers:()=>f.roster},preferences:createPreferences(f.file,()=> 'https://relay.invalid'),
+    updater:createUpdateRunner(ctx,{name,currentVersion,restart})});
+  const app=open();
   const send=()=>f.receive(app,'updateNotice').then(reply=>reply.value);
+  const now=()=>f.receive(app,'updateNow').then(reply=>reply.value);
   const inbox=()=>app.call({op:'inbox'});
   const approve=async()=>f.owner(app,'acceptUpdate',{noticeId:(await inbox()).items[0].id,confirm:true});
-  return {...f,app,manager,bundle,candidate,agent,calls,send,inbox,approve};
+  return {...f,app,open,manager,bundle,candidate,agent,calls,send,inbox,approve,now};
 }
+
+test('immediate and idle requests keep separate approvals and local policy across restarts',async t=>{
+  let restarts=0;
+  const f=updateTarget(t,async()=>{restarts++;return true});
+  f.agent.status='running';
+  await f.app.call({op:'autoUpdate',confirm:true,enabled:true});
+  assert.equal((await f.inbox()).immediate,false);
+  assert.equal((await f.receive(f.app,'updateNow',{confirm:true})).code,'DENIED');
+  assert.deepEqual(await f.send(),{received:true,state:'busy'});
+  assert.deepEqual(await f.now(),{received:true,state:'pending'});
+  assert.deepEqual(await f.now(),{received:true,state:'pending'});
+  const [now,idle]=(await f.inbox()).items;
+  assert.equal(idle.op,'updateNotice');
+  assert.equal(now.op,'updateNow');
+  await f.app.tick();
+  assert.equal(f.calls.length,0);
+  await f.owner(f.app,'acceptUpdate',{noticeId:now.id,confirm:true});
+  assert.equal(f.calls.length,1);
+  assert.equal(restarts,1);
+  assert.equal((await f.inbox()).result.state,'restarting');
+  await f.app.call({op:'autoUpdate',confirm:true,enabled:true,immediate:true});
+  const next=f.open();
+  assert.equal((await next.call({op:'inbox'})).immediate,true);
+  assert.equal((await f.receive(next,'updateNow')).value.state,'automatic');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(restarts,2);
+  await next.call({op:'autoUpdate',confirm:true,enabled:true});
+  assert.equal((await f.open().call({op:'inbox'})).immediate,false);
+});
+
+test('a permission change cannot silently convert an earlier request to automatic',async t=>{
+  let restarts=0;
+  const f=updateTarget(t,async()=>{restarts++;return true});
+  assert.equal((await f.now()).state,'pending');
+  await f.app.call({op:'autoUpdate',enabled:true,immediate:true,confirm:true});
+  await f.app.tick();
+  assert.equal((await f.now()).state,'pending');
+  const {id}=(await f.inbox()).items[0];
+  await f.owner(f.app,'decline',{noticeId:id});
+  await assert.rejects(f.owner(f.app,'acceptUpdate',{noticeId:id,confirm:true}));
+  assert.equal(restarts,0);
+  assert.equal(f.calls.length,0);
+  f.roster.registration='7'.repeat(32);
+  assert.equal((await f.inbox()).immediate,false);
+  assert.equal((await f.now()).state,'pending');
+});
+
+test('immediate requests never imply remote install rights or bypass a missing restart hook',async t=>{
+  const f=updateTarget(t);
+  assert.equal((await f.now()).state,'unsupported');
+  f.bundle.source='file:archive.tgz';
+  assert.equal((await f.now()).state,'manual');
+  assert.equal((await f.inbox()).items.length,0);
+  assert.equal(f.calls.length,0);
+  f.peer.mutual=false;
+  assert.equal((await f.receive(f.app,'updateNow')).code,'DENIED');
+  const legacy=setup(t);
+  const app=legacy.open();
+  assert.equal((await legacy.receive(app,'updateNow')).value.state,'unsupported');
+  assert.equal((await app.call({op:'inbox'})).items.length,0);
+});
+
+test('a restart request for a staged install never falls back to a new install',async t=>{
+  let restarts=0;
+  const f=updateTarget(t,async()=>{restarts++;return true});
+  f.agent.status='running';
+  f.bundle.version=f.candidate.version;
+  assert.equal((await f.now()).state,'pending');
+  assert.equal((await f.inbox()).items[0].restartOnly,true);
+  f.bundle.version='0.8.0';
+  await f.approve();
+  assert.equal(f.calls.length,0);
+  assert.equal(restarts,0);
+  f.bundle.version=f.candidate.version;
+  assert.equal((await f.now()).state,'pending');
+  await f.approve();
+  assert.equal(f.calls.length,0);
+  assert.equal(restarts,1);
+});
+
+test('disconnect, loss of trust, removing immediate consent or stopping the plugin prevents restart',async t=>{
+  for(const change of [
+    f=>{f.roster.peers=[]}, f=>{f.roster.instance='after'}, f=>{f.peer.mutual=false},
+    f=>f.app.clear(), f=>f.app.call({op:'autoUpdate',enabled:true,confirm:true}),
+    f=>f.app.call({op:'control',target:f.peer.id,registration:f.peer.registration,enabled:false,confirm:true}),
+  ]){
+    let restarts=0;
+    const f=updateTarget(t,async()=>{restarts++;return true});
+    const original=f.manager.updateBundle;
+    f.manager.updateBundle=async(...args)=>{
+      const result=await original(...args);
+      await change(f);
+      return result;
+    };
+    await f.app.call({op:'autoUpdate',enabled:true,immediate:true,confirm:true});
+    assert.equal((await f.now()).state,'automatic');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(f.calls.length,1);
+    assert.equal(restarts,0);
+  }
+});
 
 test('notice reports file, missing source, current, pending restart and failures without queuing',async t=>{
   const f=updateTarget(t);

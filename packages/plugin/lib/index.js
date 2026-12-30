@@ -8098,10 +8098,10 @@ var require_browser = __commonJS({
           text = canvas;
           canvas = void 0;
         }
-        return new Promise(function(resolve, reject) {
+        return new Promise(function(resolve2, reject) {
           try {
             const data = QRCode2.create(text, opts);
-            resolve(renderFunc(data, canvas, opts));
+            resolve2(renderFunc(data, canvas, opts));
           } catch (e) {
             reject(e);
           }
@@ -8182,11 +8182,11 @@ var require_server = __commonJS({
     }
     function render(renderFunc, text, params) {
       if (!params.cb) {
-        return new Promise(function(resolve, reject) {
+        return new Promise(function(resolve2, reject) {
           try {
             const data = QRCode2.create(text, params.opts);
             return renderFunc(data, params.opts, function(err, data2) {
-              return err ? reject(err) : resolve(data2);
+              return err ? reject(err) : resolve2(data2);
             });
           } catch (e) {
             reject(e);
@@ -8252,7 +8252,7 @@ var require_lib = __commonJS({
 
 // src/index.js
 import { readFileSync as readFileSync6, writeFileSync as writeFileSync4, mkdirSync as mkdirSync4 } from "node:fs";
-import { join as join4, dirname as dirname4 } from "node:path";
+import { join as join5, dirname as dirname4 } from "node:path";
 import { homedir as homedir3 } from "node:os";
 import { randomInt as randomInt2 } from "node:crypto";
 
@@ -8898,7 +8898,7 @@ function enrollmentTransport(base, caFile, fetchImpl) {
     };
     const body = JSON.stringify(payload);
     if (!ca) return fetchImpl(url, { ...opts, body, redirect: "error" });
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       const req = httpsRequest(url, { ...opts, ca, rejectUnauthorized: true, agent: false }, (res) => {
         let size = 0;
         const chunks = [];
@@ -8910,7 +8910,7 @@ function enrollmentTransport(base, caFile, fetchImpl) {
         });
         res.on("end", () => {
           const status = res.statusCode;
-          resolve({
+          resolve2({
             status,
             ok: status >= 200 && status < 300,
             json: async () => JSON.parse(Buffer.concat(chunks).toString("utf8"))
@@ -9465,12 +9465,12 @@ function createRelayProxy({
   inlet.on("upgrade", (req, socket, head) => handleUpgrade(req, socket, head, true));
   track(inlet);
   const listeners = [server, inlet];
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve2, reject) => {
     server.once("error", reject);
     inlet.once("error", reject);
     server.listen(port, host, () => {
       inlet.listen(0, "127.0.0.1", () => {
-        resolve({
+        resolve2({
           server,
           inlet,
           port: server.address().port,
@@ -9717,10 +9717,10 @@ var RelayClient = class {
     if (!["generate", "status", "connect", "cancel", "unpair"].includes(req?.op) || Object.keys(req).some((k) => !fields.includes(k))) return fail3("INVALID");
     if (this._pairCalls.size >= 8 || ws.bufferedAmount > 2 * 1024 * 1024) return fail3("BUSY");
     const nonce = randomBytes(16).toString("hex");
-    return new Promise((resolve) => {
+    return new Promise((resolve2) => {
       const timer = setTimeout(() => this._finishPair(nonce, fail3("UNAVAILABLE")), this._sessionTimeout);
       timer.unref?.();
-      this._pairCalls.set(nonce, { resolve, timer });
+      this._pairCalls.set(nonce, { resolve: resolve2, timer });
       try {
         ws.send(JSON.stringify({ type: "session-pair", nonce, request: req }));
       } catch {
@@ -9747,7 +9747,7 @@ var RelayClient = class {
     if (!this._allowsSessionBody(payload, id2, instance)) throw sessionError("SESSION_INVALID");
     if (this._sessionCalls.size >= 8 || ws.bufferedAmount > 2 * 1024 * 1024) throw sessionError("SESSION_BUSY");
     const nonce = randomBytes(16).toString("hex");
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       const timer = setTimeout(() => {
         this._finishSession(nonce, "SESSION_TIMEOUT");
         if (this.ctl === ws && ws.readyState === wrapper_default.OPEN) {
@@ -9758,7 +9758,7 @@ var RelayClient = class {
         }
       }, this._sessionTimeout);
       timer.unref?.();
-      this._sessionCalls.set(nonce, { id: id2, instance, resolve, reject, timer });
+      this._sessionCalls.set(nonce, { id: id2, instance, resolve: resolve2, reject, timer });
       try {
         ws.send(JSON.stringify({ type: "session-request", nonce, id: id2, instance, body: payload }));
       } catch {
@@ -9768,7 +9768,8 @@ var RelayClient = class {
   }
   _allowsSessionBody(body, id2, instance) {
     if (SESSION_OPS.has(body?.op)) return true;
-    return (body?.op === "accessRequest" || body?.op === "updateNotice") && Object.keys(body).length === 1 && this._sessionView?.peers.some((p) => p.id === id2 && p.instance === instance && p.maintenance === true);
+    const immediate = body?.op === "updateNow";
+    return (immediate || body?.op === "accessRequest" || body?.op === "updateNotice") && Object.keys(body).length === 1 && this._sessionView?.peers.some((p) => p.id === id2 && p.instance === instance && p.maintenance === true && (!immediate || p.mutual === true));
   }
   _knowsSessionPeer(id2, instance) {
     return this._sessionView?.peers.some((p) => p.id === id2 && p.instance === instance);
@@ -10444,14 +10445,14 @@ function createRelayService({
       const previous = p.server.address()?.address;
       const host = enabled ? "0.0.0.0" : "127.0.0.1";
       if (previous === host) return;
-      const listen = (target) => new Promise((resolve, reject) => {
+      const listen = (target) => new Promise((resolve2, reject) => {
         const fail3 = (err) => {
           p.server.off("listening", ready);
           reject(err);
         };
         const ready = () => {
           p.server.off("error", fail3);
-          resolve();
+          resolve2();
         };
         p.server.once("error", fail3).once("listening", ready);
         p.server.listen(p.port, target);
@@ -10848,9 +10849,12 @@ function createPreferences(file, url) {
     automatic(r) {
       return !!scope(r) && state?.auto === scope(r);
     },
-    setAutomatic(r, on) {
+    immediate(r) {
+      return this.automatic(r) && state.immediate === scope(r);
+    },
+    setAutomatic(r, on, immediate = false) {
       if (!state || on && !scope(r)) throw new Error("Unavailable registration");
-      save({ ...state, auto: on ? scope(r) : false });
+      save({ ...state, auto: on ? scope(r) : false, immediate: on && immediate === true ? scope(r) : false });
     },
     reset() {
       save({ schema: 2, blocked: [], auto: false });
@@ -10873,7 +10877,7 @@ function noticeReceipt(state) {
 }
 function createInbox({ preferences, updater, roster }) {
   const pending = /* @__PURE__ */ new Map();
-  let running = false, result = null;
+  let running = false, result = null, generation3 = 0;
   function clean(r) {
     for (const [id2, q] of pending) {
       if (q.expiresAt <= Date.now() || q.destination !== r.instance || !r.peers.some((p) => p.id === q.from && p.instance === q.instance && p.registration === q.registration && p.maintenance && preferences?.permits(r, p))) pending.delete(id2);
@@ -10884,26 +10888,34 @@ function createInbox({ preferences, updater, roster }) {
     if (!q || q.from !== request2.target || q.instance !== request2.instance) throw Object.assign(new Error(), { code: "DENIED" });
     return q;
   }
+  function automatic(q, r) {
+    return q.op === "updateNow" ? q.autoNow && preferences.immediate?.(r) === true : preferences.automatic(r);
+  }
   function authorized(q) {
-    const r = roster();
-    return pending.has(q.id) && (q.accepted || preferences.automatic(r));
+    try {
+      const r = roster();
+      return pending.has(q.id) && (q.accepted === true || automatic(q, r));
+    } catch {
+      return false;
+    }
   }
   function queued(q, r) {
-    if (!q.accepted && !preferences.automatic(r)) return noticeReceipt("pending");
+    if (!q.accepted && !automatic(q, r)) return noticeReceipt("pending");
     if (q.busy) return noticeReceipt("busy");
     return noticeReceipt(q.accepted ? "accepted" : "automatic");
   }
   async function run(q) {
-    if (running || !pending.has(q.id) || q.op !== "updateNotice") return;
+    if (running || !pending.has(q.id)) return;
     running = true;
     try {
       if (!authorized(q)) return;
-      const reply = q.expectedVersion ? await updater.settings([], q.expectedVersion, () => authorized(q)) : await updater?.run();
+      const options = q.op === "updateNow" ? { immediate: true, restartOnly: q.restartOnly === true } : void 0;
+      const reply = q.expectedVersion ? await updater.settings([], q.expectedVersion, () => authorized(q), options) : await updater?.run();
       if (!pending.has(q.id)) return;
       const state = outcomes.has(reply?.state) ? reply.state : "failed";
-      q.busy = state === "busy";
+      q.busy = state === "busy" && q.op === "updateNotice";
       result = { state, from: q.from };
-      if (state !== "busy") pending.delete(q.id);
+      if (!q.busy) pending.delete(q.id);
     } catch {
       result = { state: "failed", from: q.from };
       pending.delete(q.id);
@@ -10916,6 +10928,7 @@ function createInbox({ preferences, updater, roster }) {
     find,
     remove: (id2) => pending.delete(id2),
     clear() {
+      generation3++;
       pending.clear();
       result = null;
     },
@@ -10924,7 +10937,8 @@ function createInbox({ preferences, updater, roster }) {
       for (const q of pending.values()) if (q.op === "updateNotice") await run(q);
     },
     async push(r, p, body) {
-      if (!p?.maintenance || !preferences?.permits(r, p) || body.op !== "updateNotice" || Object.keys(body).length !== 1) throw Object.assign(new Error(), { code: "DENIED" });
+      const immediate = body.op === "updateNow";
+      if (!p?.maintenance || !preferences?.permits(r, p) || !immediate && body.op !== "updateNotice" || Object.keys(body).length !== 1) throw Object.assign(new Error(), { code: "DENIED" });
       const existing = () => [...pending.values()].find((q2) => q2.from === p.id && q2.op === body.op);
       const previous = existing();
       if (previous) return queued(previous, r);
@@ -10937,14 +10951,19 @@ function createInbox({ preferences, updater, roster }) {
         destination: r.instance,
         expiresAt: Date.now() + 15 * 6e4
       };
+      const before = generation3;
+      if (immediate) q.autoNow = preferences.immediate?.(r) === true;
       let preview;
-      if (updater?.settings) preview = await updater.settings();
+      if (immediate) preview = await updater?.settings?.([], void 0, void 0, { immediate: true }) ?? { state: "unsupported" };
+      else if (updater?.settings) preview = await updater.settings();
       else if (!updater?.run) preview = { state: "unsupported" };
       const live = roster();
-      if (live.instance !== q.destination || !live.peers.some((x) => x.id === q.from && x.instance === q.instance && x.registration === q.registration && x.maintenance && preferences.permits(live, x)))
+      if (before !== generation3 || live.instance !== q.destination || !live.peers.some((x) => x.id === q.from && x.instance === q.instance && x.registration === q.registration && x.maintenance && preferences.permits(live, x)))
         throw Object.assign(new Error(), { code: "DENIED" });
       const duplicate = existing();
       if (duplicate) return queued(duplicate, live);
+      if (immediate && (running || preview.state === "busy")) return noticeReceipt("busy");
+      if (immediate && preview.state === "available" && !preview.latestVersion) return noticeReceipt("unsupported");
       if (preview && !["available", "busy"].includes(preview.state)) {
         const state = outcomes.has(preview.state) ? preview.state : "failed";
         result = { state, from: p.id };
@@ -10954,20 +10973,28 @@ function createInbox({ preferences, updater, roster }) {
       if (preview) {
         q.expectedVersion = preview.latestVersion;
         q.busy = preview.state === "busy";
+        if (immediate && preview.restartOnly === true) q.restartOnly = true;
       }
       pending.set(q.id, q);
       result = null;
-      if (preferences.automatic(live) && !q.busy) void run(q);
+      if (automatic(q, live) && !q.busy) void run(q);
       return queued(q, live);
     },
     async owner(r, p) {
-      if (p.op === "inbox") return { items: [...pending.values()], auto: !!preferences?.automatic(r), result };
+      if (p.op === "inbox") {
+        const items = [...pending.values()].sort((a, b) => Number(b.op === "updateNow") - Number(a.op === "updateNow"));
+        return { items, auto: !!preferences?.automatic(r), immediate: !!preferences?.immediate?.(r), result };
+      }
       if (p.op === "dismissUpdate") {
         result = null;
         return { ok: true };
       }
-      if (p.op === "autoUpdate" && p.confirm === true && typeof p.enabled === "boolean" && preferences) {
-        preferences.setAutomatic(r, p.enabled);
+      if (p.op === "autoUpdate" && p.confirm === true && typeof p.enabled === "boolean" && preferences && (p.immediate === void 0 || p.immediate === false || p.immediate === true && p.enabled)) {
+        preferences.setAutomatic(r, p.enabled, p.immediate);
+        generation3++;
+        if (p.immediate !== true) {
+          for (const q of pending.values()) if (q.op === "updateNow") q.autoNow = false;
+        }
         return { ok: true };
       }
       if (p.op === "decline") {
@@ -10976,7 +11003,7 @@ function createInbox({ preferences, updater, roster }) {
       }
       if (p.op === "acceptUpdate" && p.confirm === true) {
         const q = find(p);
-        if (q.op === "updateNotice" && !q.accepted && !running) {
+        if (!q.accepted && !running) {
           q.accepted = true;
           await run(q);
           return { ok: true };
@@ -11225,7 +11252,7 @@ function createSessionAccess({ service, host, preferences, updater }) {
   async function receive({ from, instance, body }) {
     try {
       const r = roster();
-      if (body?.op === "updateNotice") {
+      if (body?.op === "updateNotice" || body?.op === "updateNow") {
         const peer = r.peers.find((p) => p.id === from && p.instance === instance);
         return { ok: true, value: await inbox.push(r, peer, body) };
       }
@@ -11298,7 +11325,8 @@ function createSessionAccess({ service, host, preferences, updater }) {
     const peer = r.peers.find((x) => x.id === target && x.instance === instance);
     if (!peer.mutual) fail2("DENIED");
     if ((p.op === "organize" || p.filter) && !peer.native) fail2("DENIED");
-    if (p.op === "updateNotice") {
+    if (p.op === "updateNotice" || p.op === "updateNow") {
+      if (p.op === "updateNow" && (p.confirm !== true || Object.keys(p).some((k) => !["op", "target", "instance", "confirm"].includes(k)))) fail2("DENIED");
       if (!peer.maintenance) fail2("UNAVAILABLE");
       const reply2 = await service.requestSession({ id: target, instance, body: { op: p.op } });
       if (!connected() || roster().instance !== r.instance) fail2("OFFLINE");
@@ -11317,6 +11345,33 @@ function createSessionAccess({ service, host, preferences, updater }) {
     grants.clear();
     local = null;
   } };
+}
+
+// src/managed-restart.mjs
+import { isAbsolute as isAbsolute2, join as join2, resolve } from "node:path";
+function managedRestart(ctx, home, child = process) {
+  let pending = false;
+  const ready = () => {
+    const profile = ctx.get?.("profileContext");
+    return !pending && profile?.name === "web" && isAbsolute2(home) && profile.home === home && typeof profile.dir === "string" && resolve(profile.dir) === join2(home, "profiles", "web") && typeof ctx.get("appExit") === "function" && child.connected === true && typeof child.send === "function" && child.ppid > 1 && child.env.DSH_HOPPER_WEB_PARENT === String(child.ppid);
+  };
+  const restart = async () => {
+    if (!ready()) return false;
+    pending = true;
+    try {
+      await new Promise((ok, fail3) => child.send("hopper:web:restart:1", (err) => err ? fail3(err) : ok()));
+      if (!child.connected || child.env.DSH_HOPPER_WEB_PARENT !== String(child.ppid)) {
+        pending = false;
+        return false;
+      }
+      ctx.get("appExit")(75);
+      return true;
+    } catch {
+      pending = false;
+      return false;
+    }
+  };
+  return Object.assign(restart, { ready });
 }
 
 // src/update-runner.mjs
@@ -11369,14 +11424,37 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
   const version = release?.version;
   const spec = release?.spec;
   const unsupported = Object.freeze({ state: "unsupported" });
-  let running = false;
+  let running = false, restarting = false;
+  async function canRestart() {
+    try {
+      return typeof restart === "function" && (typeof restart.ready !== "function" || await restart.ready() === true);
+    } catch {
+      return false;
+    }
+  }
+  async function handoff(version2, authorized, immediate) {
+    const pending = { state: "restart-required", version: version2 };
+    try {
+      if (!await canRestart() || !immediate && !await idle(ctx)) return pending;
+      if ((immediate || authorized) && authorized?.() !== true) return pending;
+      if (await restart() === true) {
+        restarting = true;
+        return { state: "restarting", version: version2 };
+      }
+    } catch {
+    }
+    return pending;
+  }
+  function editable(bundle) {
+    return bundle?.installed && bundle.enabled && bundle.availability === "profile" && !bundle.error && !bundle.readOnlyReason && !bundle.official;
+  }
   async function check(manager, version2) {
     const next = parse(version2), current = parse(currentVersion);
     if (!next || !current || typeof manager?.listBundles !== "function" || typeof manager.updateBundle !== "function") return unsupported;
     if (!newer(next, current)) return { state: "current", version: currentVersion };
     const rows = await manager.listBundles({ names: [name2] });
     const bundle = rows.find((b) => b.name === name2);
-    if (!bundle?.installed || !bundle.enabled || bundle.availability !== "profile" || bundle.error || bundle.readOnlyReason || bundle.version !== currentVersion || bundle.official) return unsupported;
+    if (!editable(bundle) || bundle.version !== currentVersion) return unsupported;
     if (bundle.update === "registry") {
       if (spec !== void 0 || !bundle.source?.startsWith(name2 + "@") || !/^[~^]?[0-9A-Za-z][0-9A-Za-z.-]*$/.test(bundle.source.slice(name2.length + 1))) return unsupported;
     } else if (bundle.update === "git") {
@@ -11384,40 +11462,37 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
     } else return unsupported;
     return { state: "available", version: version2 };
   }
-  async function execute(apply2, version2, registry, authorized) {
-    if (running) return { state: "busy" };
+  async function execute(apply2, version2, registry, authorized, immediate = false) {
+    if (running || restarting) return { state: "busy" };
     if (apply2) running = true;
     try {
       const manager = ctx.get?.("pluginManager") ?? ctx.pluginManager;
       const status = await check(manager, version2);
       if (status.state !== "available") return status;
-      if (!await idle(ctx)) return { state: "busy", version: version2 };
+      if (immediate) {
+        if (!await canRestart()) return unsupported;
+      } else if (!await idle(ctx)) return { state: "busy", version: version2 };
       if (!apply2) return status;
-      if (authorized && !authorized()) return { state: "failed" };
+      if ((immediate || authorized) && authorized?.() !== true) return { state: "failed" };
       const receipt = await manager.updateBundle(name2, version2, {
         requestId: randomUUID2(),
         ...spec === void 0 ? {} : { spec },
         ...registry === void 0 ? {} : { registry }
       });
       const result = receipt?.result;
-      if (receipt?.from !== currentVersion || receipt.to !== version2 || receipt.step !== "install" || receipt.restore || result?.changed !== true || result.error || result.enabled === false || !["install", "enable"].includes(result.stage)) return { state: "failed" };
-      if (result.application === "applied") return { state: "applied", version: version2 };
-      if (result.application !== "restart-required") return { state: "failed" };
-      if (typeof restart === "function" && await idle(ctx)) {
-        try {
-          if (await restart() === true) return { state: "restarting", version: version2 };
-        } catch {
-        }
-      }
-      return { state: "restart-required", version: version2 };
+      if (receipt?.from !== currentVersion || receipt.to !== version2 || receipt.step !== "install" || receipt.restore || result?.changed !== true || result.error || result.enabled === false || result.target !== void 0 && result.target !== name2 || result.bundle !== void 0 && result.bundle !== name2 || result.version !== void 0 && result.version !== version2 || !["install", "enable"].includes(result.stage)) return { state: "failed" };
+      if (!["applied", "restart-required"].includes(result.application)) return { state: "failed" };
+      if (result.application === "applied" && !immediate) return { state: "applied", version: version2 };
+      return await handoff(version2, authorized, immediate);
     } catch {
       return { state: "failed" };
     } finally {
       if (apply2) running = false;
     }
   }
-  async function settings2(peers = [], expectedVersion, authorized) {
+  async function settings2(peers = [], expectedVersion, authorized, options = {}) {
     const info = { currentVersion, source: "unknown" };
+    const immediate = options.immediate === true;
     const current = parse(currentVersion);
     if (!current) return { ...info, state: "unsupported" };
     try {
@@ -11428,8 +11503,24 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
       if (file) info.source = "file";
       else if (["git", "registry"].includes(bundle?.update)) info.source = bundle.update;
       if (parse(bundle?.version) && newer(parse(bundle.version), current)) {
+        if (immediate) {
+          if (!editable(bundle) || !await canRestart()) return { ...info, state: "unsupported" };
+          if (running || restarting) return { ...info, state: "busy" };
+          if (expectedVersion === void 0)
+            return { ...info, state: "available", latestVersion: bundle.version, restartOnly: true };
+          if (expectedVersion !== bundle.version || options.restartOnly !== true || authorized?.() !== true)
+            return { ...info, state: "failed" };
+          running = true;
+          try {
+            const result2 = await handoff(bundle.version, authorized, true);
+            return { ...info, state: result2.state, latestVersion: bundle.version };
+          } finally {
+            running = false;
+          }
+        }
         return { ...info, state: "restart-required", latestVersion: bundle.version };
       }
+      if (options.restartOnly === true) return { ...info, state: "failed" };
       if (file || !release && info.source !== "registry") {
         info.peerCount = 0;
         for (const label of peers) {
@@ -11459,7 +11550,7 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
         registry = listing.registry;
       }
       if (expectedVersion !== void 0 && expectedVersion !== info.latestVersion) return { ...info, state: "failed" };
-      const result = await execute(expectedVersion !== void 0, info.latestVersion, registry, authorized);
+      const result = await execute(expectedVersion !== void 0, info.latestVersion, registry, authorized, immediate);
       return { ...info, state: result.state, ...result.state === "applied" ? { currentVersion: info.latestVersion } : {} };
     } catch {
       return { ...info, state: "failed" };
@@ -11702,12 +11793,12 @@ function createSessionHost(ctx, getReading = () => ctx.sessionStatus) {
 // src/setup.mjs
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { lstatSync, readFileSync as readFileSync4, renameSync as renameSync2, unlinkSync } from "node:fs";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 function matchesProfile(home, dir, profile) {
-  return (profile === "web" || profile === "desktop") && dir === join2(home, "profiles", profile);
+  return (profile === "web" || profile === "desktop") && dir === join3(home, "profiles", profile);
 }
 function settings(home) {
-  return JSON.parse(readFileSync4(join2(home, "dsh-relay", "settings.json"), "utf8"));
+  return JSON.parse(readFileSync4(join3(home, "dsh-relay", "settings.json"), "utf8"));
 }
 function nativeForProfile(home, profileDir, configured) {
   if (configured !== void 0) return configured === true;
@@ -11719,7 +11810,7 @@ function nativeForProfile(home, profileDir, configured) {
   }
 }
 async function activateJoin({ home, profileDir, service, url }) {
-  const file = join2(home, "dsh-relay", "setup-request.json");
+  const file = join3(home, "dsh-relay", "setup-request.json");
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
   const local = settings(home);
   if (local.setupProfile !== void 0 && !matchesProfile(home, profileDir, local.setupProfile)) return;
@@ -11746,7 +11837,7 @@ async function activateJoin({ home, profileDir, service, url }) {
 
 // src/settings.mjs
 import { readFileSync as readFileSync5, writeFileSync as writeFileSync3, mkdirSync as mkdirSync3, rmSync as rmSync3 } from "node:fs";
-import { join as join3, dirname as dirname3 } from "node:path";
+import { join as join4, dirname as dirname3 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 
 // src/ip.mjs
@@ -11758,9 +11849,9 @@ function isValidIpv4(value) {
 }
 
 // src/settings.mjs
-var SETTINGS_REL = join3("dsh-relay", "settings.json");
+var SETTINGS_REL = join4("dsh-relay", "settings.json");
 function settingsPath() {
-  return join3(process.env.DSH_HOME ?? join3(homedir2(), ".dsh"), SETTINGS_REL);
+  return join4(process.env.DSH_HOME ?? join4(homedir2(), ".dsh"), SETTINGS_REL);
 }
 function read() {
   try {
@@ -11880,10 +11971,10 @@ var name = "dsh-session-hopper";
 var inject = ["connection", "webServer"];
 var PIN_RE = /^[a-zA-Z0-9]{8}$/;
 function homeDir() {
-  return process.env.DSH_HOME ?? join4(homedir3(), ".dsh");
+  return process.env.DSH_HOME ?? join5(homedir3(), ".dsh");
 }
 function pinPath(kind) {
-  return join4(homeDir(), "dsh-relay", kind === "public" ? "token" : "token-lan");
+  return join5(homeDir(), "dsh-relay", kind === "public" ? "token" : "token-lan");
 }
 function readPin(kind) {
   try {
@@ -12008,7 +12099,7 @@ function apply(ctx, config = {}, internals = {}) {
     log: logger
   });
   let sessionHost = null;
-  const preferences = createPreferences(join4(home, "dsh-relay", "session-permissions.json"), relayUrl);
+  const preferences = createPreferences(join5(home, "dsh-relay", "session-permissions.json"), relayUrl);
   if (nativeEnabled && typeof ctx.webServer?.registerUpgrade === "function") {
     ctx.inject?.(["connection:authentication"], (scope) => {
       const roster = () => service.sessionPeers();
@@ -12035,7 +12126,7 @@ function apply(ctx, config = {}, internals = {}) {
       }, "dsh-session-hopper: withdraw native views");
     });
   }
-  const updater = createUpdateRunner(ctx, { name, currentVersion: pluginVersion, release: config.updateRelease, restart: internals.restart });
+  const updater = createUpdateRunner(ctx, { name, currentVersion: pluginVersion, release: config.updateRelease, restart: internals.restart ?? managedRestart(ctx, home) });
   const sessions = createSessionAccess({ service, host: () => sessionHost, preferences, updater });
   const maintenance = setInterval(() => {
     void sessions.tick();

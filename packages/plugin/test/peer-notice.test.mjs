@@ -113,7 +113,8 @@ test('relay enforces notice shape and opt-in on both connections', async t => {
     await until(() => reply);
     assert.equal(reply.error, 'SESSION_INVALID');
   }
-  for (const op of ['updateNotice', 'accessRequest']) {
+  await invalid(a,'two',{op:'updateNow'});
+  for (const op of ['updateNotice', 'accessRequest', 'updateNow']) {
     await invalid(a, 'two', { op, url: 'unused' });
     await invalid(a, 'old', { op });
     await invalid(old, 'one', { op });

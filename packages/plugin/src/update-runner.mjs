@@ -58,7 +58,30 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
   const version = release?.version;
   const spec = release?.spec;
   const unsupported = Object.freeze({ state: 'unsupported' });
-  let running = false;
+  let running = false, restarting = false;
+  async function canRestart() {
+    try {
+      return typeof restart==='function' && (typeof restart.ready!=='function' || await restart.ready()===true);
+    } catch { return false; }
+  }
+  async function handoff(version,authorized,immediate) {
+    const pending={state:'restart-required',version};
+    try {
+      if (!await canRestart() || (!immediate && !await idle(ctx))) return pending;
+      // Installation may have stopped the plugin or revoked access. Resolve
+      // consent again after any asynchronous host capability checks.
+      if ((immediate || authorized) && authorized?.()!==true) return pending;
+      if (await restart()===true) {
+        restarting=true;
+        return {state:'restarting',version};
+      }
+    } catch { /* The update is installed, but the host did not confirm restart. */ }
+    return pending;
+  }
+  function editable(bundle) {
+    return bundle?.installed && bundle.enabled && bundle.availability==='profile' &&
+      !bundle.error && !bundle.readOnlyReason && !bundle.official;
+  }
   async function check(manager,version) {
     const next = parse(version), current = parse(currentVersion);
     if (!next || !current || typeof manager?.listBundles !== 'function' ||
@@ -66,8 +89,7 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
     if (!newer(next, current)) return { state: 'current', version: currentVersion };
     const rows = await manager.listBundles({ names: [name] });
     const bundle = rows.find(b => b.name === name);
-    if (!bundle?.installed || !bundle.enabled || bundle.availability !== 'profile' || bundle.error ||
-        bundle.readOnlyReason || bundle.version !== currentVersion || bundle.official) return unsupported;
+    if (!editable(bundle) || bundle.version !== currentVersion) return unsupported;
     if (bundle.update === 'registry') {
       if (spec !== undefined || !bundle.source?.startsWith(name + '@') ||
           !/^[~^]?[0-9A-Za-z][0-9A-Za-z.-]*$/.test(bundle.source.slice(name.length + 1))) return unsupported;
@@ -77,18 +99,20 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
     return { state: 'available', version };
   }
 
-  async function execute(apply,version,registry,authorized) {
-    if (running) return { state: 'busy' };
+  async function execute(apply,version,registry,authorized,immediate=false) {
+    if (running || restarting) return { state: 'busy' };
     if (apply) running = true;
     try {
       const manager = ctx.get?.('pluginManager') ?? ctx.pluginManager;
       const status = await check(manager,version);
       if (status.state !== 'available') return status;
-      if (!await idle(ctx)) return { state: 'busy', version };
+      if (immediate) {
+        if (!await canRestart()) return unsupported;
+      } else if (!await idle(ctx)) return { state: 'busy', version };
       if (!apply) return status;
       // Listing releases and waiting on activity can outlive the pairing,
       // the request or local consent. Recheck immediately before writing.
-      if (authorized && !authorized()) return { state: 'failed' };
+      if ((immediate || authorized) && authorized?.()!==true) return { state: 'failed' };
       const receipt = await manager.updateBundle(name, version, {
         requestId: randomUUID(), ...(spec === undefined ? {} : { spec }),
         ...(registry===undefined?{}:{registry}),
@@ -96,17 +120,13 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
       const result = receipt?.result;
       if (receipt?.from !== currentVersion || receipt.to !== version || receipt.step !== 'install' ||
           receipt.restore || result?.changed !== true || result.error || result.enabled === false ||
+          (result.target!==undefined && result.target!==name) ||
+          (result.bundle!==undefined && result.bundle!==name) ||
+          (result.version!==undefined && result.version!==version) ||
           !['install', 'enable'].includes(result.stage)) return { state: 'failed' };
-      if (result.application === 'applied') return { state: 'applied', version };
-      if (result.application !== 'restart-required') return { state: 'failed' };
-      if (typeof restart === 'function' && await idle(ctx)) {
-        try {
-          if (await restart() === true) return { state: 'restarting', version };
-        } catch {
-          // Installation succeeded, but no restart was confirmed.
-        }
-      }
-      return { state: 'restart-required', version };
+      if (!['applied','restart-required'].includes(result.application)) return { state: 'failed' };
+      if (result.application==='applied' && !immediate) return { state: 'applied', version };
+      return await handoff(version,authorized,immediate);
     } catch {
       return { state: 'failed' };
     } finally {
@@ -115,8 +135,9 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
   }
   // expectedVersion is an optimistic check against the version displayed by
   // Settings. It must never supply the package/version to updateBundle.
-  async function settings(peers=[],expectedVersion,authorized) {
+  async function settings(peers=[],expectedVersion,authorized,options={}) {
     const info={currentVersion,source:'unknown'};
+    const immediate=options.immediate===true;
     const current=parse(currentVersion);
     if(!current)return {...info,state:'unsupported'};
     try {
@@ -127,8 +148,23 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
       if(file)info.source='file';
       else if(['git','registry'].includes(bundle?.update))info.source=bundle.update;
       if (parse(bundle?.version) && newer(parse(bundle.version),current)) {
+        if (immediate) {
+          if (!editable(bundle) || !await canRestart()) return {...info,state:'unsupported'};
+          if (running || restarting) return {...info,state:'busy'};
+          if (expectedVersion===undefined)
+            return {...info,state:'available',latestVersion:bundle.version,restartOnly:true};
+          if (expectedVersion!==bundle.version || options.restartOnly!==true || authorized?.()!==true)
+            return {...info,state:'failed'};
+          running=true;
+          try {
+            const result=await handoff(bundle.version,authorized,true);
+            return {...info,state:result.state,latestVersion:bundle.version};
+          } finally {running=false;}
+        }
         return {...info,state:'restart-required',latestVersion:bundle.version};
       }
+      // Approval to restart a staged version is not approval to reinstall it.
+      if (options.restartOnly===true) return {...info,state:'failed'};
       if (file || (!release && info.source!=='registry')) {
         info.peerCount=0;
         for(const label of peers) {
@@ -160,7 +196,7 @@ export function createUpdateRunner(ctx, { name = 'dsh-session-hopper', currentVe
         registry=listing.registry;
       }
       if (expectedVersion!==undefined && expectedVersion!==info.latestVersion)return {...info,state:'failed'};
-      const result=await execute(expectedVersion!==undefined,info.latestVersion,registry,authorized);
+      const result=await execute(expectedVersion!==undefined,info.latestVersion,registry,authorized,immediate);
       return {...info,state:result.state,...(result.state==='applied'?{currentVersion:info.latestVersion}:{})};
     } catch { return {...info,state:'failed'}; }
   }

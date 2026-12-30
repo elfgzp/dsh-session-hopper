@@ -281,6 +281,25 @@ test('notice responses expose only known states and remain compatible with recei
   await assert.rejects(access.call(notice),denied);
 });
 
+test('immediate notices require local confirmation and an exact, mutually paired target',async()=>{
+  const peer={id:'b',instance:'remote',mutual:true,maintenance:true};
+  const live={self:'a',instance:'x',peers:[peer]};
+  const sent=[];
+  const service={sessionPeers:()=>live,async requestSession({body}){
+    sent.push(body);
+    return {ok:true,value:{received:true,state:'pending'}};
+  }};
+  const access=createSessionAccess({service});
+  const request={op:'updateNow',target:'b',instance:'remote'};
+  await assert.rejects(access.call(request),denied);
+  await assert.rejects(access.call({...request,confirm:1}),denied);
+  peer.mutual=false;
+  await assert.rejects(access.call({...request,confirm:true}),denied);
+  peer.mutual=true;
+  assert.deepEqual(await access.call({...request,confirm:true}),{received:true,state:'pending'});
+  assert.deepEqual(sent,[{op:'updateNow'}]);
+});
+
 test('file installs do not advertise a different device package as available',async()=>{
   const service={sessionPeers:()=>({self:'a',instance:'local',peers:[{id:'b',mutual:true,version:'0.9.4'}]})};
   const currentVersion='0.8.0-rc.18';

@@ -969,6 +969,7 @@ export function apply(ctx) {
   const navigation = createWorkspaceNavigation();
   ctx.effect(() => navigation.attach(globalThis.document), 'dsh-relay: native list navigation');
   const notices = createNotices(call,t);
+  ctx.effect(()=>index.subscribe(()=>notices.observe(index.get().devices)), 'dsh-relay: verify reconnected version');
   ctx.slots.inject('shell.overlay', () => ctx.slots.register(
     {name:'shell.overlay',id:'dsh-relay.requests',order:101,locale:'dsh-relay'},
     () => {

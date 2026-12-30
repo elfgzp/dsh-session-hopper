@@ -211,9 +211,11 @@ function createSessionRouter(options) {
     const fail = error => send(source, { type: 'session-return', nonce, error });
     const target = links.get(id);
     if (!current(target) || source === target || target.instance !== instance) return fail('SESSION_OFFLINE');
-    const notice = body?.op === 'updateNotice' || body?.op === 'accessRequest';
+    const immediate = body?.op === 'updateNow';
+    const notice = immediate || body?.op === 'updateNotice' || body?.op === 'accessRequest';
     if (notice) {
-      if (!source.maintenance || !target.maintenance || Object.keys(body).length !== 1) return fail('SESSION_INVALID');
+      if (!source.maintenance || !target.maintenance || Object.keys(body).length !== 1 ||
+          (immediate && !mutual(source, target))) return fail('SESSION_INVALID');
     } else if (!operations.has(body?.op)) return fail('SESSION_INVALID');
     if (Buffer.byteLength(JSON.stringify(body)) > 16 * 1024) return fail('SESSION_TOO_LARGE');
     let outbound = 0, inbound = 0;
@@ -230,7 +232,7 @@ function createSessionRouter(options) {
     const ticket = fresh();
     const timer = setTimeout(() => finish(ticket, { error: 'SESSION_TIMEOUT' }), 30_000);
     timer.unref?.();
-    calls.set(ticket, { source, target, nonce, timer, mutual: mutual(source, target) && !notice });
+    calls.set(ticket, { source, target, nonce, timer, mutual: immediate || (!notice && mutual(source, target)) });
     if (!send(target, {
       type: 'session-invoke', ticket, toInstance: target.instance,
       from: source.id, instance: source.instance, body,

@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-> 新电脑可使用 [0.9.1-setup.3 预览版安装器](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/one-file-setup.md)。稳定版 0.9.0 使用下方完整的 GitHub Release 安装包地址。已使用 DSH Relay 的用户请先阅读[迁移步骤](#安装与升级说明)，停用旧插件。
+> 新电脑可使用 [0.9.1-setup.4 预览版安装器](https://github.com/elfgzp/dsh-session-hopper/blob/feat/workspace-tabs-and-setup/docs/one-file-setup.md)。稳定版 0.9.0 使用下方完整的 GitHub Release 安装包地址。已使用 DSH Relay 的用户请先阅读[迁移步骤](#安装与升级说明)，停用旧插件。
 
 **桌面版**　在「插件 → 添加插件」粘贴下方完整安装包地址，安装并启用。使用插件市场时请核对来源 **elfgzp/dsh-session-hopper#plugin**。
 

@@ -101,6 +101,52 @@ test('restart requires a successful install, explicit callback and second idle c
   }
 });
 
+test('immediate updates require a ready DSH restart and explicit authorization',async()=>{
+  const now={immediate:true};
+  for(const ready of [undefined,async()=>false,async()=>{throw Error('unavailable')}]) {
+    const restart=ready && Object.assign(async()=>true,{ready});
+    const f=setup({restart});
+    assert.equal((await f.runner.settings([],undefined,undefined,now)).state,'unsupported');
+    assert.equal((await f.runner.settings([],to,()=>true,now)).state,'unsupported');
+    assert.equal(f.calls.length,0);
+  }
+  let restarts=0;
+  const f=setup({restart:async()=>{restarts++;return true}});
+  f.agent.status='running';
+  assert.equal((await f.runner.settings([],undefined,undefined,now)).state,'available');
+  assert.equal((await f.runner.settings([],to,undefined,now)).state,'failed');
+  assert.equal((await f.runner.settings([],to,()=>false,now)).state,'failed');
+  assert.equal((await f.runner.settings([],'1.2.3',()=>true,now)).state,'failed');
+  assert.equal(f.calls.length,0);
+  assert.equal(restarts,0);
+  assert.equal((await f.runner.settings([],to,()=>true,now)).state,'restarting');
+  assert.equal(restarts,1);
+  assert.equal(f.calls.length,1);
+});
+
+test('immediate requests recheck authorization after installation and never restart failed installs',async()=>{
+  for(const fail of ['unready','revoked','error','rollback','conflict','wrong-target','wrong-bundle','wrong-version']){
+    let ready=true,allowed=true,count=0;
+    const restart=Object.assign(async()=>{count++;return true},{ready:async()=>ready});
+    const f=setup({restart});
+    f.result.result.application='restart-required';
+    f.ctx.pluginManager.updateBundle=async()=>{
+      if(fail==='unready') ready=false;
+      if(fail==='revoked') allowed=false;
+      if(fail==='error') f.result.result.error=true;
+      if(fail==='rollback') f.result.restore={};
+      if(fail==='conflict') f.result.to='1.1.0';
+      if(fail==='wrong-target') f.result.result.target='other';
+      if(fail==='wrong-bundle') f.result.result.bundle='other';
+      if(fail==='wrong-version') f.result.result.version=from;
+      return f.result;
+    };
+    const result=await f.runner.settings([],to,()=>allowed,{immediate:true});
+    assert.equal(result.state,['unready','revoked'].includes(fail)?'restart-required':'failed',fail);
+    assert.equal(count,0);
+  }
+});
+
 test('work starting during the async activity check also blocks the update', async () => {
   const f = setup();
   let started = false;

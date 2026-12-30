@@ -10,7 +10,7 @@ From your laptop, hop into a conversation on your development machine and pick u
 
 ## Quick start
 
-**New computer · 0.9.1-setup.3 preview** — [Save DSH-Setup.ps1](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1). Run `pwsh -NoProfile -File .\DSH-Setup.ps1` on Windows or `sh ./DSH-Setup.ps1` on macOS or Linux. Enter a trusted HTTPS relay URL or press Enter to start locally. The installer includes the plugin. Continue with [pairing](#pair-two-computers).
+**New computer · 0.9.1-setup.4 preview** — [Save DSH-Setup.ps1](https://raw.githubusercontent.com/elfgzp/dsh-session-hopper/feat/workspace-tabs-and-setup/DSH-Setup.ps1). Run `pwsh -NoProfile -File .\DSH-Setup.ps1` on Windows or `sh ./DSH-Setup.ps1` on macOS or Linux. Enter a trusted HTTPS relay URL or press Enter to start locally. The installer includes the plugin. Continue with [pairing](#pair-two-computers).
 
 > For stable 0.9.0, use the full GitHub Release URL below. If you use DSH Relay, [disable it before installing DSH Session Hopper](#migrate-from-dsh-relay).
 

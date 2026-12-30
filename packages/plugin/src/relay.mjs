@@ -294,8 +294,10 @@ export class RelayClient {
 
   _allowsSessionBody(body, id, instance) {
     if (SESSION_OPS.has(body?.op)) return true;
-    return (body?.op === 'accessRequest' || body?.op === 'updateNotice') && Object.keys(body).length === 1
-      && this._sessionView?.peers.some(p => p.id === id && p.instance === instance && p.maintenance === true);
+    const immediate = body?.op === 'updateNow';
+    return (immediate || body?.op === 'accessRequest' || body?.op === 'updateNotice') && Object.keys(body).length === 1
+      && this._sessionView?.peers.some(p => p.id === id && p.instance === instance && p.maintenance === true
+        && (!immediate || p.mutual === true));
   }
 
   _knowsSessionPeer(id, instance) {

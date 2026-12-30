@@ -214,7 +214,7 @@ export function createSessionAccess({service,host,preferences,updater}) {
   async function receive({from,instance,body}) {
     try {
       const r=roster();
-      if (body?.op==='updateNotice') {
+      if (body?.op==='updateNotice' || body?.op==='updateNow') {
         const peer=r.peers.find(p=>p.id===from && p.instance===instance);
         return {ok:true,value:await inbox.push(r,peer,body)};
       }
@@ -291,7 +291,9 @@ export function createSessionAccess({service,host,preferences,updater}) {
     const peer=r.peers.find(x=>x.id===target && x.instance===instance);
     if (!peer.mutual) fail('DENIED');
     if ((p.op==='organize'||p.filter) && !peer.native) fail('DENIED');
-    if (p.op==='updateNotice') {
+    if (p.op==='updateNotice' || p.op==='updateNow') {
+      if (p.op==='updateNow' && (p.confirm!==true ||
+          Object.keys(p).some(k=>!['op','target','instance','confirm'].includes(k)))) fail('DENIED');
       if (!peer.maintenance) fail('UNAVAILABLE');
       const reply=await service.requestSession({id:target,instance,body:{op:p.op}});
       if (!connected() || roster().instance!==r.instance) fail('OFFLINE');
