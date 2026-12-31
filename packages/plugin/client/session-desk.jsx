@@ -7,6 +7,14 @@ import {blankWorkspaceChip, workspaceLabelMatches} from './native-child.js';
 
 const failure = e => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : 'UNAVAILABLE';
 const blocked = code => ['DENIED', 'OFFLINE', 'UNAVAILABLE', 'NOT_FOUND', 'HOST_UNAVAILABLE', 'SESSION_NOT_FOUND', 'WORKSPACE_NOT_FOUND'].includes(code);
+const transient = code => ['OFFLINE','UNAVAILABLE','HOST_UNAVAILABLE','HOST_TIMEOUT','TIMEOUT',
+  'CATALOG_TIMEOUT','COMPOSER_TIMEOUT','OPEN_TIMEOUT','PAGE_TIMEOUT','PAGE_FAILED'].includes(code);
+// Only a named, existing remote session is safe to reopen. Never recreate a
+// blank, transfer a draft, or replay an operation when a connection changes.
+const resumable = p => p.native && !p.local && !p.deviceSettings && !p.retired &&
+  p.resumeId && p.sessionId && p.workspaceId && !p.pending && !p.draft;
+const reconnecting = p => resumable(p) && transient(p.blocked);
+const pauseReason = (p,reason) => p.blocked && p.blocked!=='HIDDEN' && !transient(p.blocked) ? p.blocked : reason;
 const address = ({ target, instance, workspaceId }) => ({ target, instance, workspaceId });
 const sameDevice = (a, b) => a.target === b.target && a.instance === b.instance;
 const sameWorkspace = (a, b) => sameDevice(a, b) && a.workspaceId === b.workspaceId;
@@ -46,7 +54,9 @@ export function createSessionDesk(call, navigate) {
   const peer = id => state.devices?.peers.find(d => d.id === id);
   function unavailable(route) {
     const d = peer(route.target);
-    if (!d?.online || !d.instance || d.instance !== route.instance) return 'OFFLINE';
+    if (!d?.online || !d.instance) return 'OFFLINE';
+    if (route.resumeId && (route.resumeId!==d.resumeId || !d.mutual || d.local)) return 'DENIED';
+    if (d.instance !== route.instance) return 'OFFLINE';
     if (route.deviceSettings && (d.local || !d.native || d.mutual!==true)) return 'DENIED';
     if (!d.capable || (route.native && !route.local && !d.native)) return 'UNAVAILABLE';
     if (!d.local && (d.mutual === false || (d.pairing && !d.mutual))) return 'DENIED';
@@ -75,7 +85,7 @@ export function createSessionDesk(call, navigate) {
     fields.panes = state.panes.map(p => {
       if (!sameDevice(p, route)) return p;
       reads.delete(p.key);
-      return { ...p, title: '', workspace: '', messages: [], busy: false, loading: false, blocked: reason };
+      return { ...p, title: '', workspace: '', messages: [], busy: false, loading: false, blocked: pauseReason(p,reason) };
     });
     update(fields);
   }
@@ -124,7 +134,7 @@ export function createSessionDesk(call, navigate) {
         reads.clear(); writes.clear();
         selection++; listing++;
         const panes = previous.self === devices.self ? state.panes.map(p => ({
-          ...p, title: '', workspace: '', messages: [], blocked: 'OFFLINE', retired: true, pending: false, busy: false, loading: false,
+          ...p, title: '', workspace: '', messages: [], blocked: pauseReason(p,'OFFLINE'), retired: !resumable(p), pending: false, busy: false, loading: false,
         })) : [];
         update({ devices, problem: null, panes, visible: panes.length ? state.visible : [], selection: null, loading: false,
           ...emptyPages(), workspaces: [], error: 'OFFLINE' });
@@ -215,6 +225,58 @@ export function createSessionDesk(call, navigate) {
       if (ticket === selection && active) lock(route, failure(e));
     }
   }
+  const checking = new Set();
+  function postpone(p,reason) {
+    const retries=(p.retries || 0)+1;
+    patch(p.key,{blocked:reason,retries,retryAt:Date.now()+Math.min(30000,1200*2**Math.min(retries,5)),
+      title:'',workspace:'',messages:[],busy:false,loading:false});
+  }
+  function nativeInterrupted(route,reason) {
+    const p=pane(route.key);
+    if(!p || p.blocked || p.generation!==route.generation || !sameDevice(p,route) || !resumable(p))return false;
+    if(!transient(reason) && !['DENIED','PAGE_DENIED','SESSION_NOT_FOUND','WORKSPACE_NOT_FOUND'].includes(reason))return false;
+    retained.drop(p.key);
+    postpone(p,reason);
+    return true;
+  }
+  // Called after fresh discovery. A registration identifies the paired machines
+  // across socket changes, but grants no access. Recheck the catalog, then let
+  // the native child verify the exact session and composer before revealing it.
+  async function reconnect(manualKey) {
+    if(!active || state.problem || state.preferences || state.preview)return;
+    const ticket=clock, source=state.devices?.instance;
+    const catalogs=new Map();
+    await Promise.all(state.visible.map(async key=>{
+      const p=pane(key);
+      if(!p || !reconnecting(p) || checking.has(key) ||
+          (manualKey ? key!==manualKey : p.retryAt>Date.now()))return;
+      const d=peer(p.target);
+      if(!d?.online || !d.instance || !d.capable)return;
+      if(d.local || !d.native || d.mutual!==true || d.resumeId!==p.resumeId)return patch(key,{blocked:'DENIED'});
+      const current=()=>{
+        const tab=pane(key), live=peer(p.target);
+        return active && clock===ticket && !state.preferences && !state.problem && source===state.devices?.instance &&
+          state.visible.includes(key) && tab && reconnecting(tab) && tab.generation===p.generation &&
+          sameWorkspace(tab,p) && tab.sessionId===p.sessionId && tab.resumeId===p.resumeId &&
+          live?.instance===d.instance && live.resumeId===p.resumeId && live.mutual===true &&
+          live.native && live.capable && live.online && !live.local;
+      };
+      checking.add(key);
+      try {
+        if(!catalogs.has(d.id))catalogs.set(d.id,call({op:'catalog',target:d.id,instance:d.instance}));
+        const {workspaces}=await catalogs.get(d.id);
+        if(!current())return;
+        const workspace=workspaces.find(w=>w.id===p.workspaceId);
+        if(!workspace)return patch(key,{blocked:'DENIED'});
+        if(state.panes.some(q=>q.key!==key && !q.retired && !q.blocked && q.target===p.target &&
+            q.workspaceId===p.workspaceId && q.sessionId===p.sessionId))return patch(key,{blocked:'SESSION_NOT_FOUND'});
+        patch(key,{instance:d.instance,generation:(p.generation||0)+1,name:d.name,workspace:workspace.name,
+          workspaceChoices:p.workspaceChoices ? workspaces : undefined,blocked:null,error:null,retryAt:0});
+      } catch(e) {
+        if(current())postpone(p,failure(e));
+      } finally {checking.delete(key)}
+    }));
+  }
   async function verifyNative() {
     const ticket=clock;
     const hosts=new Map(state.panes.filter(p=>p.native && !p.local && !p.blocked && enabled(p)).map(p=>[p.target,p]));
@@ -280,7 +342,7 @@ export function createSessionDesk(call, navigate) {
       update({atLimit:true});
       return;
     }
-    const item = { ...route, key, native, local:!!machine.local, title: row?.title, sessionId: row?.id, loading: !!row && !native,
+    const item = { ...route, key, native, resumeId:machine.resumeId, local:!!machine.local, title: row?.title, sessionId: row?.id, loading: !!row && !native,
       name: peer(route.target).name, workspace: state.workspaces.find(w => w.id === route.workspaceId)?.name,
       // A second pane may point at another host. Never borrow its catalog.
       workspaceChoices:native && !row ? state.workspaces : undefined,
@@ -337,7 +399,7 @@ export function createSessionDesk(call, navigate) {
       if(!tab){
         // As with a local detour, defer all reads and native frames until activation.
         if(d.native && !d.local && panes.filter(p=>p.native && !p.retired && !p.local).length>=6)continue;
-        tab={key:String(++sequence),target:d.id,instance:d.instance,workspaceId:row.workspaceId,
+        tab={key:String(++sequence),target:d.id,instance:d.instance,resumeId:d.resumeId,workspaceId:row.workspaceId,
           sessionId:row.id,title:row.title,name:d.name,native:!!(d.native || d.local),local:!!d.local,
           messages:[],draft:'',blocked:'HIDDEN'};
         panes.push(tab);
@@ -460,7 +522,7 @@ export function createSessionDesk(call, navigate) {
         const view = await call({ op:'read', target, instance, workspaceId, sessionId });
         if (!current() || !enabled(item) || view.id !== sessionId || view.workspaceId !== workspaceId) return null;
         return { target, instance, workspaceId, sessionId, key:String(++sequence), draft:'',
-          native:!!(peer(target).native || peer(target).local),local:!!peer(target).local,
+          resumeId:peer(target).resumeId,native:!!(peer(target).native || peer(target).local),local:!!peer(target).local,
           title:view.title, messages:view.messages, busy:!!view.busy, truncated:!!view.truncated,
           workspace:workspace.name, name:peer(target).name };
       } catch { return null; }
@@ -610,7 +672,7 @@ export function createSessionDesk(call, navigate) {
     }
   }
   return { warmup, retained, begin, browse, get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    verifyNative,rememberLocal,activate,split,togglePin,restorePins,
+    verifyNative,reconnect,nativeInterrupted,rememberLocal,activate,split,togglePin,restorePins,
     consumeClosed(key){if(closing?.key===key){const p=closing;closing=undefined;return p}},
     nativeOpened(key,data) {
       const p=pane(key);
@@ -642,7 +704,7 @@ export function createSessionDesk(call, navigate) {
           title:undefined,loading:false});
         return true;
       }
-      patch(key,{sessionId:data.sessionId,loading:false,
+      patch(key,{sessionId:data.sessionId,loading:false,retries:0,retryAt:0,
         ...(typeof data.title==='string' && data.title.trim() ? {title:data.title.slice(0,200)} : {})});
       return true;
     },
@@ -775,7 +837,8 @@ function DeviceTree({desk,state,text,onShow,colors}) {
 }
 
 function tabTitle(p,text) {
-  return p.blocked && p.blocked!=='HIDDEN' ? text('暂停访问','Access paused') :
+  return reconnecting(p) ? text('正在重连…','Reconnecting…') :
+    p.blocked && p.blocked!=='HIDDEN' ? text('暂停访问','Access paused') :
     p.deviceSettings ? text('DSH 设置','DSH settings') : p.title || text('新会话','New session');
 }
 
@@ -818,12 +881,15 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
   },[]);
   const [browse, setBrowse] = React.useState(!request?.entry && !request?.resume);
   React.useLayoutEffect(() => {
-    let stopped = false, timer, tick = 0;
+    let stopped = false, timer, tick = 0, polling = false;
     const poll = async () => {
-      if (stopped) return;
+      if (stopped || polling) return;
+      polling=true;
+      clearTimeout(timer);
       if (!document.hidden && !desk.get().preferences) {
         await desk.sync();
         if (stopped) return;
+        void desk.reconnect();
         const s = desk.get();
         if (++tick % 2 === 0) void desk.verifyNative();
         if (tick % 5 === 0 && !s.indexed && !s.loading && !s.error && s.selection?.workspaceId) {
@@ -834,13 +900,22 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
           if (p?.busy || tick % 3 === 0) void desk.refresh(key);
         }
       }
+      polling=false;
       if (!stopped) timer = setTimeout(poll, 2400);
     };
+    const wake=()=>{if(!document.hidden)void poll()};
     setBrowse(!request?.entry && !request?.resume);
     void desk.open(request?.target,{preferences:!!request?.preferences, entry:request?.entry, resume:request?.resume}).then(() => {
-      if (!stopped) timer = setTimeout(poll, 2400);
+      if(stopped)return;
+      document.addEventListener('visibilitychange',wake);
+      window.addEventListener('online',wake);
+      window.addEventListener('pageshow',wake);
+      timer = setTimeout(poll, 2400);
     });
     return () => {
+      document.removeEventListener('visibilitychange',wake);
+      window.removeEventListener('online',wake);
+      window.removeEventListener('pageshow',wake);
       stopped = true;
       clearTimeout(timer);
     };
@@ -961,7 +1036,9 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       if(failed)return;
       failed=true;
       dispose();
-      setState(code==='SETTINGS_UNSUPPORTED' ? code : nativeFailure(code,sent,done || !!p.sessionId));
+      const reason=code==='SETTINGS_UNSUPPORTED' ? code : nativeFailure(code,sent,done || !!p.sessionId);
+      if(!pendingSwitch.current && desk.nativeInterrupted(p,reason))return;
+      setState(reason);
     };
     const send=()=>{
       if(sent || failed || !el.contentWindow)return;
@@ -1080,7 +1157,7 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
     }
     return dispose;
     // A blank getting its real session ID is not a reason to reload its composer.
-  },[desk,p.key,p.blocked,attempt]);
+  },[desk,p.key,p.blocked,p.instance,p.generation,attempt]);
   const name=p.name||p.target;
   React.useEffect(()=>{if(hidden || !focused)enlarge(false)},[hidden,focused]);
   // The native dialog may try to focus its first control while the frame
@@ -1100,7 +1177,10 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       <button aria-label={text('关闭会话面板','Close pane')} onClick={()=>desk.close(p.key)}>×</button>
     </div>
     <div className="rdNative">
-      {p.blocked ? error(p.blocked) : <>
+      {reconnecting(p) ? <div className="rdWait" role="status" data-reconnecting="">
+        <span>{text('连接中断，正在自动重连…','Connection lost. Reconnecting…')}</span>
+        <button onClick={()=>void desk.sync().then(()=>desk.reconnect(p.key))}>{text('立即重试','Retry now')}</button>
+      </div> : p.blocked ? error(p.blocked) : <>
         <div ref={mount} style={{display:'contents'}}/>
         {state!=='visible' && <div className="rdWait" role="status">
           {state==='loading' ? (p.deviceSettings ? text('正在打开设备设置…','Opening device settings…') :

@@ -2659,6 +2659,21 @@ function mount(ctx, call, parent, origin, doc) {
 // client/session-desk.jsx
 var failure2 = (e) => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : "UNAVAILABLE";
 var blocked = (code) => ["DENIED", "OFFLINE", "UNAVAILABLE", "NOT_FOUND", "HOST_UNAVAILABLE", "SESSION_NOT_FOUND", "WORKSPACE_NOT_FOUND"].includes(code);
+var transient = (code) => [
+  "OFFLINE",
+  "UNAVAILABLE",
+  "HOST_UNAVAILABLE",
+  "HOST_TIMEOUT",
+  "TIMEOUT",
+  "CATALOG_TIMEOUT",
+  "COMPOSER_TIMEOUT",
+  "OPEN_TIMEOUT",
+  "PAGE_TIMEOUT",
+  "PAGE_FAILED"
+].includes(code);
+var resumable = (p) => p.native && !p.local && !p.deviceSettings && !p.retired && p.resumeId && p.sessionId && p.workspaceId && !p.pending && !p.draft;
+var reconnecting = (p) => resumable(p) && transient(p.blocked);
+var pauseReason = (p, reason) => p.blocked && p.blocked !== "HIDDEN" && !transient(p.blocked) ? p.blocked : reason;
 var address = ({ target, instance, workspaceId }) => ({ target, instance, workspaceId });
 var sameDevice = (a, b) => a.target === b.target && a.instance === b.instance;
 var sameWorkspace = (a, b) => sameDevice(a, b) && a.workspaceId === b.workspaceId;
@@ -2695,7 +2710,9 @@ function createSessionDesk(call, navigate) {
   const peer = (id) => state.devices?.peers.find((d) => d.id === id);
   function unavailable(route2) {
     const d = peer(route2.target);
-    if (!d?.online || !d.instance || d.instance !== route2.instance) return "OFFLINE";
+    if (!d?.online || !d.instance) return "OFFLINE";
+    if (route2.resumeId && (route2.resumeId !== d.resumeId || !d.mutual || d.local)) return "DENIED";
+    if (d.instance !== route2.instance) return "OFFLINE";
     if (route2.deviceSettings && (d.local || !d.native || d.mutual !== true)) return "DENIED";
     if (!d.capable || route2.native && !route2.local && !d.native) return "UNAVAILABLE";
     if (!d.local && (d.mutual === false || d.pairing && !d.mutual)) return "DENIED";
@@ -2723,7 +2740,7 @@ function createSessionDesk(call, navigate) {
     fields.panes = state.panes.map((p) => {
       if (!sameDevice(p, route2)) return p;
       reads.delete(p.key);
-      return { ...p, title: "", workspace: "", messages: [], busy: false, loading: false, blocked: reason };
+      return { ...p, title: "", workspace: "", messages: [], busy: false, loading: false, blocked: pauseReason(p, reason) };
     });
     update(fields);
   }
@@ -2776,8 +2793,8 @@ function createSessionDesk(call, navigate) {
           title: "",
           workspace: "",
           messages: [],
-          blocked: "OFFLINE",
-          retired: true,
+          blocked: pauseReason(p, "OFFLINE"),
+          retired: !resumable(p),
           pending: false,
           busy: false,
           loading: false
@@ -2884,6 +2901,67 @@ function createSessionDesk(call, navigate) {
       if (ticket === selection && active) lock(route2, failure2(e));
     }
   }
+  const checking = /* @__PURE__ */ new Set();
+  function postpone(p, reason) {
+    const retries = (p.retries || 0) + 1;
+    patch(p.key, {
+      blocked: reason,
+      retries,
+      retryAt: Date.now() + Math.min(3e4, 1200 * 2 ** Math.min(retries, 5)),
+      title: "",
+      workspace: "",
+      messages: [],
+      busy: false,
+      loading: false
+    });
+  }
+  function nativeInterrupted(route2, reason) {
+    const p = pane(route2.key);
+    if (!p || p.blocked || p.generation !== route2.generation || !sameDevice(p, route2) || !resumable(p)) return false;
+    if (!transient(reason) && !["DENIED", "PAGE_DENIED", "SESSION_NOT_FOUND", "WORKSPACE_NOT_FOUND"].includes(reason)) return false;
+    retained.drop(p.key);
+    postpone(p, reason);
+    return true;
+  }
+  async function reconnect(manualKey) {
+    if (!active || state.problem || state.preferences || state.preview) return;
+    const ticket = clock, source = state.devices?.instance;
+    const catalogs = /* @__PURE__ */ new Map();
+    await Promise.all(state.visible.map(async (key) => {
+      const p = pane(key);
+      if (!p || !reconnecting(p) || checking.has(key) || (manualKey ? key !== manualKey : p.retryAt > Date.now())) return;
+      const d = peer(p.target);
+      if (!d?.online || !d.instance || !d.capable) return;
+      if (d.local || !d.native || d.mutual !== true || d.resumeId !== p.resumeId) return patch(key, { blocked: "DENIED" });
+      const current = () => {
+        const tab = pane(key), live = peer(p.target);
+        return active && clock === ticket && !state.preferences && !state.problem && source === state.devices?.instance && state.visible.includes(key) && tab && reconnecting(tab) && tab.generation === p.generation && sameWorkspace(tab, p) && tab.sessionId === p.sessionId && tab.resumeId === p.resumeId && live?.instance === d.instance && live.resumeId === p.resumeId && live.mutual === true && live.native && live.capable && live.online && !live.local;
+      };
+      checking.add(key);
+      try {
+        if (!catalogs.has(d.id)) catalogs.set(d.id, call({ op: "catalog", target: d.id, instance: d.instance }));
+        const { workspaces } = await catalogs.get(d.id);
+        if (!current()) return;
+        const workspace = workspaces.find((w) => w.id === p.workspaceId);
+        if (!workspace) return patch(key, { blocked: "DENIED" });
+        if (state.panes.some((q) => q.key !== key && !q.retired && !q.blocked && q.target === p.target && q.workspaceId === p.workspaceId && q.sessionId === p.sessionId)) return patch(key, { blocked: "SESSION_NOT_FOUND" });
+        patch(key, {
+          instance: d.instance,
+          generation: (p.generation || 0) + 1,
+          name: d.name,
+          workspace: workspace.name,
+          workspaceChoices: p.workspaceChoices ? workspaces : void 0,
+          blocked: null,
+          error: null,
+          retryAt: 0
+        });
+      } catch (e) {
+        if (current()) postpone(p, failure2(e));
+      } finally {
+        checking.delete(key);
+      }
+    }));
+  }
   async function verifyNative() {
     const ticket = clock;
     const hosts = new Map(state.panes.filter((p) => p.native && !p.local && !p.blocked && enabled(p)).map((p) => [p.target, p]));
@@ -2949,6 +3027,7 @@ function createSessionDesk(call, navigate) {
       ...route2,
       key,
       native,
+      resumeId: machine.resumeId,
       local: !!machine.local,
       title: row?.title,
       sessionId: row?.id,
@@ -3019,6 +3098,7 @@ function createSessionDesk(call, navigate) {
           key: String(++sequence),
           target: d.id,
           instance: d.instance,
+          resumeId: d.resumeId,
           workspaceId: row.workspaceId,
           sessionId: row.id,
           title: row.title,
@@ -3169,6 +3249,7 @@ function createSessionDesk(call, navigate) {
           sessionId,
           key: String(++sequence),
           draft: "",
+          resumeId: peer(target).resumeId,
           native: !!(peer(target).native || peer(target).local),
           local: !!peer(target).local,
           title: view.title,
@@ -3360,6 +3441,8 @@ function createSessionDesk(call, navigate) {
       return () => listeners.delete(fn);
     },
     verifyNative,
+    reconnect,
+    nativeInterrupted,
     rememberLocal,
     activate,
     split,
@@ -3405,6 +3488,8 @@ function createSessionDesk(call, navigate) {
       patch(key, {
         sessionId: data.sessionId,
         loading: false,
+        retries: 0,
+        retryAt: 0,
         ...typeof data.title === "string" && data.title.trim() ? { title: data.title.slice(0, 200) } : {}
       });
       return true;
@@ -3585,7 +3670,7 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
   }))));
 }
 function tabTitle(p, text) {
-  return p.blocked && p.blocked !== "HIDDEN" ? text("\u6682\u505C\u8BBF\u95EE", "Access paused") : p.deviceSettings ? text("DSH \u8BBE\u7F6E", "DSH settings") : p.title || text("\u65B0\u4F1A\u8BDD", "New session");
+  return reconnecting(p) ? text("\u6B63\u5728\u91CD\u8FDE\u2026", "Reconnecting\u2026") : p.blocked && p.blocked !== "HIDDEN" ? text("\u6682\u505C\u8BBF\u95EE", "Access paused") : p.deviceSettings ? text("DSH \u8BBE\u7F6E", "DSH settings") : p.title || text("\u65B0\u4F1A\u8BDD", "New session");
 }
 function ChatTabs({ desk, state, text, colors, switching, onPick, available }) {
   const close = (key, which) => desk.close(key, which, () => window.confirm(text(
@@ -3639,12 +3724,15 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
   }, []);
   const [browse, setBrowse] = React9.useState(!request?.entry && !request?.resume);
   React9.useLayoutEffect(() => {
-    let stopped = false, timer, tick = 0;
+    let stopped = false, timer, tick = 0, polling = false;
     const poll = async () => {
-      if (stopped) return;
+      if (stopped || polling) return;
+      polling = true;
+      clearTimeout(timer);
       if (!document.hidden && !desk.get().preferences) {
         await desk.sync();
         if (stopped) return;
+        void desk.reconnect();
         const s = desk.get();
         if (++tick % 2 === 0) void desk.verifyNative();
         if (tick % 5 === 0 && !s.indexed && !s.loading && !s.error && s.selection?.workspaceId) {
@@ -3655,13 +3743,24 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
           if (p?.busy || tick % 3 === 0) void desk.refresh(key);
         }
       }
+      polling = false;
       if (!stopped) timer = setTimeout(poll, 2400);
+    };
+    const wake = () => {
+      if (!document.hidden) void poll();
     };
     setBrowse(!request?.entry && !request?.resume);
     void desk.open(request?.target, { preferences: !!request?.preferences, entry: request?.entry, resume: request?.resume }).then(() => {
-      if (!stopped) timer = setTimeout(poll, 2400);
+      if (stopped) return;
+      document.addEventListener("visibilitychange", wake);
+      window.addEventListener("online", wake);
+      window.addEventListener("pageshow", wake);
+      timer = setTimeout(poll, 2400);
     });
     return () => {
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+      window.removeEventListener("pageshow", wake);
       stopped = true;
       clearTimeout(timer);
     };
@@ -3809,7 +3908,9 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       if (failed) return;
       failed = true;
       dispose();
-      setState(code === "SETTINGS_UNSUPPORTED" ? code : nativeFailure(code, sent, done || !!p.sessionId));
+      const reason = code === "SETTINGS_UNSUPPORTED" ? code : nativeFailure(code, sent, done || !!p.sessionId);
+      if (!pendingSwitch.current && desk.nativeInterrupted(p, reason)) return;
+      setState(reason);
     };
     const send = () => {
       if (sent || failed || !el.contentWindow) return;
@@ -3940,7 +4041,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       el.remove();
     }
     return dispose;
-  }, [desk, p.key, p.blocked, attempt]);
+  }, [desk, p.key, p.blocked, p.instance, p.generation, attempt]);
   const name2 = p.name || p.target;
   React9.useEffect(() => {
     if (hidden || !focused) enlarge(false);
@@ -3962,7 +4063,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       }
     },
     /* @__PURE__ */ React9.createElement("svg", { width: "15", height: "15", viewBox: "0 0 16 16", stroke: "currentColor", strokeWidth: "1.5", fill: "none", "aria-hidden": "true" }, /* @__PURE__ */ React9.createElement("path", { d: large ? "M6 1v5H1M10 15v-5h5M1 6l5-5m9 9-5 5" : "M2 7V2h5M14 9v5H9M2 2l5 5m7 7-5-5" }))
-  ), /* @__PURE__ */ React9.createElement("button", { "aria-label": text("\u5173\u95ED\u4F1A\u8BDD\u9762\u677F", "Close pane"), onClick: () => desk.close(p.key) }, "\xD7")), /* @__PURE__ */ React9.createElement("div", { className: "rdNative" }, p.blocked ? error(p.blocked) : /* @__PURE__ */ React9.createElement(React9.Fragment, null, /* @__PURE__ */ React9.createElement("div", { ref: mount2, style: { display: "contents" } }), state !== "visible" && /* @__PURE__ */ React9.createElement("div", { className: "rdWait", role: "status" }, state === "loading" ? p.deviceSettings ? text("\u6B63\u5728\u6253\u5F00\u8BBE\u5907\u8BBE\u7F6E\u2026", "Opening device settings\u2026") : text("\u6B63\u5728\u6253\u5F00\u539F\u751F\u4F1A\u8BDD\u2026", "Opening original conversation\u2026") : state === "SETTINGS_UNSUPPORTED" ? text("\u8BF7\u5148\u5728\u8FD9\u53F0\u8BBE\u5907\u66F4\u65B0\u4E32\u95E8\uFF0C\u518D\u6253\u5F00 DSH \u8BBE\u7F6E\u3002", "Update Hopper on this device to open DSH settings.") : /* @__PURE__ */ React9.createElement(React9.Fragment, null, error(state), /* @__PURE__ */ React9.createElement("small", null, state), /* @__PURE__ */ React9.createElement("button", { onClick: () => retry((v) => v + 1) }, text("\u91CD\u65B0\u6253\u5F00", "Try again")))))));
+  ), /* @__PURE__ */ React9.createElement("button", { "aria-label": text("\u5173\u95ED\u4F1A\u8BDD\u9762\u677F", "Close pane"), onClick: () => desk.close(p.key) }, "\xD7")), /* @__PURE__ */ React9.createElement("div", { className: "rdNative" }, reconnecting(p) ? /* @__PURE__ */ React9.createElement("div", { className: "rdWait", role: "status", "data-reconnecting": "" }, /* @__PURE__ */ React9.createElement("span", null, text("\u8FDE\u63A5\u4E2D\u65AD\uFF0C\u6B63\u5728\u81EA\u52A8\u91CD\u8FDE\u2026", "Connection lost. Reconnecting\u2026")), /* @__PURE__ */ React9.createElement("button", { onClick: () => void desk.sync().then(() => desk.reconnect(p.key)) }, text("\u7ACB\u5373\u91CD\u8BD5", "Retry now"))) : p.blocked ? error(p.blocked) : /* @__PURE__ */ React9.createElement(React9.Fragment, null, /* @__PURE__ */ React9.createElement("div", { ref: mount2, style: { display: "contents" } }), state !== "visible" && /* @__PURE__ */ React9.createElement("div", { className: "rdWait", role: "status" }, state === "loading" ? p.deviceSettings ? text("\u6B63\u5728\u6253\u5F00\u8BBE\u5907\u8BBE\u7F6E\u2026", "Opening device settings\u2026") : text("\u6B63\u5728\u6253\u5F00\u539F\u751F\u4F1A\u8BDD\u2026", "Opening original conversation\u2026") : state === "SETTINGS_UNSUPPORTED" ? text("\u8BF7\u5148\u5728\u8FD9\u53F0\u8BBE\u5907\u66F4\u65B0\u4E32\u95E8\uFF0C\u518D\u6253\u5F00 DSH \u8BBE\u7F6E\u3002", "Update Hopper on this device to open DSH settings.") : /* @__PURE__ */ React9.createElement(React9.Fragment, null, error(state), /* @__PURE__ */ React9.createElement("small", null, state), /* @__PURE__ */ React9.createElement("button", { onClick: () => retry((v) => v + 1) }, text("\u91CD\u65B0\u6253\u5F00", "Try again")))))));
 }
 function Pane({ p, title, desk, text, error, focused, color }) {
   const log = React9.useRef(null);

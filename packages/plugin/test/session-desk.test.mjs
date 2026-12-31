@@ -39,6 +39,124 @@ function hold() {
   const promise = new Promise(r => { resume = r; });
   return { promise, resume };
 }
+async function connectedDesk() {
+  const f=fixture();
+  const remote=Object.assign(f.devices.peers[1],{native:true,mutual:true,resumeId:'stable-pair'});
+  await f.desk.open('b');
+  await f.desk.show(f.row);
+  const [tab]=f.desk.get().panes;
+  f.desk.nativeOpened(tab.key,tab);
+  f.calls.length=0;
+  return {...f,remote,tab};
+}
+
+test('a native chat recovers after target and controller reconnect without replaying anything',async()=>{
+  const {desk,devices,remote,tab,calls}=await connectedDesk();
+  desk.togglePin(tab.key);
+  Object.assign(remote,{online:false,instance:'',mutual:false,resumeId:undefined});
+  await desk.sync();
+  assert.equal(desk.get().panes[0].blocked,'OFFLINE');
+  await desk.reconnect();
+  assert.deepEqual(calls.map(c=>c.op),['devices']);
+  Object.assign(remote,{online:true,instance:'b2',mutual:true,resumeId:'stable-pair'});
+  devices.instance=devices.peers[0].instance='a2';
+  await desk.sync();await desk.reconnect();
+  const [next]=desk.get().panes;
+  assert.equal(next.blocked,null);
+  assert.equal(next.instance,'b2');
+  for(const k of ['target','workspaceId','sessionId','key'])assert.equal(next[k],tab[k]);
+  assert.deepEqual(desk.get().pinnedKeys,[tab.key]);
+  assert.equal(desk.get().focused,tab.key);
+  assert.equal(desk.nativeOpened(tab.key,tab),false);
+  assert.equal(desk.nativeOpened(tab.key,next),true);
+  assert.deepEqual(calls.filter(c=>c.op!=='devices'),[{op:'catalog',target:'b',instance:'b2'}]);
+});
+
+test('a transient roster error on the same link is recoverable and catalog retry is bounded',async()=>{
+  const {desk,tab,calls,rpc}=await connectedDesk();
+  const devices=rpc.devices,catalog=rpc.catalog;
+  rpc.devices=()=>{throw error('UNAVAILABLE')};
+  await desk.sync();
+  rpc.devices=devices;
+  rpc.catalog=()=>{throw error('TIMEOUT')};
+  await desk.sync();await desk.reconnect();await desk.reconnect();
+  assert.equal(calls.filter(c=>c.op==='catalog').length,1);
+  assert.ok(desk.get().panes[0].blocked);
+  rpc.catalog=catalog;
+  await desk.reconnect(tab.key);
+  assert.equal(desk.get().panes[0].blocked,null);
+});
+
+test('a disconnected native frame can retry only its existing session, with a fresh catalog',async()=>{
+  const {desk,tab,remote,calls}=await connectedDesk();
+  assert.equal(desk.nativeInterrupted(tab,'OFFLINE'),true);
+  assert.ok(desk.get().panes[0].blocked);
+  remote.instance='b2';
+  await desk.sync();await desk.reconnect(tab.key);
+  assert.equal(desk.nativeInterrupted(tab,'OFFLINE'),false);
+  assert.equal(desk.get().panes[0].blocked,null);
+  assert.equal(calls.filter(c=>c.op==='catalog').length,1);
+});
+
+test('session recovery never follows a replacement, a revoked grant, or a missing workspace',async()=>{
+  for(const reason of ['identity','grant','workspace','denied','notfound']){
+    const {desk,rpc,remote,calls}=await connectedDesk();
+    remote.instance='b2';
+    if(reason==='identity')remote.resumeId='replacement-pair';
+    if(reason==='grant')remote.mutual=false;
+    if(reason==='workspace')rpc.catalog=()=>({workspaces:[{id:'other'}]});
+    if(reason==='denied')rpc.catalog=()=>{throw error('DENIED')};
+    if(reason==='notfound')rpc.catalog=()=>{throw error('SESSION_NOT_FOUND')};
+    await desk.sync();await desk.reconnect();
+    const blocked=desk.get().panes[0].blocked;
+    assert.ok(['DENIED','SESSION_NOT_FOUND'].includes(blocked),reason);
+    remote.online=false;
+    await desk.sync();
+    Object.assign(remote,{online:true,instance:'b3',mutual:true,resumeId:'stable-pair'});
+    await desk.sync();await desk.reconnect();
+    assert.equal(desk.get().panes[0].blocked,blocked);
+    assert.equal(calls.filter(c=>c.op==='catalog').length,['identity','grant'].includes(reason)?0:1);
+  }
+});
+
+test('late reconnect results cannot reopen closed tabs or steal focus during a switch',async()=>{
+  for(const action of ['close','switch','change','remove']){
+    const {desk,remote,tab,rpc,calls,row}=await connectedDesk();
+    remote.instance='b2';
+    await desk.sync();
+    const gate=hold();
+    const original=rpc.catalog;
+    rpc.catalog=q=>q.target==='b'?gate.promise:original(q);
+    const pending=desk.reconnect();
+    void desk.reconnect();
+    assert.equal(calls.filter(q=>q.op==='catalog').length,1);
+    if(action==='close')desk.close(tab.key);
+    if(action==='switch'){await desk.open('c');await desk.show(row);}
+    if(action==='change'){remote.instance='b3';await desk.sync();}
+    if(action==='remove')desk.prune({self:'a',registryComplete:true,peers:[{id:'a'}]});
+    gate.resume(original());
+    await pending;
+    assert.ok(!desk.get().panes.some(p=>p.key===tab.key && !p.blocked));
+    if(action==='switch')assert.notEqual(desk.get().focused,tab.key);
+  }
+});
+
+test('pending blanks and settings never automatically reconnect',async()=>{
+  for(const settings of [false,true]){
+    const {desk,devices,rpc,calls}=fixture();
+    const b=Object.assign(devices.peers[1],{native:true,mutual:true,resumeId:'stable-pair'});
+    if(settings){
+      rpc.catalog=()=>({all:true,workspaces:[]});
+      await desk.open('',{entry:{source:devices,peer:b,deviceSettings:true}});
+    }else{await desk.open('b');await desk.show()}
+    assert.equal(desk.get().panes.length,1);
+    calls.length=0;b.instance='b2';
+    await desk.sync();await desk.reconnect();
+    assert.equal(desk.get().panes[0].blocked,'OFFLINE');
+    assert.deepEqual(calls.map(c=>c.op),['devices']);
+  }
+});
+
 test('Native panes never issue a legacy text prompt or follow another generation',async()=>{
   const {desk,devices,calls,row}=fixture();
   devices.peers[1].native=true;

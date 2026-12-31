@@ -124,6 +124,11 @@ export function createSessionAccess({service,host,preferences,updater}) {
     const meta = new Map(r.peers.map(p=>[p.id,p]));
     const peers = [...rows.values()].map(p=>({
       ...(meta.get(p.id)?.native===true ? {native:true} : {}),
+      // Stable, non-authorizing identity for reconnects. Neither a reused
+      // display name nor recycling a device id preserves both registrations.
+      ...(/^[a-f0-9]{32}$/.test(r.registration) && /^[a-f0-9]{32}$/.test(meta.get(p.id)?.registration)
+        ? {resumeId:createHash('sha256').update(JSON.stringify([r.self,r.registration,p.id,meta.get(p.id).registration])).digest('hex')}
+        : {}),
       maintenance:meta.get(p.id)?.maintenance===true,
       version:meta.get(p.id)?.version,
       pairing:meta.get(p.id)?.pairing===true,

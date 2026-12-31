@@ -43,6 +43,25 @@ function fixture() {
 const base={workspaceId:'allowed'};
 const denied=e=>e.code==='DENIED';
 
+test('native reconnect identity survives socket changes and binds both registrations',async()=>{
+  const remote={id:'b',instance:'b1',registration:'b'.repeat(32),mutual:true,native:true};
+  const live={self:'a',instance:'a1',registration:'a'.repeat(32),peers:[remote]};
+  const service={sessionPeers:()=>live,peers:()=>({self:'a',peers:[{id:'a'},{id:'b'}]})};
+  const access=createSessionAccess({service,host:()=>null});
+  const id=async()=>(await access.call({op:'devices'})).peers[1].resumeId;
+  const original=await id();
+  assert.ok(original);
+  live.instance='a2';remote.instance='b2';
+  assert.equal(await id(),original);
+  remote.registration='c'.repeat(32);
+  assert.notEqual(await id(),original);
+  remote.registration='b'.repeat(32);
+  live.registration='d'.repeat(32);
+  assert.notEqual(await id(),original);
+  delete live.registration;
+  assert.equal(await id(),undefined);
+});
+
 test('Live session links cannot stand in for the full device registry on reconnect',async()=>{
   const service={
     sessionPeers:()=>({self:'a',instance:'a1',peers:[{id:'b',instance:'b1'}]}),
