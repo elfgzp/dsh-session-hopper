@@ -2,7 +2,7 @@ import * as React from 'react';
 import {createPortal} from 'react-dom';
 import {Icon} from './session-actions.jsx';
 import {archiveKey} from './machine-index.js';
-import {reviewPeriod,selectionLimit,stillAvailable} from '../src/idle-archive.mjs';
+import {reviewPeriod,archiveBatchSize,stillAvailable} from '../src/idle-archive.mjs';
 
 function dismissed(key){
   try{return localStorage.getItem(key)}catch{return null}
@@ -69,7 +69,7 @@ export function useIdleReview({index,snap,scope,active,text,colors}){
     }
   };
   async function confirm(rows){
-    if(writing.current || !rows.length || rows.length>selectionLimit || !valid(report) || receipt)return;
+    if(writing.current || !rows.length || !valid(report) || receipt)return;
     const seq=++token.current;
     const live=()=>seq===token.current && valid(report);
     writing.current=true;
@@ -117,6 +117,7 @@ function ReviewDialog({title,text,colors,months,close,scan,loading,progress,rece
     groups.get(row.peer.id).push(row);
   }
   const chosen=rows.filter(r=>selection.has(r));
+  const batches=Math.ceil(chosen.length/archiveBatchSize);
   function toggle(items,on){
     select(prev=>{
       const next=new Set(prev);
@@ -153,9 +154,6 @@ function ReviewDialog({title,text,colors,months,close,scan,loading,progress,rece
           {!!report.skipped.length && <div className="riSkipped">{text('未检查','Not checked')} · {report.skipped.map(({peer,reason})=>
             (peer.name||peer.id)+' ('+(reasons[reason]||text('稍后重试','Retry later'))+')').join('、')}</div>}
           {!rows.length && <p>{text('已检查的设备没有符合条件的会话。','No matching sessions on the devices checked.')}</p>}
-          {chosen.length>selectionLimit && <p role="alert">
-            {text('每次最多确认 '+selectionLimit+' 个会话，请分批选择。','Select up to '+selectionLimit+' sessions at a time.')}
-          </p>}
           {[...groups].map(([id,items])=>{
             const peer=items[0].peer;
             const shown=items.slice(0,limits[id]||50);
@@ -180,10 +178,15 @@ function ReviewDialog({title,text,colors,months,close,scan,loading,progress,rece
         </>}
       </div>
       <footer>
+        {!receipt && !progress && batches>1 && <div className="riBatch" role="status">
+          {text('已选 '+chosen.length+' 个，确认后分 '+batches+' 批归档',
+            chosen.length+' selected · Archive in '+batches+' batches')}
+        </div>}
         <button type="button" disabled={loading||!!progress} onClick={()=>void scan()}>{text('重新检查','Check again')}</button>
         <button type="button" disabled={!!progress} onClick={close}>{receipt?text('完成','Done'):text('取消','Cancel')}</button>
-        {!receipt && <button type="button" data-idle-confirm="" disabled={!chosen.length||chosen.length>selectionLimit||!!progress||invalid||loading}
-          onClick={()=>void confirm(chosen)}>{text('确认归档','Archive selected')+' ('+chosen.length+')'}</button>}
+        {!receipt && <button type="button" data-idle-confirm="" disabled={!chosen.length||!!progress||invalid||loading}
+          onClick={()=>void confirm(chosen)}>{progress ? text('归档中…','Archiving…') :
+            text('确认归档','Archive selected')+' ('+chosen.length+')'}</button>}
       </footer>
     </div>
   </dialog>;
@@ -211,7 +214,11 @@ const reviewCss=`
 [data-idle-dialog] input{accent-color:var(--ri-accent);height:17px;width:17px;flex:none}
 [data-idle-dialog] .riBadge{font-size:12px;border-radius:10px;padding:2px 7px;background:#8882;margin-left:9px}
 [data-idle-dialog] footer{gap:5px;flex-wrap:wrap;justify-content:flex-end;padding:12px 0;border-top:1px solid var(--ri-line);font-size:13px}
-[data-idle-dialog] footer button:first-child{margin-right:auto}
-[data-idle-dialog] button[data-idle-confirm]{color:white;background:var(--ri-accent)}
-@media(max-width:480px){[data-idle-dialog] .riPanel{padding:10px 12px 0;max-height:88dvh}[data-idle-dialog] button{min-height:40px;padding-inline:7px}[data-idle-dialog] label{gap:6px;padding-inline:0}}
+[data-idle-dialog] footer button:first-of-type{margin-right:auto}
+[data-idle-dialog] .riBatch{flex-basis:100%;font-size:12px;color:var(--ri-muted);padding:0 0 4px}
+[data-idle-dialog] button[data-idle-confirm]{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-label-primary,CanvasText));color:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-bg-layer-1,Canvas));-webkit-text-fill-color:currentColor;font-weight:600;white-space:nowrap;touch-action:manipulation}
+[data-idle-dialog] button[data-idle-confirm]:disabled{opacity:1;color:var(--ri-muted);background:var(--dsw-alias-button-primary-dimmed,#8882)}
+[data-idle-dialog] button[data-idle-confirm]:enabled:active{opacity:.82}
+@media(pointer:coarse){[data-idle-dialog] button{min-height:44px}}
+@media(max-width:480px){[data-idle-dialog] .riPanel{padding:10px 12px 0;max-height:88dvh}[data-idle-dialog] button{min-height:44px;padding-inline:7px}[data-idle-dialog] label{gap:6px;padding-inline:0}}
 `;

@@ -11,7 +11,7 @@ export function idleCutoff(now,months){
   return d.getTime()-ZONE;
 }
 
-export const selectionLimit=100;
+export const archiveBatchSize=100;
 export function reviewPeriod(snap){
   const pulse=[snap.devices?.idlePulse,...snap.groups.map(g=>!g.error && g.idlePulse)]
     .filter(p=>Number.isSafeInteger(p?.at) && p.at>=0 && intervals.includes(p.months))
@@ -96,11 +96,20 @@ export async function archiveSelection(call,report,selection,active,onProgress){
   const selected=[...new Set(selection)].filter(row=>allowed.has(row));
   const result={done:0,failed:[]};
   if(!selected.length)return result;
-  if(selected.length>selectionLimit)throw new RangeError('Selection limit exceeded');
-  const devices=active()?await call({op:'devices'}):null;
-  for(const row of selected){
+  // A batch bounds the lifetime of the roster, not the user's selection.
+  // Stop on a stale preview, keeping previous receipts and never retrying writes.
+  let devices;
+  for(const [i,row] of selected.entries()){
+    if(i%archiveBatchSize===0 && active()){
+      try{devices=await call({op:'devices'})}catch{devices=null}
+    }
+    if(!active() || !currentSource(report,devices)){
+      result.failed=result.failed.concat(selected.slice(i));
+      onProgress?.(selected.length);
+      break;
+    }
     try{
-      if(!active() || !currentSource(report,devices) || !same(devices,row.peer))throw Error('OFFLINE');
+      if(!same(devices,row.peer))throw Error('OFFLINE');
       const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
       const reply=await call({op:'organize',action:'archiveIfIdle',requestId,
         target:row.peer.id,instance:row.peer.instance,workspaceId:row.workspaceId,

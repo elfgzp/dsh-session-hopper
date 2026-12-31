@@ -170,7 +170,7 @@ function idleCutoff(now, months) {
   d.setUTCDate(Math.min(day, end.getUTCDate()));
   return d.getTime() - ZONE;
 }
-var selectionLimit = 100;
+var archiveBatchSize = 100;
 function reviewPeriod(snap) {
   const pulse = [snap.devices?.idlePulse, ...snap.groups.map((g) => !g.error && g.idlePulse)].filter((p) => Number.isSafeInteger(p?.at) && p.at >= 0 && intervals.includes(p.months)).sort((a, b) => b.at - a.at)[0];
   return { months: pulse?.months || 1, stamp: pulse?.at ? String(pulse.at) : null };
@@ -245,11 +245,22 @@ async function archiveSelection(call, report, selection, active, onProgress) {
   const selected = [...new Set(selection)].filter((row) => allowed2.has(row));
   const result = { done: 0, failed: [] };
   if (!selected.length) return result;
-  if (selected.length > selectionLimit) throw new RangeError("Selection limit exceeded");
-  const devices = active() ? await call({ op: "devices" }) : null;
-  for (const row of selected) {
+  let devices;
+  for (const [i, row] of selected.entries()) {
+    if (i % archiveBatchSize === 0 && active()) {
+      try {
+        devices = await call({ op: "devices" });
+      } catch {
+        devices = null;
+      }
+    }
+    if (!active() || !currentSource(report, devices)) {
+      result.failed = result.failed.concat(selected.slice(i));
+      onProgress?.(selected.length);
+      break;
+    }
     try {
-      if (!active() || !currentSource(report, devices) || !same(devices, row.peer)) throw Error("OFFLINE");
+      if (!same(devices, row.peer)) throw Error("OFFLINE");
       const requestId2 = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join("");
       const reply = await call({
         op: "organize",
@@ -335,7 +346,8 @@ var css = `
 [data-idle-settings] :is(input,select,button){color:inherit;font:inherit;border:1px solid #8885;background:transparent;padding:5px 8px;min-height:32px;border-radius:7px;cursor:pointer}
 [data-idle-settings] button[role=switch]{border:none;display:flex;align-items:center;width:38px;min-height:22px;height:22px;border-radius:18px;padding:3px;background:#8886}
 [data-idle-settings] button[role=switch] span{width:16px;height:16px;background:white;border-radius:100%}
-[data-idle-settings] button[aria-checked=true]{background:var(--dsw-alias-brand-primary,#397be4);justify-content:flex-end}
+[data-idle-settings] button[aria-checked=true]{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-label-primary,CanvasText));justify-content:flex-end}
+[data-idle-settings] button[aria-checked=true] span{background:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-bg-layer-1,Canvas))}
 [data-idle-settings] button:disabled{opacity:.6}
 `;
 
@@ -1397,7 +1409,7 @@ function useIdleReview({ index, snap, scope, active, text, colors }) {
     }
   };
   async function confirm(rows) {
-    if (writing.current || !rows.length || rows.length > selectionLimit || !valid2(report) || receipt) return;
+    if (writing.current || !rows.length || !valid2(report) || receipt) return;
     const seq = ++token.current;
     const live = () => seq === token.current && valid2(report);
     writing.current = true;
@@ -1463,6 +1475,7 @@ function ReviewDialog({ title, text, colors, months, close, scan, loading, progr
     groups.get(row.peer.id).push(row);
   }
   const chosen = rows.filter((r) => selection.has(r));
+  const batches = Math.ceil(chosen.length / archiveBatchSize);
   function toggle(items, on) {
     select((prev) => {
       const next = new Set(prev);
@@ -1498,20 +1511,23 @@ function ReviewDialog({ title, text, colors, months, close, scan, loading, progr
     )), /* @__PURE__ */ React6.createElement("div", { className: "riBody" }, progress ? /* @__PURE__ */ React6.createElement("p", { role: "status" }, text("\u6B63\u5728\u5F52\u6863 ", "Archiving ") + progress.done + " / " + progress.total) : receipt ? /* @__PURE__ */ React6.createElement("div", { role: "status", "data-idle-result": "" }, /* @__PURE__ */ React6.createElement("strong", null, text("\u5DF2\u5F52\u6863 " + receipt.done + " \u4E2A\u4F1A\u8BDD", receipt.done + " archived")), !!receipt.failed.length && /* @__PURE__ */ React6.createElement(React6.Fragment, null, /* @__PURE__ */ React6.createElement("p", null, text(
       receipt.failed.length + " \u4E2A\u672A\u786E\u8BA4\u5F52\u6863\uFF0C\u53EF\u80FD\u6709\u65B0\u6D3B\u52A8\u6216\u8BBE\u5907\u8FDE\u63A5\u5DF2\u53D8\u5316\u3002\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002",
       receipt.failed.length + " unconfirmed. Check activity and access before retrying."
-    )), !invalid && receipt.failed.map((r) => /* @__PURE__ */ React6.createElement("p", { key: archiveKey(r) }, r.peer.name || r.peer.id, " \xB7 ", r.title))), /* @__PURE__ */ React6.createElement("p", null, text("\u53EF\u5728\u300C\u7B5B\u9009\u4F1A\u8BDD \u2192 \u4EC5\u663E\u793A\u5DF2\u5F52\u6863\u300D\u4E2D\u6062\u590D\u3002", "Restore from Filter sessions \u2192 Archived only."))) : loading ? /* @__PURE__ */ React6.createElement("p", { role: "status" }, text("\u6B63\u5728\u68C0\u67E5\u5404\u53F0\u8BBE\u5907\u2026", "Checking devices\u2026")) : invalid ? /* @__PURE__ */ React6.createElement("p", { role: "alert" }, text("\u8BA1\u5212\u6216\u8BBE\u5907\u72B6\u6001\u53EF\u80FD\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002", "Schedule or device state may have changed. Check again.")) : report && /* @__PURE__ */ React6.createElement(React6.Fragment, null, !!report.skipped.length && /* @__PURE__ */ React6.createElement("div", { className: "riSkipped" }, text("\u672A\u68C0\u67E5", "Not checked"), " \xB7 ", report.skipped.map(({ peer, reason }) => (peer.name || peer.id) + " (" + (reasons[reason] || text("\u7A0D\u540E\u91CD\u8BD5", "Retry later")) + ")").join("\u3001")), !rows.length && /* @__PURE__ */ React6.createElement("p", null, text("\u5DF2\u68C0\u67E5\u7684\u8BBE\u5907\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u4F1A\u8BDD\u3002", "No matching sessions on the devices checked.")), chosen.length > selectionLimit && /* @__PURE__ */ React6.createElement("p", { role: "alert" }, text("\u6BCF\u6B21\u6700\u591A\u786E\u8BA4 " + selectionLimit + " \u4E2A\u4F1A\u8BDD\uFF0C\u8BF7\u5206\u6279\u9009\u62E9\u3002", "Select up to " + selectionLimit + " sessions at a time.")), [...groups].map(([id, items]) => {
+    )), !invalid && receipt.failed.map((r) => /* @__PURE__ */ React6.createElement("p", { key: archiveKey(r) }, r.peer.name || r.peer.id, " \xB7 ", r.title))), /* @__PURE__ */ React6.createElement("p", null, text("\u53EF\u5728\u300C\u7B5B\u9009\u4F1A\u8BDD \u2192 \u4EC5\u663E\u793A\u5DF2\u5F52\u6863\u300D\u4E2D\u6062\u590D\u3002", "Restore from Filter sessions \u2192 Archived only."))) : loading ? /* @__PURE__ */ React6.createElement("p", { role: "status" }, text("\u6B63\u5728\u68C0\u67E5\u5404\u53F0\u8BBE\u5907\u2026", "Checking devices\u2026")) : invalid ? /* @__PURE__ */ React6.createElement("p", { role: "alert" }, text("\u8BA1\u5212\u6216\u8BBE\u5907\u72B6\u6001\u53EF\u80FD\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u68C0\u67E5\u3002", "Schedule or device state may have changed. Check again.")) : report && /* @__PURE__ */ React6.createElement(React6.Fragment, null, !!report.skipped.length && /* @__PURE__ */ React6.createElement("div", { className: "riSkipped" }, text("\u672A\u68C0\u67E5", "Not checked"), " \xB7 ", report.skipped.map(({ peer, reason }) => (peer.name || peer.id) + " (" + (reasons[reason] || text("\u7A0D\u540E\u91CD\u8BD5", "Retry later")) + ")").join("\u3001")), !rows.length && /* @__PURE__ */ React6.createElement("p", null, text("\u5DF2\u68C0\u67E5\u7684\u8BBE\u5907\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u4F1A\u8BDD\u3002", "No matching sessions on the devices checked.")), [...groups].map(([id, items]) => {
       const peer = items[0].peer;
       const shown = items.slice(0, limits[id] || 50);
       const all = shown.every((r) => selection.has(r));
       return /* @__PURE__ */ React6.createElement("section", { key: id, "data-idle-device": id }, /* @__PURE__ */ React6.createElement("div", { className: "riHeading" }, /* @__PURE__ */ React6.createElement("i", { style: colors.get(id) }), /* @__PURE__ */ React6.createElement("strong", { title: id }, peer.name || id), /* @__PURE__ */ React6.createElement("small", null, items.length), /* @__PURE__ */ React6.createElement("button", { type: "button", onClick: () => toggle(shown, !all) }, all ? text("\u53D6\u6D88\u5168\u9009", "Deselect shown") : shown.length === items.length ? text("\u5168\u9009\u672C\u7EC4", "Select group") : text("\u5168\u9009\u5DF2\u663E\u793A", "Select shown"))), shown.map((row) => /* @__PURE__ */ React6.createElement("label", { key: archiveKey(row), "data-idle-row": "" }, /* @__PURE__ */ React6.createElement("input", { type: "checkbox", checked: selection.has(row), onChange: (e) => toggle([row], e.target.checked) }), /* @__PURE__ */ React6.createElement("span", null, /* @__PURE__ */ React6.createElement("span", { title: row.title }, row.title || text("\u672A\u547D\u540D\u4F1A\u8BDD", "Untitled")), /* @__PURE__ */ React6.createElement("small", { title: row.workspaceName }, row.workspaceName)), /* @__PURE__ */ React6.createElement("time", { dateTime: new Date(row.updatedAt).toISOString() }, date(row.updatedAt)))), shown.length < items.length && /* @__PURE__ */ React6.createElement("button", { type: "button", onClick: () => limit({ ...limits, [id]: shown.length + 50 }) }, text("\u663E\u793A\u66F4\u591A", "Show more")));
-    }))), /* @__PURE__ */ React6.createElement("footer", null, /* @__PURE__ */ React6.createElement("button", { type: "button", disabled: loading || !!progress, onClick: () => void scan() }, text("\u91CD\u65B0\u68C0\u67E5", "Check again")), /* @__PURE__ */ React6.createElement("button", { type: "button", disabled: !!progress, onClick: close }, receipt ? text("\u5B8C\u6210", "Done") : text("\u53D6\u6D88", "Cancel")), !receipt && /* @__PURE__ */ React6.createElement(
+    }))), /* @__PURE__ */ React6.createElement("footer", null, !receipt && !progress && batches > 1 && /* @__PURE__ */ React6.createElement("div", { className: "riBatch", role: "status" }, text(
+      "\u5DF2\u9009 " + chosen.length + " \u4E2A\uFF0C\u786E\u8BA4\u540E\u5206 " + batches + " \u6279\u5F52\u6863",
+      chosen.length + " selected \xB7 Archive in " + batches + " batches"
+    )), /* @__PURE__ */ React6.createElement("button", { type: "button", disabled: loading || !!progress, onClick: () => void scan() }, text("\u91CD\u65B0\u68C0\u67E5", "Check again")), /* @__PURE__ */ React6.createElement("button", { type: "button", disabled: !!progress, onClick: close }, receipt ? text("\u5B8C\u6210", "Done") : text("\u53D6\u6D88", "Cancel")), !receipt && /* @__PURE__ */ React6.createElement(
       "button",
       {
         type: "button",
         "data-idle-confirm": "",
-        disabled: !chosen.length || chosen.length > selectionLimit || !!progress || invalid || loading,
+        disabled: !chosen.length || !!progress || invalid || loading,
         onClick: () => void confirm(chosen)
       },
-      text("\u786E\u8BA4\u5F52\u6863", "Archive selected") + " (" + chosen.length + ")"
+      progress ? text("\u5F52\u6863\u4E2D\u2026", "Archiving\u2026") : text("\u786E\u8BA4\u5F52\u6863", "Archive selected") + " (" + chosen.length + ")"
     )))
   );
 }
@@ -1538,9 +1554,13 @@ var reviewCss = `
 [data-idle-dialog] input{accent-color:var(--ri-accent);height:17px;width:17px;flex:none}
 [data-idle-dialog] .riBadge{font-size:12px;border-radius:10px;padding:2px 7px;background:#8882;margin-left:9px}
 [data-idle-dialog] footer{gap:5px;flex-wrap:wrap;justify-content:flex-end;padding:12px 0;border-top:1px solid var(--ri-line);font-size:13px}
-[data-idle-dialog] footer button:first-child{margin-right:auto}
-[data-idle-dialog] button[data-idle-confirm]{color:white;background:var(--ri-accent)}
-@media(max-width:480px){[data-idle-dialog] .riPanel{padding:10px 12px 0;max-height:88dvh}[data-idle-dialog] button{min-height:40px;padding-inline:7px}[data-idle-dialog] label{gap:6px;padding-inline:0}}
+[data-idle-dialog] footer button:first-of-type{margin-right:auto}
+[data-idle-dialog] .riBatch{flex-basis:100%;font-size:12px;color:var(--ri-muted);padding:0 0 4px}
+[data-idle-dialog] button[data-idle-confirm]{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-label-primary,CanvasText));color:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-bg-layer-1,Canvas));-webkit-text-fill-color:currentColor;font-weight:600;white-space:nowrap;touch-action:manipulation}
+[data-idle-dialog] button[data-idle-confirm]:disabled{opacity:1;color:var(--ri-muted);background:var(--dsw-alias-button-primary-dimmed,#8882)}
+[data-idle-dialog] button[data-idle-confirm]:enabled:active{opacity:.82}
+@media(pointer:coarse){[data-idle-dialog] button{min-height:44px}}
+@media(max-width:480px){[data-idle-dialog] .riPanel{padding:10px 12px 0;max-height:88dvh}[data-idle-dialog] button{min-height:44px;padding-inline:7px}[data-idle-dialog] label{gap:6px;padding-inline:0}}
 `;
 
 // client/batch-archive.jsx

@@ -71,6 +71,7 @@ const css=`
 [data-idle-settings] :is(input,select,button){color:inherit;font:inherit;border:1px solid #8885;background:transparent;padding:5px 8px;min-height:32px;border-radius:7px;cursor:pointer}
 [data-idle-settings] button[role=switch]{border:none;display:flex;align-items:center;width:38px;min-height:22px;height:22px;border-radius:18px;padding:3px;background:#8886}
 [data-idle-settings] button[role=switch] span{width:16px;height:16px;background:white;border-radius:100%}
-[data-idle-settings] button[aria-checked=true]{background:var(--dsw-alias-brand-primary,#397be4);justify-content:flex-end}
+[data-idle-settings] button[aria-checked=true]{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-label-primary,CanvasText));justify-content:flex-end}
+[data-idle-settings] button[aria-checked=true] span{background:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-bg-layer-1,Canvas))}
 [data-idle-settings] button:disabled{opacity:.6}
 `;

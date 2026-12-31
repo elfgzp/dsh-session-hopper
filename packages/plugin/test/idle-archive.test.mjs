@@ -76,6 +76,47 @@ test('stale timestamps fail individually and cannot redirect a later write',asyn
   },report,report.rows,()=>true);
   assert.equal(out.done,1);assert.equal(out.failed[0].peer.id,'local');
 });
+function bulk(size){
+  const f=setup();
+  const rows=Array.from({length:size},(_,i)=>({
+    id:'s'+i,workspaceId:'w',peer:f.devices.peers[i%2],updatedAt:edge-i-1
+  }));
+  return {...f,report:{self:f.devices.self,instance:f.devices.instance,rows}};
+}
+test('a confirmed large selection is deduplicated once and revalidated every 100 rows',async()=>{
+  for(const size of [1,100,101,184]){
+    const {report,call,calls}=bulk(size+1);
+    const selected=report.rows.slice(0,size);
+    const progress=[];
+    const result=await archiveSelection(call,report,[...selected,selected[0],{...report.rows[size]}],()=>true,n=>progress.push(n));
+    assert.deepEqual(result,{done:size,failed:[]});
+    assert.equal(calls.filter(p=>p.op==='devices').length,Math.ceil(size/100));
+    const writes=calls.filter(p=>p.op==='organize');
+    assert.deepEqual(writes.map(p=>p.sessionId),selected.map(r=>r.id));
+    assert.deepEqual(writes.map(p=>p.target),selected.map(r=>r.peer.id));
+    assert.deepEqual(writes.map(p=>p.expectedUpdatedAt),selected.map(r=>r.updatedAt));
+    assert.ok(writes.every(p=>p.action==='archiveIfIdle'));
+    assert.deepEqual(progress,selected.map((_,i)=>i+1));
+  }
+});
+test('roster failures and device changes between batches preserve receipts without retrying',async()=>{
+  for(const change of ['offline','changed','canceled']){
+    const {report,call,calls,devices}=bulk(184);
+    let processed=0;
+    const result=await archiveSelection(async p=>{
+      if(p.op==='devices' && processed===100){
+        if(change==='offline')throw Error('OFFLINE');
+        devices.instance='restarted';
+      }
+      if(p.op==='organize' && p.sessionId==='s8')return {ok:false};
+      return call(p);
+    },report,report.rows,()=>change!=='canceled'||processed<100,n=>{processed=n});
+    assert.equal(result.done,99);
+    assert.deepEqual(result.failed,[report.rows[8],...report.rows.slice(100)]);
+    assert.equal(calls.filter(p=>p.op==='organize').length,99);
+    assert.equal(processed,184);
+  }
+});
 test('a single disposable DSH timer survives restart, disabling cancels in-flight results',async t=>{
   const home=mkdtempSync(join(tmpdir(),'hopper-clock-'));t.after(()=>rmSync(home,{recursive:true,force:true}));
   const f=setup(),timers=new Map();
