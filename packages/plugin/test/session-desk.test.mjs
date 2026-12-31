@@ -110,6 +110,74 @@ test('a dropped poll never revives a denied workspace, rotated identity or super
   }
 });
 
+test('a sidebar click losing both reads uses only its own recovered catalog and keeps the old editor',async()=>{
+  const {desk,rpc,row,calls,remote}=await connectedDesk();
+  const [tab]=desk.get().panes;
+  const entry={...row,id:'second',peer:{...remote},source:{self:'a',instance:'a1'}};
+  for(const op of ['devices','catalog']){
+    const start=rpc[op];
+    rpc[op]=()=>{rpc[op]=start;throw new Error('connection interrupted')};
+  }
+  desk.begin(entry);
+  await desk.open('',{entry});
+  const s=desk.get();
+  assert.deepEqual(s.panes[0],tab);
+  assert.equal(s.panes.length,2);
+  assert.equal(s.panes[1].sessionId,'second');
+  assert.deepEqual(s.visible,[s.panes[1].key]);
+  assert.deepEqual(calls.map(c=>c.op),['devices','catalog','devices','catalog']);
+  calls.length=0;
+  rpc.catalog=()=>{throw error('DENIED')};
+  await desk.open('',{entry});
+  assert.deepEqual(calls.map(c=>c.op),['devices','catalog']);
+  assert.deepEqual(desk.get().visible,[]);
+});
+
+test('a click on another target after concurrent read loss checks the exact destination once more',async()=>{
+  const {desk,devices,rpc,row,calls}=fixture();
+  Object.assign(devices.peers[1],{native:true,mutual:true,resumeId:'pair-b'});
+  const peer=Object.assign(devices.peers[2],{native:true,mutual:true,resumeId:'pair-c'});
+  await desk.open('b');
+  await desk.show(row);
+  const [tab]=desk.get().panes;
+  desk.nativeOpened(tab.key,tab);
+  calls.length=0;
+  for(const op of ['devices','catalog']){
+    const start=rpc[op];
+    rpc[op]=()=>{rpc[op]=start;throw new Error('connection interrupted')};
+  }
+  await desk.open('',{entry:{...row,peer:{...peer},source:{self:'a',instance:'a1'}}});
+  const s=desk.get();
+  assert.equal(s.panes[0].key,tab.key);
+  assert.ok(!s.panes[0].blocked);
+  assert.equal(s.panes[1]?.target,'c');
+  assert.deepEqual(s.visible,[s.panes[1].key]);
+  assert.deepEqual(calls.map(c=>c.target || c.op),['devices','c','devices','b','c']);
+});
+
+test('recovery of concurrent sidebar reads cannot override a denial, missing workspace, or new pairing',async()=>{
+  for(const reason of ['denied','missing','rotated','timeout']){
+    const {desk,rpc,row,remote,calls}=await connectedDesk();
+    const entry={...row,id:'second',peer:{...remote},source:{self:'a',instance:'a1'}};
+    const start=rpc.devices;
+    rpc.devices=()=>{
+      rpc.devices=start;
+      if(reason==='rotated')remote.resumeId='new-link';
+      throw new Error('interrupted');
+    };
+    const catalog=rpc.catalog;
+    rpc.catalog=()=>{
+      rpc.catalog=()=>{if(reason==='timeout')throw error('TIMEOUT');return reason==='missing'?{workspaces:[]}:catalog()};
+      throw reason==='denied'?error('DENIED'):new Error('interrupted');
+    };
+    await desk.open('',{entry});
+    assert.deepEqual(desk.get().visible,[],reason);
+    assert.equal(desk.get().panes.length,1,reason);
+    assert.ok(desk.get().panes[0].blocked,reason);
+    assert.deepEqual(calls.map(c=>c.op),['devices','catalog','devices',...(reason==='rotated'?[]:['catalog'])]);
+  }
+});
+
 test('settings and conversation both survive an interrupted background catalog on a valid link',async()=>{
   const {desk,rpc,remote,calls}=await connectedDesk();
   const entry={peer:remote,source:{self:'a',instance:'a1'},deviceSettings:true};

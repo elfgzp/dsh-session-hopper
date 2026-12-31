@@ -130,7 +130,7 @@ export function createSessionDesk(call, navigate) {
   }
   const interrupted=e=>!e?.code && !state.rechecking && state.devices && !state.problem &&
     state.panes.some(p=>resumable(p) && !p.blocked);
-  async function sync(started, filterDevices = registry.begin(), recover=false) {
+  async function sync(started, filterDevices = registry.begin(), recover=false, destination) {
     if (!active) return;
     const ticket = ++scan;
     let deadline;
@@ -177,8 +177,11 @@ export function createSessionDesk(call, navigate) {
         for(const p of state.panes){
           if(p.native && !p.local && !p.retired && !p.blocked && !p.resumeId)lock(p,'DENIED');
         }
-        await bounded(verifyNative(true));
-        if(ticket===scan && active)update({rechecking:false});
+        const checked=await bounded(verifyNative(true,destination));
+        if(ticket===scan && active){
+          update({rechecking:false});
+          return checked;
+        }
       }
     } catch (e) {
       if (ticket !== scan || !active) return;
@@ -316,22 +319,30 @@ export function createSessionDesk(call, navigate) {
       } finally {checking.delete(key)}
     }));
   }
-  async function verifyNative(recovering=false) {
+  async function verifyNative(recovering=false,destination) {
     const ticket=clock, roster=scan;
     const current=()=>active && roster===scan && (recovering ? state.rechecking : ticket===clock);
     const hosts=new Map(state.panes.filter(p=>p.native && !p.local && !p.blocked && enabled(p)).map(p=>[p.target,p]));
+    // Only this click can consume the fresh check. Include a new destination
+    // in the same bounded pass, even if it doesn't have an editor yet.
+    let checked;
+    if(destination && enabled(destination))hosts.set(destination.target,destination);
     await Promise.all([...hosts.values()].map(async p=>{
       try {
-        const {workspaces,all}=await call({op:'catalog',target:p.target,instance:p.instance});
+        const result=await call({op:'catalog',target:p.target,instance:p.instance});
+        const {workspaces,all}=result;
+        if(p===destination && current())checked={result};
         if(current() && state.panes.some(x=>!x.blocked && !x.retired && sameDevice(x,p) &&
           (x.deviceSettings ? all!==true : !workspaces.some(w=>w.id===x.workspaceId))))lock(p,'DENIED');
       }
       catch(e) {
         if(!current())return;
+        if(p===destination)checked={error:e};
         if(!recovering && interrupted(e))return sync(undefined,registry.begin(),true);
         if(recovering || blocked(failure(e)))lock(p,failure(e));
       }
     }));
+    return checked;
   }
   async function refresh(key) {
     const p = pane(key);
@@ -611,12 +622,16 @@ export function createSessionDesk(call, navigate) {
     const started=opening.get(entry);
     opening.delete(entry);
     const early=started && !preferences && Date.now()-started.at<500 ? started : null;
-    const syncing = sync(early?.devices,early?.filterDevices);
+    const previous=indexed && entry.id && nativeEntry(entry) && peer(entry.peer.id);
+    const destination=previous?.resumeId && previous.instance===entry.peer.instance && {
+      target:previous.id,instance:previous.instance,resumeId:previous.resumeId,native:true,
+    };
+    const syncing = sync(early?.devices,early?.filterDevices,false,destination);
     // For paired native rows the index provides both connection generations.
     // Check the exact catalog and roster in parallel. Neither result alone
     // authorizes a pane. A superseded read must not leak an unhandled rejection.
-    const pendingCatalog = nativeEntry(entry) && !preferences ? early?.catalog ?? fetchCatalog(entry.peer) : null;
-    await syncing;
+    let pendingCatalog = nativeEntry(entry) && !preferences ? early?.catalog ?? fetchCatalog(entry.peer) : null;
+    const checked=await syncing;
     if (ticket !== clock || requested!==intent || !active || preferences) return;
     if (state.problem) {
       if(indexed)update({error:state.problem});
@@ -680,6 +695,16 @@ export function createSessionDesk(call, navigate) {
         lock(route,reason);
         update({error:reason});
         return;
+      }
+      if(checked && pendingCatalog){
+        // A transport change can reject both parallel reads. Do not let
+        // the old failure discard a newly verified editor. An explicit
+        // refusal on either read always wins.
+        pendingCatalog=pendingCatalog.then(first=>{
+          if(!enabled(destination))return {error:{code:'DENIED'}};
+          if(first.error?.code || first.result && !first.result.workspaces.some(w=>w.id===route.workspaceId))return first;
+          return checked;
+        });
       }
       await select(route.target,route.workspaceId,true,pendingCatalog);
       if (ticket !== clock || requested!==intent || !active || state.error) return;
