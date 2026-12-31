@@ -6,9 +6,10 @@ import { IdleSettings } from './idle-settings.jsx';
 import { DeviceSettings } from './device-settings.jsx';
 import { createNotices, NoticeArea } from './notices.jsx';
 import { PluginUpdate, RemoteVersion } from './plugin-update.jsx';
-import { WorkspaceList, createWorkspaceNavigation } from './workspace-list.jsx';
+import { WorkspaceList, createWorkspaceNavigation, nativeListOnly } from './workspace-list.jsx';
 import { createMachineIndex } from './machine-index.js';
 import {installNativeChild} from './native-child.js';
+import {startPreload} from './startup-preload.js';
 import { createSessionDesk, SessionDesk } from './session-desk.jsx';
 
 const name = 'dsh-session-hopper';
@@ -884,6 +885,7 @@ export function apply(ctx) {
   // 数据来源：relay.status 的 3s 轮询（已带 peers/self）。老 host / 老服务端没有
   // peers 帧 → self 为空 → 选择器与页面级指示都不显示，不报错。
   let locationTicket = 0;
+  let startup;
   const pollLocation = async () => {
     const ticket = ++locationTicket;
     try {
@@ -893,6 +895,7 @@ export function apply(ctx) {
       index.prune(status);
       desk.prune(status);
       setLocationStatus(status);
+      startup?.observe(locationStore.entries);
     } catch { /* 忽略 */ }
   };
   // ① 工作位置选择器：新建会话行（hero）的紧凑选项。
@@ -916,6 +919,7 @@ export function apply(ctx) {
 
   // One store per client. DSH unmounts the selected main slot when the user
   // opens a local conversation. Keep drafts in memory, never in localStorage.
+  const navigation = createWorkspaceNavigation();
   const index = createMachineIndex(call);
   let localChanged=()=>{};
   const openLocal=id=>{
@@ -931,9 +935,11 @@ export function apply(ctx) {
     openDesk('',false,entry);
   });
   ctx.effect(() => {
+    startup=startPreload({desk,index,call,disabled:entries=>navigation.get() || nativeListOnly(entries)});
+    const off=navigation.subscribe(()=>startup.observe(locationStore.entries));
     void pollLocation();
     const timer = setInterval(pollLocation, 3000);
-    return () => { locationTicket++; clearInterval(timer); };
+    return () => { locationTicket++; clearInterval(timer); off(); startup.stop(); startup=undefined; };
   }, 'dsh-relay: location polling');
   // Read the real selection after DSH commits a local switch (including a
   // workspace picker change on a new chat). Never create or fetch a shadow chat.
@@ -970,7 +976,6 @@ export function apply(ctx) {
     globalThis.document?.addEventListener('visibilitychange',visibility);
     return ()=>{globalThis.document?.removeEventListener('visibilitychange',visibility);clear()};
   },'dsh-relay: release inactive pages');
-  const navigation = createWorkspaceNavigation();
   ctx.effect(() => navigation.attach(globalThis.document), 'dsh-relay: native list navigation');
   const notices = createNotices(call,t);
   ctx.effect(()=>index.subscribe(()=>notices.observe(index.get().devices)), 'dsh-relay: verify reconnected version');

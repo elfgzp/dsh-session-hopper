@@ -3,6 +3,27 @@
 // Keep this function self-contained: it is serialized into the served page.
 function protectSelection(win, owner, bookmark) {
   const key = 'dsh.sessions.current';
+  // DSH restores an empty selection by creating a workspace blank. Mount
+  // this before its UI boots, including on targets with older UI plugins.
+  // Reads and the normal local page are unaffected. A speculative create
+  // must never be queued for later execution.
+  if(!owner && win.parent!==win && win.location.hash==='#dsh-relay-native=1' &&
+     /^\/dsh-native\/[a-f0-9]{32}\/$/.test(win.location.pathname)){
+    const frame=win.frameElement;
+    const guard=Symbol.for('dsh.hopper.standby');
+    if(frame?.dataset.nativeStandby && !win[guard]){
+      win[guard]=true;
+      const fetch=win.fetch.bind(win);
+      win.fetch=async(input,init)=>{
+        if(frame.dataset.nativeStandby){
+          const path=new win.URL(input?.url ?? input,win.location.href).pathname;
+          if(/\/api\/(?:session\/create|workspace\/initializeDefault)\/?$/.test(path))
+            throw new win.DOMException('No session selected','AbortError');
+        }
+        return fetch(input,init);
+      };
+    }
+  }
   try {
     const storage = win.localStorage;
     const proto = win.Storage.prototype;

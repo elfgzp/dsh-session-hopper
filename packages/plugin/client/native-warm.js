@@ -1,4 +1,4 @@
-// At most two unused target runtimes, created only on user intent. Never open a workspace or send a session ID here.
+// Startup and user intent share a single budget. No session ID or workspace is sent here.
 // Moving an existing iframe with appendChild would reload the entire DSH app.
 const generation = value => /^[a-f0-9]{32}$/.test(value);
 const allowed = p => p && !p.local && p.native && p.online && p.capable &&
@@ -24,7 +24,17 @@ export function createNativeWarmup(win = globalThis.window) {
   const doc = win?.document;
   const inlineOnly=!!doc?.body && !doc.body.moveBefore && touch(win);
   const now=()=>win.performance?.now?.() ?? Date.now();
-  let reserved;
+  let reserved,changed,opening=0;
+  function foreground(){
+    opening++;
+    let finished=false;
+    return ()=>{
+      if(finished)return;
+      finished=true;
+      if(!--opening)changed?.();
+    };
+  }
+  const startupLimit=()=>win.navigator?.deviceMemory<=2 ? 1 : win.navigator?.deviceMemory<=4 ? 2 : 4;
   function reserve(mount) {
     reserved=mount;
     return ()=>{if(reserved===mount)reserved=null};
@@ -36,8 +46,10 @@ export function createNativeWarmup(win = globalThis.window) {
   function release(item) {
     if(slots.get(item.target)!==item)return;
     slots.delete(item.target);
+    if(item.inspect)item.frame.removeEventListener?.('load',item.inspect);
     win.clearTimeout(item.timer);
     if(!slots.size)win.removeEventListener('message',receive);
+    changed?.();
   }
   function drop(target) {
     const item=slots.get(target);
@@ -67,17 +79,21 @@ export function createNativeWarmup(win = globalThis.window) {
       // Keep a margin below the child's deadline. Older clients only wait 25s.
       win.clearTimeout(item.timer);
       item.timer=win.setTimeout(item.expire,e.data.idleMs===90000 ? 60000 : 15000);
+      changed?.();
       return;
     }
   }
-  function prepare(devices, peer, budget=2) {
-    const inline=!doc?.body?.moveBefore;
+  function prepare(devices, peer, budget=2, startup=false) {
+    const fixed=startup && !doc?.body?.moveBefore;
+    const inline=!fixed && !doc?.body?.moveBefore;
+    if(fixed && (!win.ResizeObserver || !doc?.body))return;
     if ((inline && !(touch(win) && reserved?.isConnected)) || doc.hidden || win.navigator?.connection?.saveData ||
         !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
     check(devices);
     const current = devices.peers.find(p => p.id === peer.id);
     if (!allowed(current) || peer.instance !== current.instance || peer.resumeId!==current.resumeId) return;
-    const capacity=Math.min(touch(win) || win.navigator?.deviceMemory<=4 ? 1 : 2,Math.floor(budget));
+    const wave=startup || [...slots.values()].some(item=>item.startup);
+    const capacity=Math.min(wave ? startupLimit() : touch(win) || win.navigator?.deviceMemory<=4 ? 1 : 2,Math.floor(budget));
     if(!(capacity>0))return clear();
     const existing=slots.get(peer.id);
     if(existing) {
@@ -94,13 +110,24 @@ export function createNativeWarmup(win = globalThis.window) {
     frame.inert = true;
     frame.setAttribute('aria-hidden','true');
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none;border:0';
-    const item={frame,inline,started:now(),ready:false,self:devices.self,source:devices.instance,target:peer.id,
+    if(startup)frame.dataset.nativePreload='startup';
+    if(devices.nativeStandby)frame.dataset.nativeStandby='1';
+    const item={frame,inline,fixed,startup,started:now(),ready:false,self:devices.self,source:devices.instance,target:peer.id,
       instance:peer.instance,resumeId:peer.resumeId};
     item.expire=()=>{if(slots.get(peer.id)===item)drop(peer.id)};
     item.timer=win.setTimeout(item.expire,45000);
     if(!slots.size)win.addEventListener('message',receive);
     slots.set(peer.id,item);
-    frame.src = src;
+    if(startup){
+      item.inspect=()=>{
+        try {
+          const child=frame.contentWindow;
+          if(child.location.href!=='about:blank' && !child[Symbol.for('dsh.hopper.standby')])item.expire();
+        } catch { item.expire(); }
+      };
+      frame.addEventListener?.('load',item.inspect);
+    }
+    frame.src = startup ? src.replace('#dsh-relay-native=1','?hopperStandby=1#dsh-relay-native=1') : src;
     try { (inline ? reserved : doc.body).append(frame); } catch { drop(peer.id); }
   }
   function take(devices, pane, container) {
@@ -112,7 +139,9 @@ export function createNativeWarmup(win = globalThis.window) {
     try {
       if(item.inline){
         if(!el.isConnected || el.parentElement!==container){el.remove();return null}
-      } else container.moveBefore(el, null);
+      } else if(!item.fixed)container.moveBefore(el, null);
+      else if(!el.isConnected){el.remove();return null}
+      delete el.dataset.nativePreload;
       el.removeAttribute('aria-hidden');
       el.removeAttribute('tabindex');
       el.inert = false;
@@ -121,7 +150,7 @@ export function createNativeWarmup(win = globalThis.window) {
       // Budget from navigation start, while giving a fresh tap its full boot.
       const age=now()-item.started;
       const bootMs=!item.ready && age>=1000 ? Math.max(8000,18000-age) : 45000;
-      return {frame:el,ready:item.ready,bootMs};
+      return {frame:el,ready:item.ready,bootMs,fixed:item.fixed};
     } catch {
       el.remove();
       return null;
@@ -130,7 +159,56 @@ export function createNativeWarmup(win = globalThis.window) {
   function trim(budget){
     while(slots.size>Math.max(0,budget))drop(slots.keys().next().value);
   }
-  return { prepare, take, check, clear, drop, trim, inlineOnly, reserve, inPlace };
+  return { prepare, take, check, clear, drop, trim, inlineOnly, reserve, inPlace, startupLimit,
+    size:()=>slots.size, pending:()=>[...slots.values()].filter(item=>!item.ready).length,
+    foreground, busy:()=>opening>0, onChange(fn){changed=fn} };
+}
+
+// Older WebViews reload any iframe moved between parents. Leave the frame
+// where it booted and use the pane as its geometry and visibility authority.
+export function bindFixedFrame(frame,mount,win=window){
+  const host=mount.closest('.rdNative');
+  const pane=mount.closest('.rdPane');
+  let opened=false,stopped=false;
+  const sync=()=>{
+    if(stopped)return;
+    const rect=host.getBoundingClientRect();
+    const show=opened && host.isConnected && rect.width>0 && rect.height>0 &&
+      !host.closest('[hidden],[inert],[aria-hidden="true"]');
+    frame.inert=!show;
+    if(!show){
+      frame.setAttribute('aria-hidden','true');
+      frame.style.cssText='position:fixed;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none;border:0';
+      return;
+    }
+    frame.removeAttribute('aria-hidden');
+    Object.assign(frame.style,{position:'fixed',left:rect.left+'px',top:rect.top+'px',right:'auto',bottom:'auto',
+      width:rect.width+'px',height:rect.height+'px',border:'0',zIndex:pane.hasAttribute('data-expanded')?'1051':'auto',
+      visibility:'visible',pointerEvents:'auto'});
+  };
+  const size=new win.ResizeObserver(sync);
+  size.observe(host);
+  const changed=new win.MutationObserver(sync);
+  for(let el=pane;el;el=el.parentElement)
+    changed.observe(el,{attributes:true,attributeFilter:['hidden','inert','aria-hidden','data-expanded','data-focused','class','style']});
+  const sources=[win,win.visualViewport].filter(Boolean);
+  // The touch drawer animates an ancestor with transform. Its layout
+  // size is unchanged, so ResizeObserver alone leaves a stale offset.
+  const motion=['transitionend','transitioncancel','animationend','animationcancel'];
+  for(const event of motion)win.addEventListener(event,sync,true);
+  for(const source of sources){
+    source.addEventListener('resize',sync);
+    source.addEventListener('scroll',sync,true);
+  }
+  sync();
+  return {show(){opened=true;sync()},stop(){
+    stopped=true;size.disconnect();changed.disconnect();
+    for(const event of motion)win.removeEventListener(event,sync,true);
+    for(const source of sources){
+      source.removeEventListener('resize',sync);
+      source.removeEventListener('scroll',sync,true);
+    }
+  }};
 }
 
 // Switching to local DSH unmounts the main slot. Keep only live native tabs

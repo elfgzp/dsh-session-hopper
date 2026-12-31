@@ -19,6 +19,9 @@ function preferredMode(scope) {
   } catch { /* Storage may be disabled. */ }
   return 'machines';
 }
+export function nativeListOnly(entries) {
+  return preferredMode(bookmarkKey(entries.origin,entries.self))==='native';
+}
 function rememberMode(scope, mode) {
   try { window.localStorage.setItem(scope ? scope+'.mode' : preference,mode); }
   catch { /* Storage may be disabled. */ }
@@ -430,11 +433,11 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
       startup.current = {scope, initialized:true, position:null};
     }
     setMode({scope,mode:value});
+    rememberMode(scope,value);
     navigation.setNative(value === 'native');
     setLimit(80);
     setStatus('');
     if (area) area.scrollTop=0;
-    rememberMode(scope,value);
   }
   const alert = text('会话暂不可用，请刷新列表。','Session unavailable. Refresh the list.');
   const open = async (row,split=false) => {

@@ -9,6 +9,15 @@ const saved='dsh-relay.positions.v1.'+JSON.stringify([relay,'controller']);
 const current=JSON.stringify({sessionId:'same'});
 const remote={target:'remote',workspaceId:'workspace',sessionId:'same'};
 const framePath='/dsh-native/'+'c'.repeat(32)+'/';
+test('standby never serves unprotected scripts for an unknown or truncated page',async()=>{
+  const {legacyDesktopPage}=await import('../src/native-source.mjs');
+  for(const page of ['<script>unprotected()</script>', 'x'.repeat(2048)+'<script>unprotected()</script>']){
+    const headers={'content-type':'text/html'};
+    const transform=legacyDesktopPage('current','GET',200,headers,true,true);
+    transform.end(page);
+    await assert.rejects(async()=>{for await(const chunk of transform)assert.fail('unexpected bytes: '+chunk.length)},/standby/);
+  }
+});
 function browser(map,child=false){
   // Distinct realms, one backing store per origin, just like a controller with two tabs.
   class Storage {
@@ -27,6 +36,25 @@ function mount(win,child=true,url=relay){
   runInNewContext(script,{window:win});
   return win.localStorage;
 }
+test('a standby page cannot create a blank or initialize a workspace before its actual selection',async()=>{
+  const win=browser(new Map(),true);
+  win.location.href='https://example.org'+framePath+'#dsh-relay-native=1';
+  win.frameElement={dataset:{nativeStandby:'1'}};
+  const sent=[];
+  win.URL=URL;
+  win.DOMException=DOMException;
+  win.fetch=async url=>{sent.push(url)};
+  mount(win);mount(win);
+  for(const url of ['/api/session/create',framePath+'api/session/create?x=1','api/workspace/initializeDefault']){
+    await assert.rejects(win.fetch(url,{method:'POST'}),{name:'AbortError'});
+  }
+  await win.fetch('/api/session/list',{method:'POST'});
+  assert.deepEqual(sent,['/api/session/list']);
+  delete win.frameElement.dataset.nativeStandby;
+  await win.fetch('api/session/create',{method:'POST'});
+  assert.equal(sent.length,2);
+});
+
 test('remote current selection is private to the frame even across overlapping tabs',()=>{
   const map=new Map([[key,'local']]);
   const a=browser(map,true), b=browser(map,true);

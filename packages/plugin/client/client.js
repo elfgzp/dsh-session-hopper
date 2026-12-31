@@ -2626,7 +2626,17 @@ function createNativeWarmup(win = globalThis.window) {
   const doc = win?.document;
   const inlineOnly = !!doc?.body && !doc.body.moveBefore && touch(win);
   const now = () => win.performance?.now?.() ?? Date.now();
-  let reserved;
+  let reserved, changed, opening = 0;
+  function foreground() {
+    opening++;
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      if (!--opening) changed?.();
+    };
+  }
+  const startupLimit = () => win.navigator?.deviceMemory <= 2 ? 1 : win.navigator?.deviceMemory <= 4 ? 2 : 4;
   function reserve(mount2) {
     reserved = mount2;
     return () => {
@@ -2640,8 +2650,10 @@ function createNativeWarmup(win = globalThis.window) {
   function release(item) {
     if (slots.get(item.target) !== item) return;
     slots.delete(item.target);
+    if (item.inspect) item.frame.removeEventListener?.("load", item.inspect);
     win.clearTimeout(item.timer);
     if (!slots.size) win.removeEventListener("message", receive);
+    changed?.();
   }
   function drop(target) {
     const item = slots.get(target);
@@ -2670,16 +2682,20 @@ function createNativeWarmup(win = globalThis.window) {
       item.ready = true;
       win.clearTimeout(item.timer);
       item.timer = win.setTimeout(item.expire, e.data.idleMs === 9e4 ? 6e4 : 15e3);
+      changed?.();
       return;
     }
   }
-  function prepare(devices, peer, budget = 2) {
-    const inline = !doc?.body?.moveBefore;
+  function prepare(devices, peer, budget = 2, startup = false) {
+    const fixed = startup && !doc?.body?.moveBefore;
+    const inline = !fixed && !doc?.body?.moveBefore;
+    if (fixed && (!win.ResizeObserver || !doc?.body)) return;
     if (inline && !(touch(win) && reserved?.isConnected) || doc.hidden || win.navigator?.connection?.saveData || !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
     check(devices);
     const current = devices.peers.find((p) => p.id === peer.id);
     if (!allowed(current) || peer.instance !== current.instance || peer.resumeId !== current.resumeId) return;
-    const capacity = Math.min(touch(win) || win.navigator?.deviceMemory <= 4 ? 1 : 2, Math.floor(budget));
+    const wave = startup || [...slots.values()].some((item2) => item2.startup);
+    const capacity = Math.min(wave ? startupLimit() : touch(win) || win.navigator?.deviceMemory <= 4 ? 1 : 2, Math.floor(budget));
     if (!(capacity > 0)) return clear();
     const existing = slots.get(peer.id);
     if (existing) {
@@ -2696,9 +2712,13 @@ function createNativeWarmup(win = globalThis.window) {
     frame.inert = true;
     frame.setAttribute("aria-hidden", "true");
     frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none;border:0";
+    if (startup) frame.dataset.nativePreload = "startup";
+    if (devices.nativeStandby) frame.dataset.nativeStandby = "1";
     const item = {
       frame,
       inline,
+      fixed,
+      startup,
       started: now(),
       ready: false,
       self: devices.self,
@@ -2713,7 +2733,18 @@ function createNativeWarmup(win = globalThis.window) {
     item.timer = win.setTimeout(item.expire, 45e3);
     if (!slots.size) win.addEventListener("message", receive);
     slots.set(peer.id, item);
-    frame.src = src;
+    if (startup) {
+      item.inspect = () => {
+        try {
+          const child = frame.contentWindow;
+          if (child.location.href !== "about:blank" && !child[Symbol.for("dsh.hopper.standby")]) item.expire();
+        } catch {
+          item.expire();
+        }
+      };
+      frame.addEventListener?.("load", item.inspect);
+    }
+    frame.src = startup ? src.replace("#dsh-relay-native=1", "?hopperStandby=1#dsh-relay-native=1") : src;
     try {
       (inline ? reserved : doc.body).append(frame);
     } catch {
@@ -2732,14 +2763,19 @@ function createNativeWarmup(win = globalThis.window) {
           el.remove();
           return null;
         }
-      } else container.moveBefore(el, null);
+      } else if (!item.fixed) container.moveBefore(el, null);
+      else if (!el.isConnected) {
+        el.remove();
+        return null;
+      }
+      delete el.dataset.nativePreload;
       el.removeAttribute("aria-hidden");
       el.removeAttribute("tabindex");
       el.inert = false;
       el.style.cssText = "visibility:hidden";
       const age = now() - item.started;
       const bootMs = !item.ready && age >= 1e3 ? Math.max(8e3, 18e3 - age) : 45e3;
-      return { frame: el, ready: item.ready, bootMs };
+      return { frame: el, ready: item.ready, bootMs, fixed: item.fixed };
     } catch {
       el.remove();
       return null;
@@ -2748,7 +2784,81 @@ function createNativeWarmup(win = globalThis.window) {
   function trim(budget) {
     while (slots.size > Math.max(0, budget)) drop(slots.keys().next().value);
   }
-  return { prepare, take, check, clear, drop, trim, inlineOnly, reserve, inPlace };
+  return {
+    prepare,
+    take,
+    check,
+    clear,
+    drop,
+    trim,
+    inlineOnly,
+    reserve,
+    inPlace,
+    startupLimit,
+    size: () => slots.size,
+    pending: () => [...slots.values()].filter((item) => !item.ready).length,
+    foreground,
+    busy: () => opening > 0,
+    onChange(fn) {
+      changed = fn;
+    }
+  };
+}
+function bindFixedFrame(frame, mount2, win = window) {
+  const host = mount2.closest(".rdNative");
+  const pane = mount2.closest(".rdPane");
+  let opened = false, stopped = false;
+  const sync = () => {
+    if (stopped) return;
+    const rect = host.getBoundingClientRect();
+    const show = opened && host.isConnected && rect.width > 0 && rect.height > 0 && !host.closest('[hidden],[inert],[aria-hidden="true"]');
+    frame.inert = !show;
+    if (!show) {
+      frame.setAttribute("aria-hidden", "true");
+      frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none;border:0";
+      return;
+    }
+    frame.removeAttribute("aria-hidden");
+    Object.assign(frame.style, {
+      position: "fixed",
+      left: rect.left + "px",
+      top: rect.top + "px",
+      right: "auto",
+      bottom: "auto",
+      width: rect.width + "px",
+      height: rect.height + "px",
+      border: "0",
+      zIndex: pane.hasAttribute("data-expanded") ? "1051" : "auto",
+      visibility: "visible",
+      pointerEvents: "auto"
+    });
+  };
+  const size = new win.ResizeObserver(sync);
+  size.observe(host);
+  const changed = new win.MutationObserver(sync);
+  for (let el = pane; el; el = el.parentElement)
+    changed.observe(el, { attributes: true, attributeFilter: ["hidden", "inert", "aria-hidden", "data-expanded", "data-focused", "class", "style"] });
+  const sources = [win, win.visualViewport].filter(Boolean);
+  const motion = ["transitionend", "transitioncancel", "animationend", "animationcancel"];
+  for (const event of motion) win.addEventListener(event, sync, true);
+  for (const source of sources) {
+    source.addEventListener("resize", sync);
+    source.addEventListener("scroll", sync, true);
+  }
+  sync();
+  return { show() {
+    opened = true;
+    sync();
+  }, stop() {
+    stopped = true;
+    size.disconnect();
+    changed.disconnect();
+    for (const event of motion) win.removeEventListener(event, sync, true);
+    for (const source of sources) {
+      source.removeEventListener("resize", sync);
+      source.removeEventListener("scroll", sync, true);
+    }
+  } };
 }
 function createRetainedViews(win = globalThis.window) {
   const doc = win?.document, saved = /* @__PURE__ */ new Map();
@@ -4518,15 +4628,18 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       return;
     }
     if (attempt) desk.warmup.clear();
+    const finish = desk.warmup.foreground();
     const retained = !p.deviceSettings && !attempt && desk.retained.take(desk.get().devices, p, mount2.current);
     const spare = !p.deviceSettings && !retained && !attempt && desk.warmup.take(desk.get().devices, p, mount2.current);
     desk.trimSpare();
     const el = retained?.frame ?? spare?.frame ?? document.createElement("iframe");
+    if (!p.local && !retained && desk.get().devices?.nativeStandby) el.dataset.nativeStandby = "1";
     el.referrerPolicy = "no-referrer";
     el.dataset.nativeView = p.target;
     el.dataset.nativeCache = retained ? "return" : spare?.ready ? "ready" : spare ? "starting" : "cold";
     el.style.visibility = "hidden";
     el.title = (p.name || p.target) + " \xB7 " + title;
+    const fixed = spare?.fixed ? bindFixedFrame(el, mount2.current) : null;
     const nonce = retained?.nonce ?? requestId();
     let done = false, sent = false, failed = false, workspaceSwitch = false;
     const fail = (code) => {
@@ -4546,6 +4659,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
         el.contentWindow.postMessage({ type: "relay-native-settings", nonce, target: p.target, instance: p.instance }, origin);
         return;
       }
+      if (!p.sessionId && !switching) delete el.dataset.nativeStandby;
       el.contentWindow.postMessage({
         type: "relay-native-open",
         nonce,
@@ -4583,6 +4697,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
         } else if (sent && data.nonce === nonce) {
           if (data.type === "relay-native-settings-opened" && !done) {
             done = true;
+            finish();
             window.clearTimeout(timeout);
             el.style.visibility = "visible";
             setState("visible");
@@ -4611,7 +4726,10 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
         }
         done = true;
         window.clearTimeout(timeout);
-        el.style.visibility = "visible";
+        delete el.dataset.nativeStandby;
+        finish();
+        if (fixed) fixed.show();
+        else el.style.visibility = "visible";
         setState("visible");
       }
     };
@@ -4630,6 +4748,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
     window.addEventListener("message", receive);
     el.addEventListener("load", loaded);
     if (retained) {
+      finish();
       sent = done = true;
       window.clearTimeout(timeout);
       workspaceSwitch = retained.workspaceSwitch;
@@ -4652,6 +4771,8 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       if (!failed && spare.ready) send();
     }
     function dispose() {
+      finish();
+      fixed?.stop();
       stopPicker?.();
       window.clearTimeout(timeout);
       window.removeEventListener("message", receive);
@@ -4991,6 +5112,9 @@ function preferredMode(scope) {
   } catch {
   }
   return "machines";
+}
+function nativeListOnly(entries) {
+  return preferredMode(bookmarkKey(entries.origin, entries.self)) === "native";
 }
 function rememberMode(scope, mode) {
   try {
@@ -5483,11 +5607,11 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       startup.current = { scope, initialized: true, position: null };
     }
     setMode({ scope, mode: value });
+    rememberMode(scope, value);
     navigation.setNative(value === "native");
     setLimit(80);
     setStatus("");
     if (area) area.scrollTop = 0;
-    rememberMode(scope, value);
   }
   const alert = text("\u4F1A\u8BDD\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u5217\u8868\u3002", "Session unavailable. Refresh the list.");
   const open = async (row, split = false) => {
@@ -5799,6 +5923,157 @@ body[data-ds-dark-theme] [data-relay-index] :is(.rmDevice,.rmGlyph)>svg{color:va
 [data-rm-tooltip]{position:fixed;z-index:1601;pointer-events:none;box-sizing:border-box;width:max-content;max-width:min(320px,100vw - 16px);overflow-wrap:anywhere;padding:3px 8px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-tooltip-bg,#26292d);color:var(--dsw-alias-tooltip-label,#fff);font-size:13px;line-height:20px}
 [data-relay-index] p,[data-relay-index] .rmMore,[data-relay-index] [role=alert]{font:inherit;font-size:12px;color:var(--muted);padding:4px 8px;margin:0}
 `;
+
+// client/startup-preload.js
+function startPreload({ win = globalThis.window, desk, index, call, disabled = () => false }) {
+  if (!win?.document) return { observe() {
+  }, stop() {
+  } };
+  const pool = desk.warmup;
+  const seen = /* @__PURE__ */ new Set();
+  let controller, roster, snapshot, timer, probe, epoch = 0, probing = false, stopped = false;
+  let attempts = 0, online;
+  const doc = win?.document;
+  const valid2 = () => !stopped && controller && doc?.body && !doc.hidden && !win.navigator?.connection?.saveData;
+  const budget = () => Math.min(desk.spareCapacity() - desk.retained.closedCount(), pool.startupLimit());
+  const eligible2 = (p) => p.id !== roster?.self && !p.local && p.resumeId && p.online && p.native && p.capable && p.mutual === true && controller.remotes.some((d) => d.id === p.id && d.online);
+  function reset() {
+    ++epoch;
+    win.clearTimeout(timer);
+    win.clearTimeout(probe);
+    timer = probe = snapshot = roster = void 0;
+    probing = false;
+    attempts = 0;
+    seen.clear();
+    pool.clear();
+  }
+  function schedule() {
+    if (!valid2() || timer !== void 0 || !roster) return;
+    timer = win.setTimeout(pump, 120);
+  }
+  function pump() {
+    timer = void 0;
+    if (!valid2() || !roster || pool.busy() || desk.get().rechecking || desk.get().problem) return;
+    const limit = budget();
+    for (const group2 of snapshot) {
+      if (pool.pending() >= Math.min(2, limit) || pool.size() >= limit) return;
+      const p = group2.peer;
+      if (group2.loading || group2.error || !group2.workspaces?.some((w) => w.id) || !eligible2(p) || desk.get().panes.some((v) => v.native && !v.retired && v.target === p.id)) continue;
+      const key = JSON.stringify([p.id, p.instance, p.resumeId]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pool.prepare(roster, p, limit, true);
+      if (seen.size === 1 && pool.pending()) {
+        timer = win.setTimeout(pump, 1050);
+        return;
+      }
+    }
+  }
+  function ingest(devices, groups) {
+    if (!valid2() || controller.self !== devices.self) return;
+    if (devices.nativeStandby !== true) {
+      if (roster) reset();
+      return;
+    }
+    if (roster && roster.instance !== devices.instance) reset();
+    roster = devices;
+    snapshot = groups;
+    pool.check(devices, groups);
+    schedule();
+  }
+  function fromIndex() {
+    if (!valid2()) return;
+    const s = index.get();
+    if (s.error) {
+      reset();
+      return;
+    }
+    if (!s.devices || s.devices.self !== controller.self) return;
+    ++epoch;
+    probing = false;
+    win.clearTimeout(probe);
+    probe = void 0;
+    ingest(s.devices, s.groups);
+  }
+  async function discover() {
+    probe = void 0;
+    if (!valid2() || roster || probing || attempts >= 2 || index.get().loading || index.get().error) return;
+    attempts++;
+    probing = true;
+    const ticket = ++epoch;
+    const current = () => ticket === epoch && valid2();
+    try {
+      const devices = await call({ op: "devices" });
+      if (!current() || devices.self !== controller.self || devices.nativeStandby !== true) return;
+      const groups = devices.peers.filter(eligible2).slice(0, Math.max(0, budget())).map((peer) => ({ peer, loading: true }));
+      ingest(devices, groups);
+      const todo = groups.slice();
+      async function worker() {
+        while (current() && todo.length) {
+          const group2 = todo.shift(), p = group2.peer;
+          try {
+            const { workspaces } = await call({ op: "catalog", target: p.id, instance: p.instance });
+            if (!current()) return;
+            group2.workspaces = workspaces;
+            group2.loading = false;
+            schedule();
+          } catch {
+            group2.error = true;
+          }
+        }
+      }
+      await Promise.all([worker(), worker()]);
+    } catch (error) {
+      if (!current()) return;
+      if (error?.code) attempts = 2;
+      if (attempts < 2) probe = win.setTimeout(discover, 1200);
+    } finally {
+      if (ticket === epoch) probing = false;
+    }
+  }
+  function observe(entries) {
+    if (stopped) return;
+    if (!entries?.desk || !entries.self || !entries.hasRelay || disabled(entries)) {
+      if (controller) reset();
+      controller = null;
+      return;
+    }
+    if (controller && (controller.self !== entries.self || controller.origin !== entries.origin)) reset();
+    controller = entries;
+    if (!valid2()) return;
+    if (roster) {
+      for (const p of roster.peers) if (!eligible2(p)) pool.drop(p.id);
+    }
+    const peers = JSON.stringify(entries.remotes.filter((d) => d.online).map((d) => d.id).sort());
+    if (online !== peers && !index.get().devices) {
+      ++epoch;
+      attempts = 0;
+      probing = false;
+      roster = snapshot = void 0;
+    }
+    online = peers;
+    if (index.get().devices) fromIndex();
+    if (!roster && !probing && attempts < 2 && probe === void 0 && entries.remotes.some((d) => d.online)) {
+      probe = win.setTimeout(discover, 550);
+    }
+  }
+  function visibility() {
+    if (doc.hidden || win.navigator?.connection?.saveData) reset();
+    else if (controller) observe(controller);
+  }
+  const off = index.subscribe(fromIndex);
+  pool.onChange(schedule);
+  doc?.addEventListener?.("visibilitychange", visibility);
+  win?.navigator?.connection?.addEventListener?.("change", visibility);
+  return { observe, stop() {
+    stopped = true;
+    off();
+    pool.onChange(null);
+    doc?.removeEventListener?.("visibilitychange", visibility);
+    win?.navigator?.connection?.removeEventListener?.("change", visibility);
+    reset();
+  } };
+}
 
 // client/settings.jsx
 var name = "dsh-session-hopper";
@@ -6863,6 +7138,7 @@ function apply(ctx) {
     RelaySettingsTab
   ));
   let locationTicket = 0;
+  let startup;
   const pollLocation = async () => {
     const ticket = ++locationTicket;
     try {
@@ -6872,6 +7148,7 @@ function apply(ctx) {
       index.prune(status);
       desk.prune(status);
       setLocationStatus(status);
+      startup?.observe(locationStore.entries);
     } catch {
     }
   };
@@ -6889,6 +7166,7 @@ function apply(ctx) {
     ));
   } catch {
   }
+  const navigation = createWorkspaceNavigation();
   const index = createMachineIndex(call);
   let localChanged = () => {
   };
@@ -6905,11 +7183,16 @@ function apply(ctx) {
     openDesk("", false, entry);
   });
   ctx.effect(() => {
+    startup = startPreload({ desk, index, call, disabled: (entries) => navigation.get() || nativeListOnly(entries) });
+    const off = navigation.subscribe(() => startup.observe(locationStore.entries));
     void pollLocation();
     const timer = setInterval(pollLocation, 3e3);
     return () => {
       locationTicket++;
       clearInterval(timer);
+      off();
+      startup.stop();
+      startup = void 0;
     };
   }, "dsh-relay: location polling");
   ctx.inject?.(["sessions", "workspaces", "uiSession"], (scope) => scope.effect(() => {
@@ -6967,7 +7250,6 @@ function apply(ctx) {
       clear();
     };
   }, "dsh-relay: release inactive pages");
-  const navigation = createWorkspaceNavigation();
   ctx.effect(() => navigation.attach(globalThis.document), "dsh-relay: native list navigation");
   const notices = createNotices(call, t);
   ctx.effect(() => index.subscribe(() => notices.observe(index.get().devices)), "dsh-relay: verify reconnected version");

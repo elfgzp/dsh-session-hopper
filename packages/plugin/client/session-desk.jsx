@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { createRegistryFilter } from './api.js';
 import {SessionTabs,tabCss,shouldCloseTab} from './session-tabs.jsx';
-import {createNativeWarmup, createRetainedViews, nativePage} from './native-warm.js';
+import {bindFixedFrame, createNativeWarmup, createRetainedViews, nativePage} from './native-warm.js';
 import {deviceColors} from './device-colors.js';
 import {blankWorkspaceChip, workspaceLabelMatches} from './native-child.js';
 
@@ -1129,15 +1129,18 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
     const url=nativePage(document,origin,p);
     if (!url) { setState('PAGE_FAILED');return; }
     if(attempt)desk.warmup.clear();
+    const finish=desk.warmup.foreground();
     const retained=!p.deviceSettings && !attempt && desk.retained.take(desk.get().devices,p,mount.current);
     const spare=!p.deviceSettings && !retained && !attempt && desk.warmup.take(desk.get().devices,p,mount.current);
     desk.trimSpare();
     const el=retained?.frame ?? spare?.frame ?? document.createElement('iframe');
+    if(!p.local && !retained && desk.get().devices?.nativeStandby)el.dataset.nativeStandby='1';
     el.referrerPolicy='no-referrer';
     el.dataset.nativeView=p.target;
     el.dataset.nativeCache=retained?'return':spare?.ready?'ready':spare?'starting':'cold';
     el.style.visibility='hidden';
     el.title=(p.name||p.target)+' · '+title;
+    const fixed=spare?.fixed ? bindFixedFrame(el,mount.current) : null;
     const nonce=retained?.nonce ?? requestId();
     let done=false,sent=false,failed=false,workspaceSwitch=false;
     const fail=code=>{
@@ -1157,6 +1160,7 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
         el.contentWindow.postMessage({type:'relay-native-settings',nonce,target:p.target,instance:p.instance},origin);
         return;
       }
+      if(!p.sessionId && !switching)delete el.dataset.nativeStandby;
       el.contentWindow.postMessage({type:'relay-native-open',nonce,...address(p),
         workspaceId:switching?.workspaceId ?? p.workspaceId,sessionId:switching?.sessionId ?? p.sessionId,
         workspaceSwitch:!!p.workspaceChoices},origin);
@@ -1191,6 +1195,7 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
         } else if(sent && data.nonce===nonce){
           if(data.type==='relay-native-settings-opened' && !done){
             done=true;
+            finish();
             window.clearTimeout(timeout);
             el.style.visibility='visible';
             setState('visible');
@@ -1219,7 +1224,10 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
         }
         done=true;
         window.clearTimeout(timeout);
-        el.style.visibility='visible';
+        delete el.dataset.nativeStandby;
+        finish();
+        if(fixed)fixed.show();
+        else el.style.visibility='visible';
         setState('visible');
       }
     };
@@ -1237,6 +1245,7 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
     window.addEventListener('message',receive);
     el.addEventListener('load',loaded);
     if(retained) {
+      finish();
       sent=done=true;
       window.clearTimeout(timeout);
       workspaceSwitch=retained.workspaceSwitch;
@@ -1258,6 +1267,8 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       if(!failed && spare.ready)send();
     }
     function dispose(){
+      finish();
+      fixed?.stop();
       stopPicker?.();
       window.clearTimeout(timeout);
       window.removeEventListener('message',receive);

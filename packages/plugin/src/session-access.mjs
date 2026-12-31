@@ -143,7 +143,7 @@ export function createSessionAccess({service,host,preferences,updater,archivePul
       local:p.id===r.self, online:live.has(p.id) || p.online===true,
       instance:live.get(p.id) ?? '', capable:live.has(p.id) && (p.id!==r.self || !!h?.available()),
     }));
-    return {self:r.self,instance:r.instance,peers,workspaces,registryComplete,...(archivePulse?.() ?? {})};
+    return {self:r.self,instance:r.instance,peers,workspaces,registryComplete,nativeStandby:true,...(archivePulse?.() ?? {})};
   }
 
   // Remember only a digest and the small write acknowledgement, never a transcript.

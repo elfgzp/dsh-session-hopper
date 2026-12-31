@@ -8390,6 +8390,22 @@ function createNativeTarget(ctx, { roster, preferences, host, port }) {
 // src/native-selection.mjs
 function protectSelection(win, owner, bookmark) {
   const key = "dsh.sessions.current";
+  if (!owner && win.parent !== win && win.location.hash === "#dsh-relay-native=1" && /^\/dsh-native\/[a-f0-9]{32}\/$/.test(win.location.pathname)) {
+    const frame = win.frameElement;
+    const guard = Symbol.for("dsh.hopper.standby");
+    if (frame?.dataset.nativeStandby && !win[guard]) {
+      win[guard] = true;
+      const fetch2 = win.fetch.bind(win);
+      win.fetch = async (input, init) => {
+        if (frame.dataset.nativeStandby) {
+          const path = new win.URL(input?.url ?? input, win.location.href).pathname;
+          if (/\/api\/(?:session\/create|workspace\/initializeDefault)\/?$/.test(path))
+            throw new win.DOMException("No session selected", "AbortError");
+        }
+        return fetch2(input, init);
+      };
+    }
+  }
   try {
     const storage = win.localStorage;
     const proto = win.Storage.prototype;
@@ -8516,7 +8532,7 @@ function responseHeaders(original) {
   }
   return headers;
 }
-function legacyDesktopPage(version, method, status, headers, protectSelection2 = false) {
+function legacyDesktopPage(version, method, status, headers, protectSelection2 = false, standby = false) {
   const legacy = ["0.8.0-rc.9", "0.8.0-rc.10", "0.9.0"].includes(version);
   if (!legacy && !protectSelection2 || method !== "GET" || status !== 200 || headers["content-encoding"] || headers["content-range"] || headers["content-disposition"] || !/^text\/html(?:;\s*charset=utf-8)?$/i.test(headers["content-type"] || "")) return;
   delete headers["content-length"];
@@ -8530,6 +8546,7 @@ function legacyDesktopPage(version, method, status, headers, protectSelection2 =
       const start = prefix.toString("latin1", 0, used);
       const match = /^\s*<!doctype html>\s*<html(?:\s[^<>]*)?>\s*<head>\s*(?:<base\s[^<>]*>\s*)?(?:<meta\s+charset=[^<>]*>\s*)?(?=<script[\s>])/i.exec(start);
       if (!match && used < prefix.length) return cb();
+      if (!match && standby) return cb(new Error("Unsupported standby document"));
       done = true;
       if (match) {
         const pos = match[0].length;
@@ -8542,6 +8559,7 @@ function legacyDesktopPage(version, method, status, headers, protectSelection2 =
       cb(null, chunk.subarray(n));
     },
     flush(cb) {
+      if (!done && standby) return cb(new Error("Incomplete standby document"));
       if (!done) this.push(prefix.subarray(0, used));
       cb();
     }
@@ -8731,11 +8749,13 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
     if (!route || !["GET", "POST", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS"].includes(req.method)) return;
     const mounted = routes.get(route.peer.instance);
     if (!matches(mounted, active, route.peer) || upgrade2 && route.path.split("?")[0] !== mux) return;
+    const standby = req.method === "GET" && route.path === "/?hopperStandby=1";
     return {
       host: "127.0.0.1",
       port: 80,
       agent: mounted.agent,
-      path: route.path === "/" ? "/index.html" : route.path,
+      path: route.path === "/" || standby ? "/index.html" : route.path,
+      standby,
       method: req.method,
       source: active.instance,
       target: route.peer.instance,
@@ -8830,7 +8850,13 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
       }
       if (status >= 500 || status >= 400 && (stage === "page" || status === 403 || status === 401)) warn(stage, status);
       const headers = responseHeaders(reply.headers);
-      const prelude = stage === "page" && legacyDesktopPage(opts.targetVersion, opts.method, status, headers, true);
+      const prelude = stage === "page" && legacyDesktopPage(opts.targetVersion, opts.method, status, headers, true, opts.standby);
+      if (opts.standby && !prelude) {
+        reply.on("error", () => {
+        });
+        reply.resume();
+        return respond(res, 502);
+      }
       reply.on("error", () => {
         if (forwarding && !res.writableEnded) res.destroy();
       });
@@ -11284,7 +11310,7 @@ function createSessionAccess({ service, host, preferences, updater, archivePulse
       instance: live.get(p.id) ?? "",
       capable: live.has(p.id) && (p.id !== r.self || !!h?.available())
     }));
-    return { self: r.self, instance: r.instance, peers, workspaces, registryComplete, ...archivePulse?.() ?? {} };
+    return { self: r.self, instance: r.instance, peers, workspaces, registryComplete, nativeStandby: true, ...archivePulse?.() ?? {} };
   }
   async function execute(g, cmd) {
     const h = currentHost();

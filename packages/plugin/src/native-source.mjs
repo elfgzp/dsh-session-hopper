@@ -56,7 +56,7 @@ function responseHeaders(original) {
 // Electron's stream URL. Only their index page needs the missing prelude.
 // Match the known index prologue in a bounded prefix, leaving the rest of
 // the response (including the original SDK and all plugins) byte-for-byte.
-export function legacyDesktopPage(version,method,status,headers,protectSelection=false) {
+export function legacyDesktopPage(version,method,status,headers,protectSelection=false,standby=false) {
   const legacy=['0.8.0-rc.9','0.8.0-rc.10','0.9.0'].includes(version);
   if ((!legacy && !protectSelection) ||
       method!=='GET' || status!==200 || headers['content-encoding'] ||
@@ -73,6 +73,7 @@ export function legacyDesktopPage(version,method,status,headers,protectSelection
       const start=prefix.toString('latin1',0,used);
       const match=/^\s*<!doctype html>\s*<html(?:\s[^<>]*)?>\s*<head>\s*(?:<base\s[^<>]*>\s*)?(?:<meta\s+charset=[^<>]*>\s*)?(?=<script[\s>])/i.exec(start);
       if(!match && used<prefix.length)return cb();
+      if(!match && standby)return cb(new Error('Unsupported standby document'));
       done=true;
       if(match){
         const pos=match[0].length;
@@ -85,7 +86,11 @@ export function legacyDesktopPage(version,method,status,headers,protectSelection
       } else this.push(prefix.subarray(0,used));
       cb(null,chunk.subarray(n));
     },
-    flush(cb){if(!done)this.push(prefix.subarray(0,used));cb()},
+    flush(cb){
+      if(!done && standby)return cb(new Error('Incomplete standby document'));
+      if(!done)this.push(prefix.subarray(0,used));
+      cb();
+    },
   });
 }
 
@@ -279,7 +284,8 @@ export function installNativeRoutes(web,{roster,open,owns,log}) {
     const mounted=routes.get(route.peer.instance);
     if (!matches(mounted,active,route.peer) ||
         (upgrade && route.path.split('?')[0]!==mux))return;
-    return {host:'127.0.0.1',port:80,agent:mounted.agent,path:route.path==='/'?'/index.html':route.path,method:req.method,
+    const standby=req.method==='GET' && route.path==='/?hopperStandby=1';
+    return {host:'127.0.0.1',port:80,agent:mounted.agent,path:route.path==='/' || standby?'/index.html':route.path,standby,method:req.method,
       source:active.instance,target:route.peer.instance,targetVersion:route.peer.version,
       headers:nativeHeaders(req.headers,upgrade,route.path,req.method)};
   }
@@ -374,7 +380,12 @@ export function installNativeRoutes(web,{roster,open,owns,log}) {
       }
       if(status>=500 || (status>=400 && (stage==='page'||status===403||status===401)))warn(stage,status);
       const headers=responseHeaders(reply.headers);
-      const prelude=stage==='page' && legacyDesktopPage(opts.targetVersion,opts.method,status,headers,true);
+      const prelude=stage==='page' && legacyDesktopPage(opts.targetVersion,opts.method,status,headers,true,opts.standby);
+      if(opts.standby && !prelude){
+        reply.on('error',()=>{});
+        reply.resume();
+        return respond(res,502);
+      }
       reply.on('error',()=>{if(forwarding && !res.writableEnded)res.destroy()});
       if(id){
         const fresh=prepare(req,peer,false);
