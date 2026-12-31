@@ -105,6 +105,8 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 
 ## 使用帮助
 
+**给开发者与 AI**　[开发、跨设备联调和重启](docs/development.md) · [仓库 Skill](.agents/skills/dsh-hopper-dev/SKILL.md) · [快测验收](docs/development-check.md)。装好开发依赖后，运行 `pnpm smoke` 在一台机器上测试三个模拟端的六个方向。
+
 - [预览版的工作区列表、检查更新与桌面连接验收](docs/session-list.md)
 
 - [设备码、PIN 和权限常见问题](README.zh-CN.md) · [配对、撤销与恢复](docs/workspace-sessions.md) · [手机操作](docs/mobile-sessions.md)

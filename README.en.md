@@ -71,6 +71,10 @@ Going offline preserves pinned tabs and the last open conversations. Removing a 
 
 Local and remote chats share a [tab strip](docs/session-list.md). Click a chat to open it or return to its existing tab. Use **Split Right** to put two chats side by side. Right-click a tab and choose **Pin Tab** to keep it on the left. Bulk close actions keep pinned tabs open. Choose **Unpin Tab** to return a tab to its original position. Closing the last tab leaves an empty workspace.
 
+## Development and testing
+
+After `pnpm install --frozen-lockfile`, run `pnpm smoke` to test six directions between three synthetic devices on loopback. See the [development and restart guide](docs/development.md) and [repository skill](.agents/skills/dsh-hopper-dev/SKILL.md) for debugging steps.
+
 ## Migrate from DSH Relay
 
 1. Save drafts and back up the active profile and `$DSH_HOME/dsh-relay`. Keep the data directory in place under its original name. The default home directory for DSH is `~/.dsh`.

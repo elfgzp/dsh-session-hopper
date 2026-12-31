@@ -1,3 +1,7 @@
+# Developing DSH Session Hopper
+
+For plugin, relay or multi-device work, start with the [repository skill](.agents/skills/dsh-hopper-dev/SKILL.md) and the [debugging guide](docs/development.md). Run `pnpm smoke` from the repository root after installing dependencies. It uses three synthetic devices on loopback. Accessing real conversations, changing device membership, deploying a build or restarting DSH requires authorization for the affected devices and actions.
+
 # Verification records
 
 Keep each change's validation report, setup notes and reviewed screenshots with the component they test. Link them from the component's documentation. Record the tested version, exact scope, reproducible steps, pass and failure counts, and anything unverified. Distinguish synthetic demos from actual end-to-end runs.
