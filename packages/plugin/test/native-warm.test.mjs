@@ -138,6 +138,34 @@ test('a revoked catalog clears the idle target even before the roster changes',(
   f.pool.check(f.devices,[{peer:f.peer,error:'DENIED',workspaces:[]}]);
   assert.equal(f.timers.size+f.listeners.size+f.elements.size,0);
 });
+
+test('a rebuilding mobile list is not a revocation, but an empty completed catalog is',()=>{
+  for(const revoke of [false,true]){
+    const f=returning();
+    f.prepare();
+    assert.ok(f.park());
+    for(const store of [f.pool,f.views]){
+      store.check(f.devices,[{peer:f.peer,loading:true,workspaces:[]}]);
+      store.check(f.devices,[{peer:f.peer,workspaces:revoke?[]:[{id:f.pane.workspaceId}]}]);
+    }
+    assert.equal(!!f.take(),!revoke);
+    assert.equal(!!f.pool.take(f.devices,f.pane,f.dest),!revoke);
+  }
+});
+
+test('touch devices budget one spare and honor a longer child idle lease only when offered',()=>{
+  const f=fixture();
+  f.win.matchMedia=()=>({matches:true});
+  const other={...f.peer,id:'q',instance:'c'.repeat(32)};
+  f.devices.peers.push(other);
+  f.prepare();
+  f.pool.prepare(f.devices,other);
+  assert.equal(f.elements.size,1);
+  const [frame]=f.elements;
+  f.emit(frame,{data:{type:'relay-native-ready',target:other.id,instance:other.instance,idleMs:90000}});
+  assert.equal(f.delays.at(-1),60000);
+  assert.ok(f.pool.take(f.devices,{target:'q',instance:other.instance},f.dest)?.ready);
+});
 test('a failed DOM move discards the spare so the pane can cold start',()=>{
   const f=fixture();f.prepare();
   f.dest.moveBefore=()=>{throw Error('Unsupported')};
@@ -174,6 +202,19 @@ test('slow startup is not evicted at 8s, readiness starts a separate bounded idl
   assert.equal(f.timers.size,1);
   for(const expire of f.timers.values())expire();
   assert.equal(f.elements.size,0);
+});
+
+test('taking a stalled spare does not start a second 45 second boot budget',()=>{
+  for(const [age,remaining] of [[0,45000],[5000,13000],[30000,8000]]){
+    const f=fixture();
+    let clock=20;
+    f.win.performance={now:()=>clock};
+    f.prepare();
+    clock+=age;
+    const spare=f.pool.take(f.devices,f.pane,f.dest);
+    assert.equal(spare.bootMs,remaining);
+    assert.equal(f.timers.size,0);
+  }
 });
 
 test('the warm pool is LRU bounded and drops stale device identities independently',()=>{
@@ -242,5 +283,28 @@ test('no speculation on unsupported browsers, local or unavailable targets or me
   for(const change of [f=>f.win.document.body.moveBefore=null,f=>f.peer.local=true,f=>f.peer.native=false,
     f=>f.peer.mutual=false,f=>f.peer.instance='invalid',f=>f.win.document.hidden=true,f=>f.win.navigator={connection:{saveData:true}}]){
     const f=fixture();change(f);f.prepare();assert.equal(f.requests(),0);
+  }
+});
+
+test('a touch browser without moveBefore can consume a spare only in its original mount',()=>{
+  for(const same of [true,false]){
+    const f=fixture();
+    f.win.matchMedia=()=>({matches:true});
+    f.win.document.body.moveBefore=null;
+    const mount={isConnected:true,append(frame){
+      frame.parentElement=this;
+      f.dest.append(frame);
+    }};
+    const cleanup=f.pool.reserve(mount);
+    f.prepare();
+    const [frame]=f.elements;
+    assert.equal(frame.parentElement,mount);
+    f.emit(frame);
+    assert.ok(f.pool.inPlace(f.pane));
+    cleanup();
+    assert.equal(!!f.pool.take(f.devices,f.pane,same?mount:f.dest)?.ready,same);
+    assert.equal(f.requests(),1);
+    assert.equal(f.elements.size,same?1:0);
+    assert.equal(f.timers.size,0);
   }
 });

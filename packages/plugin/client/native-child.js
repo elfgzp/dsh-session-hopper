@@ -68,6 +68,17 @@ function mount(ctx,call,parent,origin,doc) {
   let timeout=window.setTimeout(()=>fail('TIMEOUT'),25000);
   const post=data=>parent.postMessage(data,origin);
   const matches=d=>d?.self===device.target && d.instance===device.instance;
+  async function readIdentity() {
+    try { return await call({op:'devices'}); }
+    catch(error) {
+      // On a broken transport the editor stays inert. A real host result
+      // (including a denial) is final. Retry only this idempotent read.
+      if(stopped || error?.code)throw error;
+      await new Promise(resolve=>window.setTimeout(resolve,500));
+      if(stopped)throw error;
+      return call({op:'devices'});
+    }
+  }
   function stop() {
     if(stopped)return;
     stopped=true;
@@ -267,7 +278,7 @@ function mount(ctx,call,parent,origin,doc) {
         startupRetry=window.setTimeout(async()=>{
           if(stopped || opened)return;
           try {
-            const actual=await call({op:'devices'});
+            const actual=await readIdentity();
             if(stopped || opened)return;
             if(!matches(actual))return fail('OFFLINE');
             check();
@@ -308,7 +319,7 @@ function mount(ctx,call,parent,origin,doc) {
     // A superseded openWorkspace resolves without invoking its callback.
     if(stopped)return;
     if(!validId(id))return fail('BLANK_INTERRUPTED');
-    const actual=await call({op:'devices'});
+    const actual=await readIdentity();
     if(stopped)return;
     if(!matches(actual))return fail('OFFLINE');
     phase='CATALOG_TIMEOUT';
@@ -321,11 +332,14 @@ function mount(ctx,call,parent,origin,doc) {
   window.addEventListener('click',intent,true);
   window.addEventListener('keydown',intent,true);
   window.addEventListener('message',receive);
-  void call({op:'devices'}).then(({self,instance})=>{
+  void readIdentity().then(({self,instance})=>{
     if(stopped)return;
     if(!validId(self) || !validId(instance))return fail('OFFLINE');
     device={target:self,instance};
-    post({type:'relay-native-ready',...device,settings:true});
+    // Start this lease at readiness, not while loading a large plugin set.
+    window.clearTimeout(timeout);
+    timeout=window.setTimeout(()=>fail('TIMEOUT'),90000);
+    post({type:'relay-native-ready',...device,settings:true,idleMs:90000});
   }).catch(()=>fail('HOST_UNAVAILABLE'));
   return stop;
 }

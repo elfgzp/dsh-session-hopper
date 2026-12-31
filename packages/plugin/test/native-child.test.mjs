@@ -15,7 +15,7 @@ const origin = 'https://test.invalid';
 const identity = {target:'desk',instance:'host-1'};
 const route = {...identity,workspaceId:'project',sessionId:'chosen',nonce:'one'};
 const settings = {type:'relay-native-settings',...identity,nonce:'12345678-abcd-4567-89ab-123456789abc'};
-function fixture(t,{hash='#dsh-relay-native=1',top=false,lateSettings=false}={}) {
+function fixture(t,{hash='#dsh-relay-native=1',top=false,lateSettings=false,beforeRead}={}) {
   const responses=[],calls=[],opens=[],effects=[];
   const events=new Map();
   const parent={location:{origin},postMessage(data,to){assert.equal(to,origin);responses.push(data);}};
@@ -63,7 +63,7 @@ function fixture(t,{hash='#dsh-relay-native=1',top=false,lateSettings=false}={})
     effect(fn){effects.push(fn())},
   };
   const device={self:identity.target,instance:identity.instance};
-  const installed=installNativeChild(ctx,async req=>{calls.push(req);return {...device}});
+  const installed=installNativeChild(ctx,async req=>{calls.push(req);beforeRead?.(calls.length);return {...device}});
   const send=(data,source=parent,from=origin)=>events.get('message')?.({
     source,origin:from,data:{type:'relay-native-open',...data},
   });
@@ -98,7 +98,7 @@ test('Only the same-origin parent can open a session, once and only once',async 
   assert.equal(f.installed,true);
   assert.equal(f.root.inert,true);
   await tick();
-  assert.deepEqual(f.responses,[{type:'relay-native-ready',...identity,settings:true}]);
+  assert.deepEqual(f.responses,[{type:'relay-native-ready',...identity,settings:true,idleMs:90000}]);
   f.send(route,{});
   f.send(route,undefined,'https://other.invalid');
   assert.deepEqual(f.opens,[]);
@@ -146,6 +146,25 @@ test('Settings wait for navigation access and the rendered Models page, without 
   assert.deepEqual(f.opens,[]);
   assert.deepEqual(f.settingsCalls,[{section:'models'}]);
   assert.ok(f.calls.every(r=>r.op==='devices'));
+});
+
+test('one interrupted child identity read retries just the read, never navigation',async t=>{
+  const f=fixture(t,{beforeRead:n=>{if(n===2)throw new Error('connection loss')}});
+  await tick();f.send(route);await tick();
+  assert.equal(f.root.inert,true);
+  assert.equal(f.responses.length,1);
+  await new Promise(r=>setTimeout(r,700));
+  assert.equal(f.responses.at(-1).type,'relay-native-opened');
+  assert.deepEqual(f.opens,['chosen']);
+  assert.deepEqual(f.calls.map(c=>c.op),['devices','devices','devices']);
+});
+
+test('explicit rejection of child identity cannot be retried or reveal the editor',async t=>{
+  const f=fixture(t,{beforeRead:n=>{if(n===2)throw Object.assign(new Error(),{code:'DENIED'})}});
+  await tick();f.send(route);await tick();
+  assert.equal(f.root.inert,true);
+  assert.equal(f.responses.at(-1).type,'relay-native-error');
+  assert.equal(f.calls.length,2);
 });
 
 test('First-run onboarding can dismiss the loading settings shell before Models mounts',async t=>{

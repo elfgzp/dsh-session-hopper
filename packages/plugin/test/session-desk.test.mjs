@@ -72,6 +72,73 @@ test('a native chat recovers after target and controller reconnect without repla
   assert.deepEqual(calls.filter(c=>c.op!=='devices'),[{op:'catalog',target:'b',instance:'b2'}]);
 });
 
+test('a dropped polling RPC hides both editors and rechecks their common host once without remounting',async()=>{
+  const {desk,rpc,row,calls}=await connectedDesk();
+  await desk.show({...row,id:'second'},true);
+  const tabs=desk.get().panes;
+  const start=rpc.devices, gate=hold();
+  calls.length=0;
+  rpc.devices=()=>{rpc.devices=start;throw new Error('transport interrupted')};
+  rpc.catalog=()=>gate.promise;
+  const checking=desk.sync();
+  await new Promise(r=>setImmediate(r));
+  assert.equal(desk.get().rechecking,true);
+  assert.deepEqual(desk.get().panes,tabs);
+  gate.resume({workspaces:[{id:'work'}]});
+  await checking;
+  assert.equal(desk.get().rechecking,false);
+  assert.deepEqual(desk.get().panes,tabs);
+  assert.deepEqual(calls.map(c=>c.op),['devices','devices','catalog']);
+});
+
+test('a dropped poll never revives a denied workspace, rotated identity or superseded link',async()=>{
+  for(const reason of ['missing','changed','logout','denied','timeout']){
+    const {desk,rpc,remote,calls}=await connectedDesk();
+    const start=rpc.devices;
+    rpc.devices=()=>{
+      rpc.devices=start;
+      throw reason==='denied'?error('DENIED'):new Error('disconnected');
+    };
+    if(reason==='changed')remote.resumeId='replaced';
+    rpc.catalog=()=>{if(reason==='timeout')throw error('TIMEOUT');return {workspaces:[]}};
+    const pending=desk.sync();
+    await new Promise(r=>setImmediate(r));
+    if(reason==='logout')desk.hide();
+    await pending;
+    assert.ok(!desk.get().rechecking && desk.get().panes[0].blocked,reason);
+    if(reason==='denied'||reason==='changed'||reason==='logout')assert.ok(calls.every(c=>c.op==='devices'),reason);
+  }
+});
+
+test('settings and conversation both survive an interrupted background catalog on a valid link',async()=>{
+  const {desk,rpc,remote,calls}=await connectedDesk();
+  const entry={peer:remote,source:{self:'a',instance:'a1'},deviceSettings:true};
+  const success=()=>({workspaces:[{id:'work'}],all:true});
+  rpc.catalog=success;
+  await desk.open('',{entry});
+  await desk.open('',{entry});
+  assert.equal(desk.get().panes.length,2);
+  calls.length=0;
+  rpc.catalog=()=>{rpc.catalog=success;throw new Error('stream end')};
+  await desk.verifyNative();
+  assert.deepEqual(calls.map(c=>c.op),['catalog','devices','catalog']);
+  assert.ok(desk.get().panes.every(p=>p.resumeId===remote.resumeId && !p.blocked));
+  rpc.catalog=()=>({...success(),all:false});
+  await desk.verifyNative();
+  assert.ok(desk.get().panes.every(p=>p.blocked==='DENIED'));
+});
+
+test('a new connection on the same registration after a dropped poll requires normal reconnection',async()=>{
+  const {desk,rpc,remote,tab}=await connectedDesk();
+  const start=rpc.devices;
+  rpc.devices=()=>{rpc.devices=start;remote.instance='b2';throw new Error('interrupted')};
+  await desk.sync();
+  assert.equal(desk.get().panes[0].blocked,'OFFLINE');
+  await desk.reconnect();
+  const [next]=desk.get().panes;
+  assert.ok(!next.blocked && next.instance==='b2' && next.sessionId===tab.sessionId);
+});
+
 test('a transient roster error on the same link is recoverable and catalog retry is bounded',async()=>{
   const {desk,tab,calls,rpc}=await connectedDesk();
   const devices=rpc.devices,catalog=rpc.catalog;

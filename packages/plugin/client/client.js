@@ -2609,6 +2609,12 @@ body[data-ds-dark-theme] .rdTop .rdCompact button.rdTabPin[aria-pressed=true] sv
 // client/native-warm.js
 var generation = (value) => /^[a-f0-9]{32}$/.test(value);
 var allowed = (p) => p && !p.local && p.native && p.online && p.capable && p.mutual === true && generation(p.instance);
+var touch = (win) => !!win.matchMedia?.("(any-pointer: coarse)")?.matches;
+function missingCatalog(group2, item) {
+  if (!group2 || group2.error || group2.peer.instance !== item.instance) return true;
+  if (group2.loading && !group2.workspaces?.length) return false;
+  return item.workspaceId ? !group2.workspaces?.some((w) => w.id === item.workspaceId) : !group2.workspaces?.length;
+}
 function nativePage(doc, origin, route2) {
   if (!route2.local && !generation(route2.instance)) return null;
   const url = new URL(route2.local ? "index.html" : "dsh-native/" + route2.instance + "/", doc.baseURI);
@@ -2618,6 +2624,19 @@ function nativePage(doc, origin, route2) {
 function createNativeWarmup(win = globalThis.window) {
   const slots = /* @__PURE__ */ new Map();
   const doc = win?.document;
+  const inlineOnly = !!doc?.body && !doc.body.moveBefore && touch(win);
+  const now = () => win.performance?.now?.() ?? Date.now();
+  let reserved;
+  function reserve(mount2) {
+    reserved = mount2;
+    return () => {
+      if (reserved === mount2) reserved = null;
+    };
+  }
+  function inPlace(route2) {
+    const item = slots.get(route2.target);
+    return !!item?.inline && item.instance === route2.instance && item.resumeId === route2.resumeId;
+  }
   function release(item) {
     if (slots.get(item.target) !== item) return;
     slots.delete(item.target);
@@ -2637,7 +2656,7 @@ function createNativeWarmup(win = globalThis.window) {
     for (const [target, item] of slots) {
       const peer = devices?.peers?.find((p) => p.id === target);
       const group2 = groups?.find((g) => g.peer.id === target);
-      if (groups && (group2?.error || !group2?.workspaces?.length || group2.peer.instance !== item.instance) || !allowed(peer) || peer.instance !== item.instance || peer.resumeId !== item.resumeId || devices.self !== item.self || devices.instance !== item.source) drop(target);
+      if (groups && missingCatalog(group2, item) || !allowed(peer) || peer.instance !== item.instance || peer.resumeId !== item.resumeId || devices.self !== item.self || devices.instance !== item.source) drop(target);
     }
   }
   function receive(e) {
@@ -2650,16 +2669,17 @@ function createNativeWarmup(win = globalThis.window) {
       if (item.ready) return;
       item.ready = true;
       win.clearTimeout(item.timer);
-      item.timer = win.setTimeout(item.expire, 15e3);
+      item.timer = win.setTimeout(item.expire, e.data.idleMs === 9e4 ? 6e4 : 15e3);
       return;
     }
   }
   function prepare(devices, peer, budget = 2) {
-    if (!doc?.body?.moveBefore || doc.hidden || win.navigator?.connection?.saveData || !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
+    const inline = !doc?.body?.moveBefore;
+    if (inline && !(touch(win) && reserved?.isConnected) || doc.hidden || win.navigator?.connection?.saveData || !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
     check(devices);
     const current = devices.peers.find((p) => p.id === peer.id);
     if (!allowed(current) || peer.instance !== current.instance || peer.resumeId !== current.resumeId) return;
-    const capacity = Math.min(win.navigator?.deviceMemory <= 4 ? 1 : 2, Math.floor(budget));
+    const capacity = Math.min(touch(win) || win.navigator?.deviceMemory <= 4 ? 1 : 2, Math.floor(budget));
     if (!(capacity > 0)) return clear();
     const existing = slots.get(peer.id);
     if (existing) {
@@ -2678,6 +2698,8 @@ function createNativeWarmup(win = globalThis.window) {
     frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none;border:0";
     const item = {
       frame,
+      inline,
+      started: now(),
       ready: false,
       self: devices.self,
       source: devices.instance,
@@ -2693,7 +2715,7 @@ function createNativeWarmup(win = globalThis.window) {
     slots.set(peer.id, item);
     frame.src = src;
     try {
-      doc.body.append(frame);
+      (inline ? reserved : doc.body).append(frame);
     } catch {
       drop(peer.id);
     }
@@ -2705,12 +2727,19 @@ function createNativeWarmup(win = globalThis.window) {
     release(item);
     const el = item.frame;
     try {
-      container.moveBefore(el, null);
+      if (item.inline) {
+        if (!el.isConnected || el.parentElement !== container) {
+          el.remove();
+          return null;
+        }
+      } else container.moveBefore(el, null);
       el.removeAttribute("aria-hidden");
       el.removeAttribute("tabindex");
       el.inert = false;
       el.style.cssText = "visibility:hidden";
-      return { frame: el, ready: item.ready };
+      const age = now() - item.started;
+      const bootMs = !item.ready && age >= 1e3 ? Math.max(8e3, 18e3 - age) : 45e3;
+      return { frame: el, ready: item.ready, bootMs };
     } catch {
       el.remove();
       return null;
@@ -2719,7 +2748,7 @@ function createNativeWarmup(win = globalThis.window) {
   function trim(budget) {
     while (slots.size > Math.max(0, budget)) drop(slots.keys().next().value);
   }
-  return { prepare, take, check, clear, drop, trim };
+  return { prepare, take, check, clear, drop, trim, inlineOnly, reserve, inPlace };
 }
 function createRetainedViews(win = globalThis.window) {
   const doc = win?.document, saved = /* @__PURE__ */ new Map();
@@ -2748,7 +2777,7 @@ function createRetainedViews(win = globalThis.window) {
   function check(devices, groups) {
     for (const [key, item] of saved) {
       const g = groups?.find((g2) => g2.peer.id === item.target);
-      if (!matches(devices, item) || groups && (g?.error || g?.peer.instance !== item.instance || !g.workspaces?.some((w) => w.id === item.workspaceId))) drop(key);
+      if (!matches(devices, item) || groups && missingCatalog(g, item)) drop(key);
     }
   }
   function valid2(frame, id) {
@@ -2901,6 +2930,16 @@ function mount(ctx, call, parent, origin, doc) {
   let timeout = window.setTimeout(() => fail("TIMEOUT"), 25e3);
   const post = (data) => parent.postMessage(data, origin);
   const matches = (d) => d?.self === device.target && d.instance === device.instance;
+  async function readIdentity() {
+    try {
+      return await call({ op: "devices" });
+    } catch (error) {
+      if (stopped || error?.code) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
+      if (stopped) throw error;
+      return call({ op: "devices" });
+    }
+  }
   function stop() {
     if (stopped) return;
     stopped = true;
@@ -3084,7 +3123,7 @@ function mount(ctx, call, parent, origin, doc) {
         startupRetry = window.setTimeout(async () => {
           if (stopped || opened) return;
           try {
-            const actual = await call({ op: "devices" });
+            const actual = await readIdentity();
             if (stopped || opened) return;
             if (!matches(actual)) return fail("OFFLINE");
             check();
@@ -3129,7 +3168,7 @@ function mount(ctx, call, parent, origin, doc) {
     });
     if (stopped) return;
     if (!validId(id)) return fail("BLANK_INTERRUPTED");
-    const actual = await call({ op: "devices" });
+    const actual = await readIdentity();
     if (stopped) return;
     if (!matches(actual)) return fail("OFFLINE");
     phase = "CATALOG_TIMEOUT";
@@ -3141,11 +3180,13 @@ function mount(ctx, call, parent, origin, doc) {
   window.addEventListener("click", intent, true);
   window.addEventListener("keydown", intent, true);
   window.addEventListener("message", receive);
-  void call({ op: "devices" }).then(({ self, instance }) => {
+  void readIdentity().then(({ self, instance }) => {
     if (stopped) return;
     if (!validId(self) || !validId(instance)) return fail("OFFLINE");
     device = { target: self, instance };
-    post({ type: "relay-native-ready", ...device, settings: true });
+    window.clearTimeout(timeout);
+    timeout = window.setTimeout(() => fail("TIMEOUT"), 9e4);
+    post({ type: "relay-native-ready", ...device, settings: true, idleMs: 9e4 });
   }).catch(() => fail("HOST_UNAVAILABLE"));
   return stop;
 }
@@ -3267,11 +3308,33 @@ function createSessionDesk(call, navigate) {
     }
     update(fields);
   }
-  async function sync(started, filterDevices = registry.begin()) {
+  async function recoverRoster(ticket) {
+    update({ rechecking: true });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (ticket !== scan || !active) return;
+    return call({ op: "devices" });
+  }
+  const interrupted = (e) => !e?.code && !state.rechecking && state.devices && !state.problem && state.panes.some((p) => resumable(p) && !p.blocked);
+  async function sync(started, filterDevices = registry.begin(), recover = false) {
     if (!active) return;
     const ticket = ++scan;
+    let deadline;
+    const bounded = (promise) => Promise.race([promise, new Promise((_, reject) => {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => reject(Object.assign(new Error("TIMEOUT"), { code: "TIMEOUT" })), 1e4);
+    })]);
     try {
-      const devices = filterDevices(await (started ?? call({ op: "devices" })));
+      let roster;
+      try {
+        const read = recover ? recoverRoster(ticket) : started ?? call({ op: "devices" });
+        roster = await (state.rechecking ? bounded(read) : read);
+      } catch (e) {
+        if (ticket !== scan || !active) return;
+        if (!interrupted(e)) throw e;
+        roster = await bounded(recoverRoster(ticket));
+      }
+      if (ticket !== scan || !active) return;
+      const devices = filterDevices(roster);
       if (ticket !== scan || !active) return;
       warmup.check(devices);
       retained.check(devices);
@@ -3296,6 +3359,7 @@ function createSessionDesk(call, navigate) {
         update({
           devices,
           problem: null,
+          rechecking: false,
           panes,
           visible: panes.length ? state.visible : [],
           selection: null,
@@ -3310,12 +3374,22 @@ function createSessionDesk(call, navigate) {
       for (const route2 of [state.selection, ...state.panes]) {
         if (route2 && !enabled(route2)) lock(route2, unavailable(route2));
       }
+      if (state.rechecking) {
+        for (const p of state.panes) {
+          if (p.native && !p.local && !p.retired && !p.blocked && !p.resumeId) lock(p, "DENIED");
+        }
+        await bounded(verifyNative(true));
+        if (ticket === scan && active) update({ rechecking: false });
+      }
     } catch (e) {
       if (ticket !== scan || !active) return;
       warmup.clear();
       retained.clear();
       update({ problem: failure2(e) });
       for (const route2 of [state.selection, ...state.panes]) if (route2) lock(route2, failure2(e));
+      if (state.rechecking) update({ rechecking: false });
+    } finally {
+      clearTimeout(deadline);
     }
   }
   async function list(workspaceId, background = false, after = null) {
@@ -3456,15 +3530,18 @@ function createSessionDesk(call, navigate) {
       }
     }));
   }
-  async function verifyNative() {
-    const ticket = clock;
+  async function verifyNative(recovering = false) {
+    const ticket = clock, roster = scan;
+    const current = () => active && roster === scan && (recovering ? state.rechecking : ticket === clock);
     const hosts = new Map(state.panes.filter((p) => p.native && !p.local && !p.blocked && enabled(p)).map((p) => [p.target, p]));
     await Promise.all([...hosts.values()].map(async (p) => {
       try {
         const { workspaces, all } = await call({ op: "catalog", target: p.target, instance: p.instance });
-        if (ticket === clock && active && state.panes.some((x) => !x.blocked && !x.retired && sameDevice(x, p) && (x.deviceSettings ? all !== true : !workspaces.some((w) => w.id === x.workspaceId)))) lock(p, "DENIED");
+        if (current() && state.panes.some((x) => !x.blocked && !x.retired && sameDevice(x, p) && (x.deviceSettings ? all !== true : !workspaces.some((w) => w.id === x.workspaceId)))) lock(p, "DENIED");
       } catch (e) {
-        if (ticket === clock && active && blocked(failure2(e))) lock(p, failure2(e));
+        if (!current()) return;
+        if (!recovering && interrupted(e)) return sync(void 0, registry.begin(), true);
+        if (recovering || blocked(failure2(e))) lock(p, failure2(e));
       }
     }));
   }
@@ -3533,7 +3610,9 @@ function createSessionDesk(call, navigate) {
       messages: [],
       draft: ""
     };
-    update({ panes: [...state.panes, item] });
+    const promote = native && !item.local && warmup.inPlace(item);
+    if (promote) item.runtimeKey = "reserve-" + (state.reserveId ?? 0);
+    update({ panes: [...state.panes, item], ...promote ? { reserveId: (state.reserveId ?? 0) + 1 } : {} });
     return focus(key, split2);
   }
   function rememberLocal(devices, { sessionId, workspaceId, title }) {
@@ -3849,7 +3928,7 @@ function createSessionDesk(call, navigate) {
         return;
       }
       const key = existing?.key ?? String(++sequence);
-      const tab = { ...route2, key, name: peer(route2.target).name, messages: [], draft: "" };
+      const tab = { ...route2, key, name: peer(route2.target).name, resumeId: peer(route2.target).resumeId, messages: [], draft: "" };
       selection++;
       listing++;
       update({
@@ -3916,7 +3995,7 @@ function createSessionDesk(call, navigate) {
       busy: false,
       blocked: p.blocked || "HIDDEN",
       loading: false
-    })) });
+    })), rechecking: false });
   }
   function browse() {
     if (!state.sidebar && active && state.indexed && state.selection?.workspaceId) {
@@ -4133,6 +4212,7 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
             return;
           }
           collapse(null);
+          desk.warmup.prepare(state.devices, peer, desk.spareCapacity() - desk.retained.closedCount());
           void desk.select(peer.id);
         }
       },
@@ -4277,6 +4357,10 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
   const paneName = (p) => tabTitle(p, text);
   const current = state.panes.findIndex((p) => p.key === state.focused);
   const switching = preferences || !state.sidebar && browse || current < 0;
+  const renderPanes = desk.warmup?.inlineOnly ? [
+    ...state.panes,
+    { key: "reserve-" + (state.reserveId ?? 0), native: true, reserve: true }
+  ] : state.panes;
   return /* @__PURE__ */ React11.createElement(
     "section",
     {
@@ -4308,12 +4392,13 @@ function SessionDesk({ desk, t, request, onClose, policy }) {
     error(state.problem),
     state.atLimit && /* @__PURE__ */ React11.createElement("div", { className: "rdError", role: "alert" }, text("\u5DF2\u6253\u5F00 6 \u4E2A\u539F\u751F\u4F1A\u8BDD\uFF0C\u8BF7\u5148\u5173\u95ED\u4E00\u4E2A\u4F1A\u8BDD\u9762\u677F\u3002", "Six native chats are open. Close a pane to open another.")),
     preferences ? /* @__PURE__ */ React11.createElement("section", { className: "rdPreferences" }, /* @__PURE__ */ React11.createElement("h2", null, text("\u8BBE\u5907\u7BA1\u7406", "Device management")), policy?.(text)) : null,
-    /* @__PURE__ */ React11.createElement("div", { hidden: preferences, className: "rdBody" + (!state.sidebar && (browse || !state.empty && !state.visible.length) ? " rdBrowse" : "") }, !state.sidebar && (browse || !state.empty && !state.visible.length) && /* @__PURE__ */ React11.createElement("aside", { className: "rdNav" }, /* @__PURE__ */ React11.createElement(DeviceTree, { desk, state, colors, text, onShow: () => setBrowse(false) })), /* @__PURE__ */ React11.createElement("div", { className: "rdMain" }, !state.visible.length && /* @__PURE__ */ React11.createElement("div", { className: "rdEmpty" }, state.error ? !state.problem && error(state.error) : state.switchLayout && !state.atLimit ? /* @__PURE__ */ React11.createElement("strong", { role: "status" }, text("\u6B63\u5728\u6838\u5BF9\u4F1A\u8BDD\u2026", "Checking chat\u2026")) : /* @__PURE__ */ React11.createElement(React11.Fragment, null, /* @__PURE__ */ React11.createElement(Computer, { size: 30 }), /* @__PURE__ */ React11.createElement("strong", null, text("\u9009\u62E9\u4F1A\u8BDD", "Choose a chat")), /* @__PURE__ */ React11.createElement("p", null, state.sidebar ? text("\u4ECE\u4FA7\u680F\u6253\u5F00\u5DF2\u6709\u4F1A\u8BDD\uFF0C\u6216\u70B9\u300C\uFF0B\u300D\u65B0\u5EFA\u3002", "Select a chat in the sidebar or use + to start one.") : text("\u70B9\u300C\u8BBE\u5907\u300D\u67E5\u770B\u4F1A\u8BDD\u3002", "Open Devices to browse chats.")))), /* @__PURE__ */ React11.createElement("div", { className: "rdPanes" }, state.panes.filter((p) => state.visible.includes(p.key) || p.native && !p.blocked && (!p.local || state.switchLayout?.visible.includes(p.key))).map((p) => {
+    state.rechecking && /* @__PURE__ */ React11.createElement("div", { role: "status" }, text("\u6B63\u5728\u6062\u590D\u8FDE\u63A5\u2026", "Restoring connection\u2026")),
+    /* @__PURE__ */ React11.createElement("div", { hidden: preferences || state.rechecking, className: "rdBody" + (!state.sidebar && (browse || !state.empty && !state.visible.length) ? " rdBrowse" : "") }, !state.sidebar && (browse || !state.empty && !state.visible.length) && /* @__PURE__ */ React11.createElement("aside", { className: "rdNav" }, /* @__PURE__ */ React11.createElement(DeviceTree, { desk, state, colors, text, onShow: () => setBrowse(false) })), /* @__PURE__ */ React11.createElement("div", { className: "rdMain" }, !state.visible.length && /* @__PURE__ */ React11.createElement("div", { className: "rdEmpty" }, state.error ? !state.problem && error(state.error) : state.switchLayout && !state.atLimit ? /* @__PURE__ */ React11.createElement("strong", { role: "status" }, text("\u6B63\u5728\u6838\u5BF9\u4F1A\u8BDD\u2026", "Checking chat\u2026")) : /* @__PURE__ */ React11.createElement(React11.Fragment, null, /* @__PURE__ */ React11.createElement(Computer, { size: 30 }), /* @__PURE__ */ React11.createElement("strong", null, text("\u9009\u62E9\u4F1A\u8BDD", "Choose a chat")), /* @__PURE__ */ React11.createElement("p", null, state.sidebar ? text("\u4ECE\u4FA7\u680F\u6253\u5F00\u5DF2\u6709\u4F1A\u8BDD\uFF0C\u6216\u70B9\u300C\uFF0B\u300D\u65B0\u5EFA\u3002", "Select a chat in the sidebar or use + to start one.") : text("\u70B9\u300C\u8BBE\u5907\u300D\u67E5\u770B\u4F1A\u8BDD\u3002", "Open Devices to browse chats.")))), /* @__PURE__ */ React11.createElement("div", { className: "rdPanes" }, renderPanes.filter((p) => state.visible.includes(p.key) || p.native && !p.blocked && (!p.local || state.switchLayout?.visible.includes(p.key))).map((p) => {
       const Component = p.native ? NativePane : Pane;
       return /* @__PURE__ */ React11.createElement(
         Component,
         {
-          key: p.key,
+          key: p.runtimeKey ?? p.key,
           p,
           title: paneName(p),
           desk,
@@ -4385,7 +4470,18 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
   const [state, setState] = React11.useState("loading");
   const [attempt, retry] = React11.useState(0);
   const pendingSwitch = React11.useRef(null);
+  React11.useEffect(() => {
+    if (state !== "visible" || p.local || p.deviceSettings || !p.sessionId || !window.matchMedia?.("(any-pointer: coarse)").matches) return;
+    const timer = window.setTimeout(() => {
+      const s = desk.get();
+      const peer = s.devices?.peers.find((d) => d.id === p.target && d.instance === p.instance && d.resumeId === p.resumeId);
+      if (!s.inView || s.preferences || s.problem || s.rechecking || s.focused !== p.key || s.visible.length !== 1 || !peer || !s.panes.some((v) => v.key === p.key && !v.blocked && !v.retired) || s.panes.some((v) => v.key !== p.key && v.native && !v.blocked && !v.retired && sameDevice(v, p))) return;
+      desk.warmup.prepare(s.devices, peer, desk.spareCapacity() - desk.retained.closedCount());
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [state, desk, p.key, p.target, p.instance, p.resumeId, p.sessionId, p.local, p.deviceSettings]);
   React11.useLayoutEffect(() => {
+    if (p.reserve) return desk.warmup.reserve(mount2.current);
     if (p.blocked || !mount2.current) {
       pendingSwitch.current = null;
       return;
@@ -4405,6 +4501,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
     const el = retained?.frame ?? spare?.frame ?? document.createElement("iframe");
     el.referrerPolicy = "no-referrer";
     el.dataset.nativeView = p.target;
+    el.dataset.nativeCache = retained ? "return" : spare?.ready ? "ready" : spare ? "starting" : "cold";
     el.style.visibility = "hidden";
     el.title = (p.name || p.target) + " \xB7 " + title;
     const nonce = retained?.nonce ?? requestId();
@@ -4435,7 +4532,13 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
         workspaceSwitch: !!p.workspaceChoices
       }, origin);
     };
-    let timeout = window.setTimeout(() => fail("TIMEOUT"), 45e3);
+    let timeout = window.setTimeout(() => {
+      if (failed || done || sent) return;
+      if (spare?.bootMs < 45e3 && !attempt) {
+        failed = true;
+        retry((v) => v + 1);
+      } else fail("TIMEOUT");
+    }, spare?.bootMs ?? 45e3);
     const matches = (data) => data?.target === p.target && data.instance === p.instance;
     const watchPicker = (data) => {
       stopPicker?.();
@@ -4920,13 +5023,13 @@ function createWorkspaceNavigation() {
   };
   return navigation;
 }
-function DeviceTip({ anchor, name: name2, dismiss, touch }) {
+function DeviceTip({ anchor, name: name2, dismiss, touch: touch2 }) {
   const bubble = React12.useRef(null);
   function position() {
     const rect = anchor.getBoundingClientRect();
     const el = bubble.current;
     const { width, height } = el.getBoundingClientRect();
-    if (touch) {
+    if (touch2) {
       el.style.left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width)) + "px";
       el.style.top = (rect.top > height + 14 ? rect.top - height - 6 : rect.bottom + 6) + "px";
       return;
@@ -4949,7 +5052,7 @@ function DeviceTip({ anchor, name: name2, dismiss, touch }) {
     };
     const scroll = () => {
       const list = anchor.closest("[data-sidebar-list-area]");
-      if (touch || !list || !anchor.closest(":focus-visible")) return hide();
+      if (touch2 || !list || !anchor.closest(":focus-visible")) return hide();
       const box = list.getBoundingClientRect(), rect = anchor.getBoundingClientRect();
       if (rect.bottom <= box.top || rect.top >= box.bottom) return hide();
       position();
@@ -4958,7 +5061,7 @@ function DeviceTip({ anchor, name: name2, dismiss, touch }) {
     window.addEventListener("resize", hide);
     window.addEventListener("blur", hide);
     document.addEventListener("keydown", key);
-    const pointer = touch ? "pointerdown" : "pointermove";
+    const pointer = touch2 ? "pointerdown" : "pointermove";
     document.addEventListener(pointer, outside, true);
     document.addEventListener("focusin", focus);
     return () => {
@@ -4969,10 +5072,10 @@ function DeviceTip({ anchor, name: name2, dismiss, touch }) {
       document.removeEventListener(pointer, outside, true);
       document.removeEventListener("focusin", focus);
     };
-  }, [anchor, dismiss, touch]);
+  }, [anchor, dismiss, touch2]);
   return (0, import_react_dom4.createPortal)(/* @__PURE__ */ React12.createElement("span", { "data-rm-tooltip": "", role: "tooltip", ref: bubble, dir: "auto" }, name2), document.body);
 }
-function SessionRow({ row, title, name: name2, flat, selected, open, color, touch }) {
+function SessionRow({ row, title, name: name2, flat, selected, open, color, touch: touch2 }) {
   const [anchor, setAnchor] = React12.useState(null);
   const icon = React12.useRef(null);
   const peer = row.peer;
@@ -4995,7 +5098,7 @@ function SessionRow({ row, title, name: name2, flat, selected, open, color, touc
     },
     /* @__PURE__ */ React12.createElement("path", { d: "M7 19h10.5a4.5 4.5 0 0 0 .6-8.96A6.5 6.5 0 0 0 5.4 9.3 5 5 0 0 0 7 19Z" })
   ));
-  if (flat && touch) return /* @__PURE__ */ React12.createElement("div", { className: "rmRow", ...route2, "data-selected": selected || void 0 }, /* @__PURE__ */ React12.createElement(
+  if (flat && touch2) return /* @__PURE__ */ React12.createElement("div", { className: "rmRow", ...route2, "data-selected": selected || void 0 }, /* @__PURE__ */ React12.createElement(
     "button",
     {
       type: "button",
@@ -5057,7 +5160,7 @@ function SessionRow({ row, title, name: name2, flat, selected, open, color, touc
     flat && anchor && /* @__PURE__ */ React12.createElement(DeviceTip, { anchor, name: name2, dismiss: setAnchor })
   );
 }
-function WorkspaceHeading({ group: group2, color, touch, text, expanded, toggle, create }) {
+function WorkspaceHeading({ group: group2, color, touch: touch2, text, expanded, toggle, create }) {
   const { peer, workspace, label } = group2;
   const name2 = peer.name || peer.id;
   const caption = label + " \xB7 " + name2;
@@ -5086,18 +5189,18 @@ function WorkspaceHeading({ group: group2, color, touch, text, expanded, toggle,
       style: color,
       onBlur: hide,
       onFocus: (e) => {
-        if (!touch && e.currentTarget.matches(":focus-visible")) setAnchor(e.currentTarget);
+        if (!touch2 && e.currentTarget.matches(":focus-visible")) setAnchor(e.currentTarget);
       },
       onPointerEnter: (e) => {
-        if (!touch && e.pointerType !== "touch") setAnchor(e.currentTarget);
+        if (!touch2 && e.pointerType !== "touch") setAnchor(e.currentTarget);
       },
       onPointerLeave: () => {
-        if (!touch) hide();
+        if (!touch2) hide();
       },
-      onClick: (e) => setAnchor(touch && anchor ? null : e.currentTarget)
+      onClick: (e) => setAnchor(touch2 && anchor ? null : e.currentTarget)
     },
     /* @__PURE__ */ React12.createElement(Computer, { size: 15 })
-  ), anchor && /* @__PURE__ */ React12.createElement(DeviceTip, { touch, anchor, name: name2, dismiss: hide }), /* @__PURE__ */ React12.createElement(
+  ), anchor && /* @__PURE__ */ React12.createElement(DeviceTip, { touch: touch2, anchor, name: name2, dismiss: hide }), /* @__PURE__ */ React12.createElement(
     "button",
     {
       type: "button",
@@ -5151,7 +5254,7 @@ function SettingsIcon() {
     /* @__PURE__ */ React12.createElement("path", { d: "M10 2h4l.6 2.6 2 .9 2.3-1.4 2.7 3-1.5 2.1.7 1.8 2.2.6v3l-2.6.6-.9 1.8 1.3 2-2.7 2.5-2.2-1.4-1.7.6-.5 2h-3.4l-.5-2-1.7-.6-2.2 1.4L3.2 19l1.3-2-.9-1.8-2.6-.6v-3l2.2-.6.7-1.8-1.5-2.1 2.7-3 2.3 1.4 2-.9Z" })
   );
 }
-function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLocalSettings, self, relayOrigin, registry, renderUpdate, navigation: clientNavigation }) {
+function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLocalSettings, self, relayOrigin, registry, renderUpdate, navigation: clientNavigation, onActivateLive }) {
   const text = t?.("localeTag") === "en" ? (_, en2) => en2 : (zh2) => zh2;
   const button = React12.useRef(null);
   const [area, setArea] = React12.useState(null);
@@ -5272,10 +5375,10 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     let timer;
     const check = () => {
       const snapshot = index.get();
-      if (snapshot.error || document.hidden) {
+      if (snapshot.error) {
         pool.clear();
         desk.retained.clear();
-      } else {
+      } else if (snapshot.devices) {
         pool.check(snapshot.devices, snapshot.groups);
         desk.retained.check(snapshot.devices, snapshot.groups);
       }
@@ -5283,7 +5386,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     const off = index.subscribe(check);
     const cancel = () => clearTimeout(timer);
     const intent = (event) => {
-      if (event.type.startsWith("pointer") && (event.pointerType === "touch" && event.type !== "pointerdown" || event.isPrimary === false)) return;
+      if (event.type.startsWith("pointer") && (event.pointerType === "touch" || event.isPrimary === false)) return;
       if (event.type === "pointerdown" && event.button !== 0) return;
       if (event.type === "focusin" && !event.target.matches?.(":focus-visible")) return;
       if (event.target.closest?.("button.rmDevice") || event.target.closest?.("[data-rm-archived]")) return;
@@ -5293,7 +5396,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       const begin = () => {
         const snapshot = index.get(), current = desk.get();
         const group2 = snapshot.groups.find((g) => g.peer.id === target);
-        if (!el.isConnected || document.hidden || snapshot.error || group2?.error || !group2?.workspaces?.length || group2.workspaces.some((w) => desk.retained.recent({
+        if (!el.isConnected || document.hidden || current.rechecking || snapshot.error || group2?.error || !group2?.workspaces?.length || group2.workspaces.some((w) => desk.retained.recent({
           target,
           instance: group2.peer.instance,
           workspaceId: w.id,
@@ -5317,7 +5420,6 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     return () => {
       off();
       cancel();
-      pool.clear();
       for (const name2 of events) area.removeEventListener(name2, intent, true);
       area.removeEventListener("pointerout", leave, true);
       area.removeEventListener("focusout", leave, true);
@@ -5353,7 +5455,10 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     return () => clearTimeout(timer);
   }, [openIds, active, index]);
   function choose(value) {
-    if (value === "native") startup.current = { scope, initialized: true, position: null };
+    if (value === "native") {
+      desk.warmup?.clear();
+      startup.current = { scope, initialized: true, position: null };
+    }
     setMode({ scope, mode: value });
     navigation.setNative(value === "native");
     setLimit(80);
@@ -5379,7 +5484,10 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
         const source = snap.devices && { self: snap.devices.self, instance: snap.devices.instance };
         const peer = row.peer;
         const live = state.inView && !state.preferences && !state.problem && !split && row.id && source && source.self === state.devices?.self && source.instance === state.devices?.instance && peer.online && peer.native && peer.mutual && state.panes.find((p) => p.native && !p.local && !p.blocked && !p.retired && p.target === peer.id && p.instance === peer.instance && p.workspaceId === row.workspaceId && p.sessionId === row.id);
-        if (live) return desk.activate(live.key);
+        if (live && live.resumeId === peer.resumeId) {
+          onActivateLive?.();
+          return desk.activate(live.key);
+        }
         onOpen("", false, {
           id: row.id,
           title: row.title,
@@ -5442,7 +5550,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     }
   };
   const machine = (p) => p.name || p.id;
-  const touch = window.matchMedia?.("(pointer: coarse)").matches;
+  const touch2 = window.matchMedia?.("(pointer: coarse)").matches;
   const colors = deviceColors((snap.groups || []).map((g) => g.peer));
   const rowButton = (row, flat) => {
     const title = row.title || text("\u672A\u547D\u540D\u4F1A\u8BDD", "Untitled");
@@ -5458,7 +5566,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
         act,
         split: state.inView && !row.archived ? () => open(row, true) : void 0
       },
-      /* @__PURE__ */ React12.createElement(SessionRow, { row, touch, color: colors.get(peer.id), title, name: machine(peer), flat, selected, open })
+      /* @__PURE__ */ React12.createElement(SessionRow, { row, touch: touch2, color: colors.get(peer.id), title, name: machine(peer), flat, selected, open })
     ));
   };
   const more = (g) => g.next && /* @__PURE__ */ React12.createElement(
@@ -5516,7 +5624,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       {
         group: group2,
         color: colors.get(peer.id),
-        touch,
+        touch: touch2,
         text,
         expanded,
         toggle: () => fold({ ...folded, [key]: expanded }),
@@ -6825,7 +6933,10 @@ function apply(ctx) {
       desk.warmup.clear();
     };
     const visibility = () => {
-      if (document.hidden) clear();
+      if (document.hidden) {
+        desk.warmup.clear();
+        desk.retained.trimClosed(0);
+      }
     };
     globalThis.document?.addEventListener("visibilitychange", visibility);
     return () => {
@@ -6888,6 +6999,7 @@ function apply(ctx) {
         self: entries.self,
         relayOrigin: entries.origin,
         registry: entries,
+        onActivateLive: () => navigate(DEVICE_PANEL),
         renderUpdate: notices.renderUpdate,
         onLocal: openLocal,
         onLocalSettings: () => localSettings.open({ section: "models" }),

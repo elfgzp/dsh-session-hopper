@@ -3,6 +3,14 @@
 const generation = value => /^[a-f0-9]{32}$/.test(value);
 const allowed = p => p && !p.local && p.native && p.online && p.capable &&
   p.mutual === true && generation(p.instance);
+const touch = win => !!win.matchMedia?.('(any-pointer: coarse)')?.matches;
+// A freshly mounted drawer publishes the roster before the first catalog.
+// This is only a reason to defer eviction, never proof of workspace access.
+function missingCatalog(group, item) {
+  if (!group || group.error || group.peer.instance!==item.instance) return true;
+  if (group.loading && !group.workspaces?.length) return false;
+  return item.workspaceId ? !group.workspaces?.some(w=>w.id===item.workspaceId) : !group.workspaces?.length;
+}
 
 export function nativePage(doc, origin, route) {
   if (!route.local && !generation(route.instance)) return null;
@@ -14,6 +22,17 @@ export function nativePage(doc, origin, route) {
 export function createNativeWarmup(win = globalThis.window) {
   const slots=new Map();
   const doc = win?.document;
+  const inlineOnly=!!doc?.body && !doc.body.moveBefore && touch(win);
+  const now=()=>win.performance?.now?.() ?? Date.now();
+  let reserved;
+  function reserve(mount) {
+    reserved=mount;
+    return ()=>{if(reserved===mount)reserved=null};
+  }
+  function inPlace(route) {
+    const item=slots.get(route.target);
+    return !!item?.inline && item.instance===route.instance && item.resumeId===route.resumeId;
+  }
   function release(item) {
     if(slots.get(item.target)!==item)return;
     slots.delete(item.target);
@@ -31,7 +50,7 @@ export function createNativeWarmup(win = globalThis.window) {
     for(const [target,item] of slots) {
       const peer=devices?.peers?.find(p=>p.id===target);
       const group=groups?.find(g=>g.peer.id===target);
-      if ((groups && (group?.error || !group?.workspaces?.length || group.peer.instance!==item.instance)) ||
+      if ((groups && missingCatalog(group,item)) ||
           !allowed(peer) || peer.instance!==item.instance || peer.resumeId!==item.resumeId ||
           devices.self!==item.self || devices.instance!==item.source)drop(target);
     }
@@ -45,20 +64,20 @@ export function createNativeWarmup(win = globalThis.window) {
       if(e.data.instance!==item.instance || e.data.target!==item.target)return drop(item.target);
       if(item.ready)return;
       item.ready=true;
-      // The child's own handshake timer begins after its modules have loaded.
-      // Its 25s deadline still applies, including for older targets.
+      // Keep a margin below the child's deadline. Older clients only wait 25s.
       win.clearTimeout(item.timer);
-      item.timer=win.setTimeout(item.expire,15000);
+      item.timer=win.setTimeout(item.expire,e.data.idleMs===90000 ? 60000 : 15000);
       return;
     }
   }
   function prepare(devices, peer, budget=2) {
-    if (!doc?.body?.moveBefore || doc.hidden || win.navigator?.connection?.saveData ||
+    const inline=!doc?.body?.moveBefore;
+    if ((inline && !(touch(win) && reserved?.isConnected)) || doc.hidden || win.navigator?.connection?.saveData ||
         !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
     check(devices);
     const current = devices.peers.find(p => p.id === peer.id);
     if (!allowed(current) || peer.instance !== current.instance || peer.resumeId!==current.resumeId) return;
-    const capacity=Math.min(win.navigator?.deviceMemory<=4 ? 1 : 2,Math.floor(budget));
+    const capacity=Math.min(touch(win) || win.navigator?.deviceMemory<=4 ? 1 : 2,Math.floor(budget));
     if(!(capacity>0))return clear();
     const existing=slots.get(peer.id);
     if(existing) {
@@ -75,14 +94,14 @@ export function createNativeWarmup(win = globalThis.window) {
     frame.inert = true;
     frame.setAttribute('aria-hidden','true');
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none;border:0';
-    const item={frame,ready:false,self:devices.self,source:devices.instance,target:peer.id,
+    const item={frame,inline,started:now(),ready:false,self:devices.self,source:devices.instance,target:peer.id,
       instance:peer.instance,resumeId:peer.resumeId};
     item.expire=()=>{if(slots.get(peer.id)===item)drop(peer.id)};
     item.timer=win.setTimeout(item.expire,45000);
     if(!slots.size)win.addEventListener('message',receive);
     slots.set(peer.id,item);
     frame.src = src;
-    try { doc.body.append(frame); } catch { drop(peer.id); }
+    try { (inline ? reserved : doc.body).append(frame); } catch { drop(peer.id); }
   }
   function take(devices, pane, container) {
     check(devices);
@@ -91,12 +110,18 @@ export function createNativeWarmup(win = globalThis.window) {
     release(item);
     const el = item.frame;
     try {
-      container.moveBefore(el, null);
+      if(item.inline){
+        if(!el.isConnected || el.parentElement!==container){el.remove();return null}
+      } else container.moveBefore(el, null);
       el.removeAttribute('aria-hidden');
       el.removeAttribute('tabindex');
       el.inert = false;
       el.style.cssText = 'visibility:hidden';
-      return {frame:el,ready:item.ready};
+      // A tap can claim a speculative document whose bundle load stalled.
+      // Budget from navigation start, while giving a fresh tap its full boot.
+      const age=now()-item.started;
+      const bootMs=!item.ready && age>=1000 ? Math.max(8000,18000-age) : 45000;
+      return {frame:el,ready:item.ready,bootMs};
     } catch {
       el.remove();
       return null;
@@ -105,7 +130,7 @@ export function createNativeWarmup(win = globalThis.window) {
   function trim(budget){
     while(slots.size>Math.max(0,budget))drop(slots.keys().next().value);
   }
-  return { prepare, take, check, clear, drop, trim };
+  return { prepare, take, check, clear, drop, trim, inlineOnly, reserve, inPlace };
 }
 
 // Switching to local DSH unmounts the main slot. Keep only live native tabs
@@ -136,8 +161,7 @@ export function createRetainedViews(win=globalThis.window) {
   function check(devices,groups){
     for(const [key,item] of saved){
       const g=groups?.find(g=>g.peer.id===item.target);
-      if(!matches(devices,item) || (groups && (g?.error || g?.peer.instance!==item.instance ||
-        !g.workspaces?.some(w=>w.id===item.workspaceId))))drop(key);
+      if(!matches(devices,item) || (groups && missingCatalog(g,item)))drop(key);
     }
   }
   function valid(frame,id) {

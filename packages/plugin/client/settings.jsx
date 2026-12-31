@@ -964,7 +964,9 @@ export function apply(ctx) {
   },'dsh-relay: native local tab selection'));
   ctx.effect(()=>{
     const clear=()=>{desk.retained.clear();desk.warmup.clear()};
-    const visibility=()=>{if(document.hidden)clear()};
+    // On a short app switch, discard speculation but keep the user's
+    // parked tabs inert. Their original expiry and return checks still apply.
+    const visibility=()=>{if(document.hidden){desk.warmup.clear();desk.retained.trimClosed(0)}};
     globalThis.document?.addEventListener('visibilitychange',visibility);
     return ()=>{globalThis.document?.removeEventListener('visibilitychange',visibility);clear()};
   },'dsh-relay: release inactive pages');
@@ -1011,6 +1013,7 @@ export function apply(ctx) {
       const entries = useLocationEntries();
       if (!entries?.desk || !entries?.hasRelay) return null;
       return h(WorkspaceList, {desk,index,navigation,busy,t,onOpen:openFromList,self:entries.self,relayOrigin:entries.origin,registry:entries,
+        onActivateLive:()=>navigate(DEVICE_PANEL),
         renderUpdate:notices.renderUpdate,
         onLocal:openLocal,
         onLocalSettings:()=>localSettings.open({section:'models'}),

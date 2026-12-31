@@ -92,6 +92,8 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 
 手机上展开侧栏选设备，用顶部会话菜单切换。以上截图使用测试数据和手机尺寸的浏览器视口。重新打开列表会尝试恢复最近两条会话的位置，刷新前请先保存草稿。
 
+触屏打开远端会话后，可直接切回已开的标签。查看[手机和平板切换耗时、缓存条件与截图](docs/touch-speed.md)。
+
 ## 从 DSH Relay 迁移
 
 1. 保存草稿，备份当前 DSH 配置和 `$DSH_HOME/dsh-relay` 数据目录。`DSH_HOME` 默认是 `~/.dsh`。保留原数据目录及名称，DSH 串门会继续使用它。

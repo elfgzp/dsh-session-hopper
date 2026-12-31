@@ -119,11 +119,40 @@ export function createSessionDesk(call, navigate) {
     }
     update(fields);
   }
-  async function sync(started, filterDevices = registry.begin()) {
+  async function recoverRoster(ticket) {
+    // A transport drop can reject every outstanding RPC in both drawers
+    // at once. Hide the desk before retrying the read. Never retry a write
+    // or use a cached grant. Stop waiting even if the transport stays down.
+    update({rechecking:true});
+    await new Promise(resolve=>setTimeout(resolve,300));
+    if(ticket!==scan || !active)return;
+    return call({op:'devices'});
+  }
+  const interrupted=e=>!e?.code && !state.rechecking && state.devices && !state.problem &&
+    state.panes.some(p=>resumable(p) && !p.blocked);
+  async function sync(started, filterDevices = registry.begin(), recover=false) {
     if (!active) return;
     const ticket = ++scan;
+    let deadline;
+    const bounded=promise=>Promise.race([promise,new Promise((_,reject)=>{
+      clearTimeout(deadline);
+      deadline=setTimeout(()=>reject(Object.assign(new Error('TIMEOUT'),{code:'TIMEOUT'})),10000);
+    })]);
     try {
-      const devices = filterDevices(await (started ?? call({ op: 'devices' })));
+      let roster;
+      try {
+        const read=recover ? recoverRoster(ticket) : started ?? call({op:'devices'});
+        roster=await (state.rechecking ? bounded(read) : read);
+      }
+      catch(e) {
+        if(ticket!==scan || !active)return;
+        // Only a dropped read with no application result. An explicit
+        // denial or a second failure closes normally.
+        if(!interrupted(e))throw e;
+        roster=await bounded(recoverRoster(ticket));
+      }
+      if (ticket !== scan || !active) return;
+      const devices = filterDevices(roster);
       if (ticket !== scan || !active) return;
       warmup.check(devices);
       retained.check(devices);
@@ -136,7 +165,7 @@ export function createSessionDesk(call, navigate) {
         const panes = previous.self === devices.self ? state.panes.map(p => ({
           ...p, title: '', workspace: '', messages: [], blocked: pauseReason(p,'OFFLINE'), retired: !resumable(p), pending: false, busy: false, loading: false,
         })) : [];
-        update({ devices, problem: null, panes, visible: panes.length ? state.visible : [], selection: null, loading: false,
+        update({ devices, problem: null, rechecking:false, panes, visible: panes.length ? state.visible : [], selection: null, loading: false,
           ...emptyPages(), workspaces: [], error: 'OFFLINE' });
         return;
       }
@@ -144,12 +173,22 @@ export function createSessionDesk(call, navigate) {
       for (const route of [state.selection, ...state.panes]) {
         if (route && !enabled(route)) lock(route, unavailable(route));
       }
+      if(state.rechecking){
+        for(const p of state.panes){
+          if(p.native && !p.local && !p.retired && !p.blocked && !p.resumeId)lock(p,'DENIED');
+        }
+        await bounded(verifyNative(true));
+        if(ticket===scan && active)update({rechecking:false});
+      }
     } catch (e) {
       if (ticket !== scan || !active) return;
       warmup.clear();
       retained.clear();
       update({ problem: failure(e) });
       for (const route of [state.selection, ...state.panes]) if (route) lock(route, failure(e));
+      if(state.rechecking)update({rechecking:false});
+    } finally {
+      clearTimeout(deadline);
     }
   }
   async function list(workspaceId, background = false, after = null) {
@@ -277,16 +316,21 @@ export function createSessionDesk(call, navigate) {
       } finally {checking.delete(key)}
     }));
   }
-  async function verifyNative() {
-    const ticket=clock;
+  async function verifyNative(recovering=false) {
+    const ticket=clock, roster=scan;
+    const current=()=>active && roster===scan && (recovering ? state.rechecking : ticket===clock);
     const hosts=new Map(state.panes.filter(p=>p.native && !p.local && !p.blocked && enabled(p)).map(p=>[p.target,p]));
     await Promise.all([...hosts.values()].map(async p=>{
       try {
         const {workspaces,all}=await call({op:'catalog',target:p.target,instance:p.instance});
-        if(ticket===clock && active && state.panes.some(x=>!x.blocked && !x.retired && sameDevice(x,p) &&
+        if(current() && state.panes.some(x=>!x.blocked && !x.retired && sameDevice(x,p) &&
           (x.deviceSettings ? all!==true : !workspaces.some(w=>w.id===x.workspaceId))))lock(p,'DENIED');
       }
-      catch(e) { if(ticket===clock && active && blocked(failure(e)))lock(p,failure(e)); }
+      catch(e) {
+        if(!current())return;
+        if(!recovering && interrupted(e))return sync(undefined,registry.begin(),true);
+        if(recovering || blocked(failure(e)))lock(p,failure(e));
+      }
     }));
   }
   async function refresh(key) {
@@ -347,7 +391,11 @@ export function createSessionDesk(call, navigate) {
       // A second pane may point at another host. Never borrow its catalog.
       workspaceChoices:native && !row ? state.workspaces : undefined,
       messages: [], draft: '' };
-    update({ panes: [...state.panes, item] });
+    // On touch WebViews without moveBefore, promote the last, hidden
+    // React slot in place. Moving an iframe through append() reloads it.
+    const promote=native && !item.local && warmup.inPlace(item);
+    if(promote)item.runtimeKey='reserve-'+(state.reserveId??0);
+    update({ panes: [...state.panes, item], ...(promote?{reserveId:(state.reserveId??0)+1}:{}) });
     return focus(key,split);
   }
   // Local tabs are references to the top-level DSH selection. They need an
@@ -610,7 +658,7 @@ export function createSessionDesk(call, navigate) {
         return;
       }
       const key=existing?.key ?? String(++sequence);
-      const tab={...route,key,name:peer(route.target).name,messages:[],draft:''};
+      const tab={...route,key,name:peer(route.target).name,resumeId:peer(route.target).resumeId,messages:[],draft:''};
       selection++;listing++;
       update({error:null,selection:null,workspaces:[],...emptyPages(),loading:false,atLimit:false,
         panes:existing ? state.panes.map(p=>p===existing ? tab : p) : [...state.panes,tab]});
@@ -663,7 +711,7 @@ export function createSessionDesk(call, navigate) {
     reads.clear();
     update({ inView: false, preview: false, preferences: false, ...emptyPages(), workspaces: [], panes: state.panes.map(p => ({
       ...p, title: p.native ? p.title : '', workspace: '', messages: [], busy: false, blocked: p.blocked || 'HIDDEN', loading: false,
-    })) });
+    })), rechecking:false });
   }
   function browse(){
     if(!state.sidebar && active && state.indexed && state.selection?.workspaceId){
@@ -812,7 +860,9 @@ function DeviceTree({desk,state,text,onShow,colors}) {
             onClick={()=>{
               if (state.preferences) desk.preferences(false);
               else if (expanded) { collapse(peer.id); return; }
-              collapse(null); void desk.select(peer.id);
+              collapse(null);
+              desk.warmup.prepare(state.devices,peer,desk.spareCapacity()-desk.retained.closedCount());
+              void desk.select(peer.id);
             }}>
             <span className="rdGlyph" style={colors.get(peer.id)}><Computer size={15}/></span><span>{peer.name || peer.id}</span>
             <i className="rdDot"/>
@@ -937,6 +987,8 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
   const paneName = p => tabTitle(p,text);
   const current = state.panes.findIndex(p=>p.key===state.focused);
   const switching = preferences || (!state.sidebar && browse) || current<0;
+  const renderPanes=desk.warmup?.inlineOnly ? [...state.panes,
+    {key:'reserve-'+(state.reserveId??0),native:true,reserve:true}] : state.panes;
   return <section ref={panel} data-dsh-session-desk="" aria-label={text('多端会话', 'Device sessions')}
     onKeyDown={event=>{ if (event.target.tagName==='TEXTAREA') event.stopPropagation(); }}>
     <style>{deskCss}</style>
@@ -953,7 +1005,8 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
       <h2>{text('设备管理', 'Device management')}</h2>
       {policy?.(text)}
     </section> : null}
-      <div hidden={preferences} className={'rdBody' + (!state.sidebar && (browse || (!state.empty && !state.visible.length)) ? ' rdBrowse' : '')}>
+      {state.rechecking && <div role="status">{text('正在恢复连接…','Restoring connection…')}</div>}
+      <div hidden={preferences || state.rechecking} className={'rdBody' + (!state.sidebar && (browse || (!state.empty && !state.visible.length)) ? ' rdBrowse' : '')}>
         {!state.sidebar && (browse || (!state.empty && !state.visible.length)) && <aside className="rdNav">
           <DeviceTree desk={desk} state={state} colors={colors} text={text} onShow={()=>setBrowse(false)}/>
         </aside>}
@@ -968,10 +1021,10 @@ export function SessionDesk({ desk, t, request, onClose, policy }) {
             </>}
           </div>}
           <div className="rdPanes">
-            {state.panes.filter(p=>state.visible.includes(p.key) ||
+            {renderPanes.filter(p=>state.visible.includes(p.key) ||
               (p.native && !p.blocked && (!p.local || state.switchLayout?.visible.includes(p.key)))).map(p=>{
               const Component=p.native ? NativePane : Pane;
-              return <Component key={p.key} p={p} title={paneName(p)} desk={desk} text={text} error={error}
+              return <Component key={p.runtimeKey ?? p.key} p={p} title={paneName(p)} desk={desk} text={text} error={error}
                 hidden={!state.visible.includes(p.key)} focused={state.focused===p.key} color={colors.get(p.target)}/>;
             })}
           </div>
@@ -1025,8 +1078,25 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
   const [state,setState]=React.useState('loading');
   const [attempt,retry]=React.useState(0);
   const pendingSwitch=React.useRef(null);
+  // Touch users cannot hover. After an explicit open, prepare just one
+  // unused same-device runtime for the next selection. Never re-arm from
+  // roster polls, retries, background tabs or the preloaded child itself.
+  React.useEffect(()=>{
+    if(state!=='visible' || p.local || p.deviceSettings || !p.sessionId ||
+       !window.matchMedia?.('(any-pointer: coarse)').matches)return;
+    const timer=window.setTimeout(()=>{
+      const s=desk.get();
+      const peer=s.devices?.peers.find(d=>d.id===p.target && d.instance===p.instance && d.resumeId===p.resumeId);
+      if(!s.inView || s.preferences || s.problem || s.rechecking || s.focused!==p.key || s.visible.length!==1 ||
+          !peer || !s.panes.some(v=>v.key===p.key && !v.blocked && !v.retired) ||
+          s.panes.some(v=>v.key!==p.key && v.native && !v.blocked && !v.retired && sameDevice(v,p)))return;
+      desk.warmup.prepare(s.devices,peer,desk.spareCapacity()-desk.retained.closedCount());
+    },500);
+    return ()=>window.clearTimeout(timer);
+  },[state,desk,p.key,p.target,p.instance,p.resumeId,p.sessionId,p.local,p.deviceSettings]);
   // Layout cleanup runs before React disconnects the iframe's ancestors.
   React.useLayoutEffect(()=>{
+    if(p.reserve)return desk.warmup.reserve(mount.current);
     if(p.blocked || !mount.current){pendingSwitch.current=null;return}
     const switching=pendingSwitch.current;
     let stopPicker;
@@ -1040,6 +1110,7 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
     const el=retained?.frame ?? spare?.frame ?? document.createElement('iframe');
     el.referrerPolicy='no-referrer';
     el.dataset.nativeView=p.target;
+    el.dataset.nativeCache=retained?'return':spare?.ready?'ready':spare?'starting':'cold';
     el.style.visibility='hidden';
     el.title=(p.name||p.target)+' · '+title;
     const nonce=retained?.nonce ?? requestId();
@@ -1065,7 +1136,15 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
         workspaceId:switching?.workspaceId ?? p.workspaceId,sessionId:switching?.sessionId ?? p.sessionId,
         workspaceSwitch:!!p.workspaceChoices},origin);
     };
-    let timeout=window.setTimeout(()=>fail('TIMEOUT'),45000);
+    let timeout=window.setTimeout(()=>{
+      if(failed || done || sent)return;
+      if(spare?.bootMs<45000 && !attempt){
+        // No handshake, so not even an open request has been sent. Discard
+        // this speculative page and try one fresh navigation in the same tab.
+        failed=true;
+        retry(v=>v+1);
+      } else fail('TIMEOUT');
+    },spare?.bootMs ?? 45000);
     const matches=data=>data?.target===p.target && data.instance===p.instance;
     const watchPicker=data=>{
       stopPicker?.();

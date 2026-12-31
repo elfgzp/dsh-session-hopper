@@ -226,7 +226,7 @@ function SettingsIcon(){
         </svg>;
 }
 
-export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLocalSettings,self,relayOrigin,registry,renderUpdate,navigation:clientNavigation}) {
+export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLocalSettings,self,relayOrigin,registry,renderUpdate,navigation:clientNavigation,onActivateLive}) {
   const text = t?.('localeTag') === 'en' ? (_, en) => en : zh => zh;
   const button = React.useRef(null);
   const [area, setArea] = React.useState(null);
@@ -346,8 +346,8 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
     let timer;
     const check = () => {
       const snapshot=index.get();
-      if (snapshot.error || document.hidden) {pool.clear();desk.retained.clear()}
-      else {
+      if (snapshot.error) {pool.clear();desk.retained.clear()}
+      else if (snapshot.devices) {
         pool.check(snapshot.devices,snapshot.groups);
         desk.retained.check(snapshot.devices,snapshot.groups);
       }
@@ -355,7 +355,7 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
     const off=index.subscribe(check);
     const cancel = () => clearTimeout(timer);
     const intent = event => {
-      if (event.type.startsWith('pointer') && ((event.pointerType==='touch' && event.type!=='pointerdown') || event.isPrimary===false)) return;
+      if (event.type.startsWith('pointer') && (event.pointerType==='touch' || event.isPrimary===false)) return;
       if (event.type==='pointerdown' && event.button!==0) return;
       if (event.type==='focusin' && !event.target.matches?.(':focus-visible')) return;
       if (event.target.closest?.('button.rmDevice') || event.target.closest?.('[data-rm-archived]')) return;
@@ -365,7 +365,7 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
       const begin=()=>{
         const snapshot=index.get(), current=desk.get();
         const group=snapshot.groups.find(g=>g.peer.id===target);
-        if (!el.isConnected || document.hidden || snapshot.error || group?.error || !group?.workspaces?.length ||
+        if (!el.isConnected || document.hidden || current.rechecking || snapshot.error || group?.error || !group?.workspaces?.length ||
             group.workspaces.some(w=>desk.retained.recent({target,instance:group.peer.instance,workspaceId:w.id,
               sessionId:el.dataset.deskSession})) ||
             current.panes.some(p=>p.native && (!p.blocked || desk.retained.has(p)) && p.target===target &&
@@ -386,7 +386,7 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
     area.addEventListener('focusout',leave,true);
     document.addEventListener('visibilitychange',check);
     return ()=>{
-      off();cancel();pool.clear();
+      off();cancel();
       for (const name of events) area.removeEventListener(name,intent,true);
       area.removeEventListener('pointerout',leave,true);
       area.removeEventListener('focusout',leave,true);
@@ -425,7 +425,10 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   },[openIds,active,index]);
 
   function choose(value) {
-    if (value === 'native') startup.current = {scope, initialized:true, position:null};
+    if (value === 'native') {
+      desk.warmup?.clear();
+      startup.current = {scope, initialized:true, position:null};
+    }
     setMode({scope,mode:value});
     navigation.setNative(value === 'native');
     setLimit(80);
@@ -457,7 +460,12 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
           peer.online && peer.native && peer.mutual && state.panes.find(p=>p.native && !p.local && !p.blocked &&
             !p.retired && p.target===peer.id && p.instance===peer.instance &&
             p.workspaceId===row.workspaceId && p.sessionId===row.id);
-        if(live)return desk.activate(live.key);
+        if(live && live.resumeId===peer.resumeId){
+          // Selecting the same panel dismisses the native touch drawer. A
+          // fresh openDesk request would redo discovery and hide the editor.
+          onActivateLive?.();
+          return desk.activate(live.key);
+        }
         onOpen('',false,{id:row.id,title:row.title,split:!!split,workspaceId:row.workspaceId,source,
           peer:{id:peer.id,instance:peer.instance,native:peer.native,local:peer.local,mutual:peer.mutual}});
       }
