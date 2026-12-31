@@ -7,7 +7,7 @@ const groups = {
   devices: plugin('cross-device'),
   tabs: plugin('session-desk', 'session-bookmarks', 'workspace-list', 'native-selection', 'startup-preload'),
   native: [
-    ...plugin('native-child', 'native-source', 'native-target', 'native-warm', 'native-single-reply'),
+    ...plugin('native-child', 'native-source', 'native-target', 'native-warm', 'native-pane', 'native-single-reply'),
     'packages/server/test/native.test.mjs',
   ],
   restart: [

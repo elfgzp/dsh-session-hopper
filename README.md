@@ -92,7 +92,7 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
 
 手机上展开侧栏选设备，用顶部会话菜单切换。以上截图使用测试数据和手机尺寸的浏览器视口。在同一浏览器重新打开同一 DSH 地址，[上次打开的会话标签](docs/browser-tabs.md)会按原顺序回到顶部，固定项仍在左侧，并尝试回到上次选中的会话。刷新前请先保存重要草稿。
 
-进入 DSH 后，串门会在后台分批加载已配对设备的原生页面。要打开哪条会话，等你点击时再决定。查看[首次打开实测和流量开销](docs/startup-preload.md)。
+进入 DSH 后，串门先恢复上次选中的会话，再按内存余量预载没关的远端标签。浏览器只记录标签位置和设备身份，正文留在原生页面的内存里。查看[刷新后切换实测](docs/tab-preload.md)和[首次加载的流量开销](docs/startup-preload.md)。
 
 触屏打开远端会话后，可直接切回已开的标签。查看[手机和平板切换耗时、缓存条件与截图](docs/touch-speed.md)。
 

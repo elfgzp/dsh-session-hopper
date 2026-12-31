@@ -1147,6 +1147,16 @@ function createMachineIndex(call) {
         replace({ ...group(peer), all, idlePulse, loading: false });
         return;
       }
+      if (!append && !local && peer.native && peer.mutual && names2.size) {
+        replace({
+          ...item,
+          workspaces,
+          all,
+          catalogReady: true,
+          rows: item.rows.filter((r) => names2.has(r.workspaceId))
+        });
+        if (!current()) return;
+      }
       const request = local ? { op: "localList" } : all ? { op: "list", all: true } : { op: "list", workspaceId: workspaces[0].id };
       if (filter !== "active" && (local || peer.native)) request.filter = filter;
       const seen = new Set(append ? cursors.get(peer.id) : []);
@@ -1188,7 +1198,7 @@ function createMachineIndex(call) {
   async function refresh() {
     const ticket = ++epoch;
     discovering = true;
-    publish({ ...state, loading: true, error: null });
+    publish({ ...state, discovering: true, loading: true, error: null });
     try {
       const filterDevices = registry.begin();
       const devices = filterDevices(await call({ op: "devices" }));
@@ -1202,7 +1212,7 @@ function createMachineIndex(call) {
         if (!peer.capable || !peer.instance) return group(peer, "UNAVAILABLE");
         if (!peer.local && peer.mutual === false) return group(peer, "DENIED");
         const previous = old.get(peer.id);
-        return previous && previous.peer.instance === peer.instance ? { ...previous, peer, error: null, loading: true } : group(peer);
+        return previous && previous.peer.instance === peer.instance && previous.peer.resumeId === peer.resumeId ? { ...previous, peer, error: null, loading: true, catalogReady: false } : group(peer);
       });
       update(devices, groups);
       const pending2 = groups.filter((g) => g.loading);
@@ -2610,6 +2620,7 @@ body[data-ds-dark-theme] .rdTop .rdCompact button.rdTabPin[aria-pressed=true] sv
 var generation = (value) => /^[a-f0-9]{32}$/.test(value);
 var allowed = (p) => p && !p.local && p.native && p.online && p.capable && p.mutual === true && generation(p.instance);
 var touch = (win) => !!win.matchMedia?.("(any-pointer: coarse)")?.matches;
+var fixedRoot = (win) => win?.document?.body && !win.document.body.moveBefore && win.ResizeObserver && win.MutationObserver ? win.document.body : null;
 function missingCatalog(group2, item) {
   if (!group2 || group2.error || group2.peer.instance !== item.instance) return true;
   if (group2.loading && !group2.workspaces?.length) return false;
@@ -2624,7 +2635,7 @@ function nativePage(doc, origin, route2) {
 function createNativeWarmup(win = globalThis.window) {
   const slots = /* @__PURE__ */ new Map();
   const doc = win?.document;
-  const inlineOnly = !!doc?.body && !doc.body.moveBefore && touch(win);
+  const inlineOnly = !!doc?.body && !doc.body.moveBefore && !fixedRoot(win) && touch(win);
   const now = () => win.performance?.now?.() ?? Date.now();
   let reserved, changed, opening = 0;
   function foreground() {
@@ -2647,13 +2658,13 @@ function createNativeWarmup(win = globalThis.window) {
     const item = slots.get(route2.target);
     return !!item?.inline && item.instance === route2.instance && item.resumeId === route2.resumeId;
   }
-  function release(item) {
+  function release(item, notify = true) {
     if (slots.get(item.target) !== item) return;
     slots.delete(item.target);
     if (item.inspect) item.frame.removeEventListener?.("load", item.inspect);
     win.clearTimeout(item.timer);
     if (!slots.size) win.removeEventListener("message", receive);
-    changed?.();
+    if (notify) changed?.();
   }
   function drop(target) {
     const item = slots.get(target);
@@ -2668,29 +2679,77 @@ function createNativeWarmup(win = globalThis.window) {
     for (const [target, item] of slots) {
       const peer = devices?.peers?.find((p) => p.id === target);
       const group2 = groups?.find((g) => g.peer.id === target);
-      if (groups && missingCatalog(group2, item) || !allowed(peer) || peer.instance !== item.instance || peer.resumeId !== item.resumeId || devices.self !== item.self || devices.instance !== item.source) drop(target);
+      if (groups && missingCatalog(group2, item) || item.prime && devices?.nativeStandby !== true || !allowed(peer) || peer.instance !== item.instance || peer.resumeId !== item.resumeId || devices.self !== item.self || devices.instance !== item.source) drop(target);
     }
+  }
+  const validId2 = (id) => typeof id === "string" && /^[A-Za-z0-9_.-]{1,256}$/.test(id);
+  function guarded(frame) {
+    try {
+      return frame.isConnected && frame.parentElement === doc.body && frame.inert && frame.dataset.nativeStandby === "1" && frame.contentWindow[Symbol.for("dsh.hopper.standby")] === true;
+    } catch {
+      return false;
+    }
+  }
+  function prime(devices, pane, retained) {
+    if (opening || !pane?.savedTab || !pane.native || pane.local || pane.retired || pane.deviceSettings || pane.pending || pane.draft || pane.blocked !== "HIDDEN" || !pane.resumeId || !validId2(pane.key) || !validId2(pane.sessionId) || !validId2(pane.workspaceId) || doc.hidden || win.navigator?.connection?.saveData || devices?.nativeStandby !== true || retained.has(pane)) return false;
+    check(devices);
+    const { target, instance, workspaceId, sessionId, key, resumeId } = pane;
+    const item = slots.get(target);
+    if (!item?.startup || !item.ready || item.prime || item.instance !== instance || item.resumeId !== resumeId || target === devices.self || !guarded(item.frame)) return false;
+    try {
+      const nonce = globalThis.crypto.randomUUID?.() ?? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
+      const route2 = { target, instance, workspaceId, sessionId };
+      item.workspaceId = workspaceId;
+      item.prime = {
+        nonce,
+        retained,
+        devices,
+        document: item.frame.contentDocument,
+        tab: { ...route2, key, resumeId, native: true, blocked: "HIDDEN" }
+      };
+      win.clearTimeout(item.timer);
+      item.timer = win.setTimeout(item.expire, 4e4);
+      item.frame.contentWindow.postMessage({ type: "relay-native-open", nonce, ...route2 }, win.location.origin);
+      return true;
+    } catch {
+      drop(target);
+      return false;
+    }
+  }
+  function cancelPrime(key) {
+    for (const item of slots.values()) if (item.prime && item.prime.tab.key === key) drop(item.target);
+  }
+  function complete(item, data) {
+    const { frame, prime: { nonce, devices, retained, tab, document: document2 } } = item;
+    if (data.nonce !== nonce || data.instance !== tab.instance || data.target !== tab.target || data.sessionId !== tab.sessionId || data.workspaceId !== tab.workspaceId || item.self !== devices.self || item.source !== devices.instance || devices.nativeStandby !== true || !guarded(frame) || !document2 || frame.contentDocument !== document2 || retained.has(tab)) return drop(item.target);
+    release(item, false);
+    if (!retained.park(devices, tab, frame, { nonce, closed: false })) frame.remove();
+    changed?.();
   }
   function receive(e) {
     if (e.origin !== win.location.origin || !e.source) return;
     for (const item of slots.values()) {
       if (e.source !== item.frame.contentWindow) continue;
       if (e.data?.type === "relay-native-error") return drop(item.target);
+      if (item.prime) {
+        if (e.data?.type === "relay-native-opened") return complete(item, e.data);
+        if (["relay-native-ready", "relay-native-navigated"].includes(e.data?.type)) drop(item.target);
+        return;
+      }
       if (e.data?.type !== "relay-native-ready") return;
       if (e.data.instance !== item.instance || e.data.target !== item.target) return drop(item.target);
       if (item.ready) return;
       item.ready = true;
       win.clearTimeout(item.timer);
-      item.timer = win.setTimeout(item.expire, e.data.idleMs === 9e4 ? 6e4 : 15e3);
+      item.timer = win.setTimeout(item.expire, e.data.standbyMs === 33e4 ? 3e5 : e.data.idleMs === 9e4 ? 6e4 : 15e3);
       changed?.();
       return;
     }
   }
   function prepare(devices, peer, budget = 2, startup = false) {
-    const fixed = startup && !doc?.body?.moveBefore;
+    const fixed = !!fixedRoot(win);
     const inline = !fixed && !doc?.body?.moveBefore;
-    if (fixed && (!win.ResizeObserver || !doc?.body)) return;
-    if (inline && !(touch(win) && reserved?.isConnected) || doc.hidden || win.navigator?.connection?.saveData || !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
+    if (inline && (startup || !touch(win) || !reserved?.isConnected) || doc.hidden || win.navigator?.connection?.saveData || !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
     check(devices);
     const current = devices.peers.find((p) => p.id === peer.id);
     if (!allowed(current) || peer.instance !== current.instance || peer.resumeId !== current.resumeId) return;
@@ -2754,6 +2813,13 @@ function createNativeWarmup(win = globalThis.window) {
   function take(devices, pane, container) {
     check(devices);
     const item = slots.get(pane.target);
+    if (item?.prime) {
+      const { tab, document: document2 } = item.prime;
+      if (!pane.native || pane.local || pane.retired || pane.blocked || pane.deviceSettings || doc.hidden || tab.key !== pane.key || tab.workspaceId !== pane.workspaceId || tab.sessionId !== pane.sessionId || tab.target !== pane.target || tab.instance !== pane.instance || tab.resumeId !== pane.resumeId || !guarded(item.frame) || !document2 || item.frame.contentDocument !== document2) {
+        drop(item.target);
+        return null;
+      }
+    }
     if (!item || pane.local || item.instance !== pane.instance || item.resumeId !== pane.resumeId) return null;
     release(item);
     const el = item.frame;
@@ -2764,7 +2830,7 @@ function createNativeWarmup(win = globalThis.window) {
           return null;
         }
       } else if (!item.fixed) container.moveBefore(el, null);
-      else if (!el.isConnected) {
+      else if (!el.isConnected || !fixedRoot(win) || el.parentElement !== doc.body) {
         el.remove();
         return null;
       }
@@ -2775,7 +2841,13 @@ function createNativeWarmup(win = globalThis.window) {
       el.style.cssText = "visibility:hidden";
       const age = now() - item.started;
       const bootMs = !item.ready && age >= 1e3 ? Math.max(8e3, 18e3 - age) : 45e3;
-      return { frame: el, ready: item.ready, bootMs, fixed: item.fixed };
+      return {
+        frame: el,
+        ready: item.ready,
+        bootMs,
+        fixed: item.fixed,
+        ...item.prime ? { pendingNonce: item.prime.nonce } : {}
+      };
     } catch {
       el.remove();
       return null;
@@ -2786,6 +2858,8 @@ function createNativeWarmup(win = globalThis.window) {
   }
   return {
     prepare,
+    prime,
+    cancelPrime,
     take,
     check,
     clear,
@@ -2795,8 +2869,10 @@ function createNativeWarmup(win = globalThis.window) {
     reserve,
     inPlace,
     startupLimit,
+    fixedRoot: () => fixedRoot(win),
+    hasSlot: (target) => slots.has(target),
     size: () => slots.size,
-    pending: () => [...slots.values()].filter((item) => !item.ready).length,
+    pending: () => [...slots.values()].filter((item) => !item.ready || item.prime).length,
     foreground,
     busy: () => opening > 0,
     onChange(fn) {
@@ -2909,7 +2985,8 @@ function createRetainedViews(win = globalThis.window) {
     }
   }
   function park(devices, pane, frame, { nonce, workspaceSwitch, closed = false }) {
-    if (!doc?.body?.moveBefore || doc.hidden || win.navigator?.connection?.saveData || !pane?.native || pane.local || pane.retired || pane.blocked && pane.blocked !== "HIDDEN" || !valid2(frame, pane.sessionId)) return false;
+    const fixed = !!fixedRoot(win) && frame.parentElement === doc.body;
+    if (!fixed && !doc?.body?.moveBefore || doc.hidden || win.navigator?.connection?.saveData || !pane?.native || pane.local || pane.retired || pane.blocked && pane.blocked !== "HIDDEN" || !valid2(frame, pane.sessionId)) return false;
     const { key, target, instance, workspaceId, sessionId } = pane;
     const route2 = { key, target, instance, workspaceId, sessionId, resumeId: pane.resumeId, self: devices?.self, source: devices?.instance };
     if (!matches(devices, route2)) return false;
@@ -2928,14 +3005,14 @@ function createRetainedViews(win = globalThis.window) {
       frame.setAttribute("aria-hidden", "true");
       frame.style.cssText = "display:none!important;visibility:hidden!important";
       delete frame.dataset.nativeView;
-      doc.body.moveBefore(frame, null);
+      if (!fixed) doc.body.moveBefore(frame, null);
     } catch {
       return false;
     }
     win.addEventListener("message", message);
     frame.addEventListener("load", invalidate);
     const timer = win.setTimeout(invalidate, 9e4);
-    saved.set(key, { ...route2, frame, nonce, workspaceSwitch, closed, newChat: !!pane.workspaceChoices, stop() {
+    saved.set(key, { ...route2, frame, fixed, nonce, workspaceSwitch, closed, newChat: !!pane.workspaceChoices, stop() {
       win.clearTimeout(timer);
       win.removeEventListener("message", message);
       frame.removeEventListener("load", invalidate);
@@ -2957,19 +3034,24 @@ function createRetainedViews(win = globalThis.window) {
     const key = saved.has(pane.key) && !saved.get(pane.key).closed ? pane.key : recent(pane);
     const item = saved.get(key);
     if (!item) return null;
-    const { frame, nonce, workspaceSwitch } = item;
-    if (doc.hidden || pane.local || pane.blocked || pane.retired || item.resumeId !== pane.resumeId || !item.closed && !has(pane) || !matches(devices, item) || !valid2(frame, item.sessionId)) {
+    const { frame, fixed, nonce, workspaceSwitch } = item;
+    if (doc.hidden || pane.local || pane.blocked || pane.retired || item.resumeId !== pane.resumeId || !item.closed && !has(pane) || fixed && (!fixedRoot(win) || frame.parentElement !== doc.body) || !matches(devices, item) || !valid2(frame, item.sessionId)) {
       drop(key);
       return null;
     }
     saved.delete(key);
     item.stop();
     try {
-      container.moveBefore(frame, null);
+      if (!fixed) container.moveBefore(frame, null);
+      if (frame.dataset.nativePreload === "startup") {
+        delete frame.dataset.nativeStandby;
+        delete frame.dataset.nativePreload;
+        frame.removeAttribute("tabindex");
+      }
       frame.removeAttribute("aria-hidden");
       frame.style.cssText = "visibility:hidden";
       frame.inert = false;
-      return { frame, nonce, workspaceSwitch, sessionId: item.sessionId };
+      return { frame, fixed, nonce, workspaceSwitch, sessionId: item.sessionId };
     } catch {
       frame.remove();
       return null;
@@ -3295,8 +3377,8 @@ function mount(ctx, call, parent, origin, doc) {
     if (!validId(self) || !validId(instance)) return fail("OFFLINE");
     device = { target: self, instance };
     window.clearTimeout(timeout);
-    timeout = window.setTimeout(() => fail("TIMEOUT"), 9e4);
-    post({ type: "relay-native-ready", ...device, settings: true, idleMs: 9e4 });
+    timeout = window.setTimeout(() => fail("TIMEOUT"), 33e4);
+    post({ type: "relay-native-ready", ...device, settings: true, idleMs: 9e4, standbyMs: 33e4 });
   }).catch(() => fail("HOST_UNAVAILABLE"));
   return stop;
 }
@@ -3800,6 +3882,8 @@ function createSessionDesk(call, navigate) {
         name: d.name,
         native: !!(d.native || d.local),
         local: !!d.local,
+        savedTab: !!(row && entry.resumeId && entry.resumeId === d.resumeId && order.includes(entry)),
+        unopened: !entry.resumeId || !order.includes(entry),
         messages: [],
         draft: "",
         blocked: "HIDDEN"
@@ -3835,6 +3919,7 @@ function createSessionDesk(call, navigate) {
     const current = pane(state.focused);
     closing = which === "one" && active && !remove[0].blocked && remove[0].native ? remove[0] : void 0;
     for (const k of keys) {
+      warmup.cancelPrime(k);
       retained.drop(k);
       reads.delete(k);
       writes.delete(k);
@@ -3931,16 +4016,19 @@ function createSessionDesk(call, navigate) {
   }
   async function restore(position, ticket) {
     const original = selection;
+    const catalogs = /* @__PURE__ */ new Map();
     const current = () => ticket === clock && original === selection && active && !state.preferences && !state.panes.length && position.self === state.devices?.self && position.instance === state.devices.instance;
     if (!current() || !Array.isArray(position.entries)) return;
     const verified = await Promise.all(position.entries.slice(0, 2).map(async (item) => {
       if (!item?.sessionId || !item.workspaceId || !enabled(item)) return null;
       try {
         const { target, instance, workspaceId, sessionId } = item;
-        const { workspaces } = await call({ op: "catalog", target, instance });
+        if (!catalogs.has(target)) catalogs.set(target, call({ op: "catalog", target, instance }));
+        const { workspaces } = await catalogs.get(target);
         const workspace = workspaces.find((w) => w.id === workspaceId);
         if (!workspace || !current() || !enabled(item)) return null;
-        const view = await call({ op: "read", target, instance, workspaceId, sessionId });
+        const indexed = item.indexed && item.resumeId && peer(target).native && !peer(target).local;
+        const view = indexed ? { id: sessionId, workspaceId, title: item.indexed.title, messages: [] } : await call({ op: "read", target, instance, workspaceId, sessionId });
         if (!current() || !enabled(item) || view.id !== sessionId || view.workspaceId !== workspaceId) return null;
         return {
           target,
@@ -3974,6 +4062,7 @@ function createSessionDesk(call, navigate) {
   const nativeEntry = (entry) => entry?.source && entry.peer?.native && entry.peer.mutual && !entry.peer.local && entry.peer.instance;
   function begin(entry) {
     if (!nativeEntry(entry)) return;
+    if (globalThis.window?.setTimeout) window.setTimeout(warmup.foreground(), 650);
     const devices = call({ op: "devices" });
     devices.catch(() => {
     });
@@ -4126,7 +4215,7 @@ function createSessionDesk(call, navigate) {
     if (!preview && ticket === clock && requested === intent && active) await Promise.all(state.visible.map((k) => resume(k)));
   }
   function hide() {
-    warmup.clear();
+    if (warmup.inlineOnly) warmup.clear();
     active = false;
     clock++;
     scan++;
@@ -4151,7 +4240,7 @@ function createSessionDesk(call, navigate) {
   }
   function spareCapacity() {
     const layout = state.switchLayout ?? state;
-    return Math.max(0, 6 - state.panes.filter((p) => p.native && !p.retired && (!p.local || layout.visible.includes(p.key))).length);
+    return Math.max(0, 6 - state.panes.filter((p) => p.native && !p.retired && (p.blocked !== "HIDDEN" || retained.has(p)) && (!p.local || layout.visible.includes(p.key))).length);
   }
   function trimSpare() {
     const free = spareCapacity();
@@ -4219,6 +4308,7 @@ function createSessionDesk(call, navigate) {
         loading: false,
         retries: 0,
         retryAt: 0,
+        ...p.unopened ? { unopened: false } : {},
         ...typeof data.title === "string" && data.title.trim() ? { title: data.title.slice(0, 200) } : {}
       });
       return true;
@@ -4617,15 +4707,18 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
   const [attempt, retry] = React11.useState(0);
   const pendingSwitch = React11.useRef(null);
   React11.useEffect(() => {
-    if (state !== "visible" || p.local || p.deviceSettings || !p.sessionId || !window.matchMedia?.("(any-pointer: coarse)").matches) return;
+    if (hidden || state !== "visible" || p.local || p.deviceSettings || !p.sessionId || !window.matchMedia?.("(any-pointer: coarse)").matches) return;
     const timer = window.setTimeout(() => {
       const s = desk.get();
       const peer = s.devices?.peers.find((d) => d.id === p.target && d.instance === p.instance && d.resumeId === p.resumeId);
       if (!s.inView || s.preferences || s.problem || s.rechecking || s.focused !== p.key || s.visible.length !== 1 || !peer || !s.panes.some((v) => v.key === p.key && !v.blocked && !v.retired) || s.panes.some((v) => v.key !== p.key && v.native && !v.blocked && !v.retired && sameDevice(v, p))) return;
-      desk.warmup.prepare(s.devices, peer, desk.spareCapacity() - desk.retained.closedCount());
+      if (!desk.warmup.busy() && !s.panes.some((v) => v.savedTab && v.blocked === "HIDDEN" && v.target === peer.id)) {
+        const spare = desk.warmup.startupLimit() - (6 - desk.spareCapacity()) - desk.retained.closedCount();
+        if (spare > desk.warmup.size()) desk.warmup.prepare(s.devices, peer, spare);
+      }
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [state, desk, p.key, p.target, p.instance, p.resumeId, p.sessionId, p.local, p.deviceSettings]);
+  }, [hidden, state, desk, p.key, p.target, p.instance, p.resumeId, p.sessionId, p.local, p.deviceSettings]);
   React11.useLayoutEffect(() => {
     if (p.reserve) return desk.warmup.reserve(mount2.current);
     if (p.blocked || !mount2.current) {
@@ -4652,9 +4745,10 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
     el.dataset.nativeCache = retained ? "return" : spare?.ready ? "ready" : spare ? "starting" : "cold";
     el.style.visibility = "hidden";
     el.title = (p.name || p.target) + " \xB7 " + title;
-    const fixed = spare?.fixed ? bindFixedFrame(el, mount2.current) : null;
-    const nonce = retained?.nonce ?? requestId();
-    let done = false, sent = false, failed = false, workspaceSwitch = false;
+    const root = !spare && !retained && !p.local && !p.deviceSettings && desk.warmup.fixedRoot();
+    const fixed = root || retained?.fixed || spare?.fixed ? bindFixedFrame(el, mount2.current) : null;
+    const nonce = retained?.nonce ?? spare?.pendingNonce ?? requestId();
+    let done = false, sent = !!spare?.pendingNonce, failed = false, workspaceSwitch = false;
     const fail = (code) => {
       if (failed) return;
       failed = true;
@@ -4683,7 +4777,8 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       }, origin);
     };
     let timeout = window.setTimeout(() => {
-      if (failed || done || sent) return;
+      if (failed || done) return;
+      if (sent) return fail("OPEN_TIMEOUT");
       if (spare?.bootMs < 45e3 && !attempt) {
         failed = true;
         retry((v) => v + 1);
@@ -4773,12 +4868,13 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       loaded();
       if (!failed) {
         if (p.workspaceChoices && !workspaceSwitch) watchPicker(resumed);
-        el.style.visibility = "visible";
+        if (fixed) fixed.show();
+        else el.style.visibility = "visible";
         setState("visible");
       }
     } else if (!spare) {
       el.src = url;
-      mount2.current.append(el);
+      (root || mount2.current).append(el);
     } else {
       loaded();
       if (!failed && spare.ready) send();
@@ -5103,7 +5199,7 @@ function tabRoutes(items) {
   for (const p of items) {
     const entry = route(p);
     if (!entry || p.retired || p.deviceSettings || p.companion || ["DENIED", "SESSION_NOT_FOUND", "WORKSPACE_NOT_FOUND"].includes(p.blocked)) continue;
-    if (fingerprint(p.resumeId)) entry.resumeId = p.resumeId;
+    if (fingerprint(p.resumeId) && !p.unopened) entry.resumeId = p.resumeId;
     if (p.selected === true) entry.selected = true;
     unique.set(identity(entry), entry);
     if (unique.size >= 100) break;
@@ -5189,8 +5285,9 @@ function trackTabs(desk, scope, self, storage) {
     if (position?.entries.some((p) => !ids.has(p.target))) position = loadPosition(scope, storage);
   }
   function restore(snap, cancelled, open, openLocal) {
-    if (!scope || snap.loading || snap.error || snap.devices?.self !== self || !snap.devices.instance) return;
+    if (!scope || snap.discovering || snap.error || snap.devices?.self !== self || !snap.devices.instance) return;
     const s = desk.get();
+    if (snap.loading && (!first || cancelled || !position || s.inView || s.panes.length || !snap.groups.some((g) => g.loading) || position.entries.some((p) => !snap.groups.some((g) => g.peer.id === p.target && !g.loading)))) return;
     if (opening && !s.panes.length && !s.error && !s.problem) return;
     opening = false;
     const replaced = new Set(saved.filter((p) => {
@@ -5210,8 +5307,17 @@ function trackTabs(desk, scope, self, storage) {
       first = false;
       if (!cancelled && !s.inView && !s.panes.length) {
         const primary = position?.entries[position.focus];
-        const resume = resolvePosition(position, snap, self) || primary && position.entries.length === 2 && resolvePosition({ entries: [primary], focus: 0 }, snap, self);
+        const ready2 = snap.loading ? { ...snap, loading: false } : snap;
+        const resume = resolvePosition(position, ready2, self) || primary && position.entries.length === 2 && resolvePosition({ entries: [primary], focus: 0 }, ready2, self);
         if (resume) {
+          for (const entry of resume.entries) {
+            const group2 = snap.groups.find((g) => g.peer.id === entry.target);
+            const peer = group2.peer;
+            if (!peer.native || peer.local || !peer.mutual || !fingerprint(peer.resumeId)) continue;
+            entry.resumeId = peer.resumeId;
+            const row = group2.rows?.find((r) => (snap.filter === "active" ? !r.archived : r.archived === false) && r.peer.id === entry.target && r.peer.instance === entry.instance && r.peer.resumeId === peer.resumeId && r.workspaceId === entry.workspaceId && r.id === entry.sessionId);
+            if (row) entry.indexed = { title: row.title };
+          }
           opening = true;
           open(resume);
           return;
@@ -5220,7 +5326,7 @@ function trackTabs(desk, scope, self, storage) {
         if (!position && local && snap.rows.some((r) => r.peer.local && r.peer.id === self && !r.archived && r.workspaceId === local.workspaceId && r.id === local.sessionId)) openLocal(local.sessionId);
       }
     }
-    if (!saved.length && !pins.length) return;
+    if (snap.loading || !saved.length && !pins.length) return;
     merging = true;
     try {
       desk.restorePins(pins, snap, saved);
@@ -5673,7 +5779,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       document.removeEventListener("visibilitychange", check);
     };
   }, [active, desk, index, area]);
-  const openIds = state.panes.map((p) => p.sessionId || "").join("/");
+  const openIds = JSON.stringify(state.panes.filter((p) => p.sessionId && !p.blocked && !p.retired).map((p) => [p.target, p.instance, p.workspaceId, p.sessionId]));
   React12.useEffect(() => {
     if (!active) return;
     let stopped = false, timer, first = true;
@@ -5697,8 +5803,13 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
     };
   }, [active, index, self, scope]);
   React12.useEffect(() => {
-    if (!active || !openIds) return;
-    const timer = setTimeout(() => index.refresh(), 600);
+    if (!active || openIds === "[]") return;
+    const timer = setTimeout(() => {
+      const snap2 = index.get();
+      if (document.hidden || snap2.loading || snap2.error || snap2.filter === "archived") return;
+      const missing = JSON.parse(openIds).some(([target, instance, workspaceId, id]) => !snap2.rows.some((r) => r.peer.id === target && r.peer.instance === instance && r.workspaceId === workspaceId && r.id === id));
+      if (missing) void index.refresh();
+    }, 600);
     return () => clearTimeout(timer);
   }, [openIds, active, index]);
   function choose(value) {
@@ -6021,46 +6132,115 @@ body[data-ds-dark-theme] [data-relay-index] :is(.rmDevice,.rmGlyph)>svg{color:va
 `;
 
 // client/startup-preload.js
+function warmOrder(win, controller) {
+  const order = /* @__PURE__ */ new Map();
+  try {
+    const scope = bookmarkKey(controller.origin, controller.self);
+    const storage = win.localStorage;
+    if (!storage || !scope) return order;
+    const position = loadPosition(scope, storage);
+    const tabs = loadTabs(scope, storage);
+    const add = (route2) => {
+      if (route2 && route2.target !== controller.self && !order.has(route2.target)) order.set(route2.target, order.size);
+    };
+    if (position) {
+      add(position.entries[position.focus]);
+      position.entries.forEach(add);
+    }
+    tabs.reverse().forEach(add);
+  } catch {
+  }
+  return order;
+}
 function startPreload({ win = globalThis.window, desk, index, call, disabled = () => false }) {
   if (!win?.document) return { observe() {
   }, stop() {
   } };
   const pool = desk.warmup;
   const seen = /* @__PURE__ */ new Set();
+  const primed = /* @__PURE__ */ new Set();
+  const preparing = /* @__PURE__ */ new Set();
   let controller, roster, snapshot, timer, probe, epoch = 0, probing = false, stopped = false;
   let attempts = 0, online;
+  let order, priority, waiting = false;
+  const rank = (p) => order.get(p.id) ?? order.size;
+  const reload = () => win.performance?.getEntriesByType?.("navigation")?.[0]?.type === "reload";
   const doc = win?.document;
   const valid2 = () => !stopped && controller && doc?.body && !doc.hidden && !win.navigator?.connection?.saveData;
-  const budget = () => Math.min(desk.spareCapacity() - desk.retained.closedCount(), pool.startupLimit());
+  const budget = () => Math.max(0, pool.startupLimit() - (6 - desk.spareCapacity()) - desk.retained.closedCount());
   const eligible2 = (p) => p.id !== roster?.self && !p.local && p.resumeId && p.online && p.native && p.capable && p.mutual === true && controller.remotes.some((d) => d.id === p.id && d.online);
   function reset() {
     ++epoch;
     win.clearTimeout(timer);
     win.clearTimeout(probe);
+    win.clearTimeout(priority);
+    priority = void 0;
+    waiting = false;
     timer = probe = snapshot = roster = void 0;
     probing = false;
     attempts = 0;
+    order = void 0;
     seen.clear();
+    primed.clear();
+    preparing.clear();
     pool.clear();
   }
   function schedule() {
     if (!valid2() || timer !== void 0 || !roster) return;
-    timer = win.setTimeout(pump, 120);
+    timer = win.setTimeout(pump, seen.size ? 60 : 0);
   }
-  function pump() {
+  function primeSaved(capacity) {
+    const s = desk.get();
+    const live = index.get();
+    if (!s.devices || s.devices.self !== roster.self || s.devices.instance !== roster.instance || s.preview || s.preferences || s.restoring || s.switchLayout || s.error || live.discovering || live.error || live.devices !== roster || s.inView && !s.visible.length) return false;
+    const limit = win.navigator?.deviceMemory == null && win.matchMedia?.("(any-pointer: coarse)").matches ? 1 : pool.startupLimit() - 1;
+    if (!capacity || primed.size >= limit) return false;
+    const candidates = s.panes.filter((p) => p.savedTab && p.blocked === "HIDDEN" && !p.retired && p.native && !p.local && p.sessionId && p.workspaceId && p.resumeId && !p.pending && !p.draft && !primed.has(p.key) && !desk.retained.has(p));
+    const foreground = s.panes.find((p) => p.key === s.focused)?.target;
+    const rank2 = (p) => Number(p.target === foreground);
+    for (const tab of candidates.reverse().sort((a, b) => rank2(a) - rank2(b))) {
+      const group2 = live.groups.find((g) => g.peer.id === tab.target);
+      const peer = group2?.peer;
+      if (!peer || group2.loading || group2.error || !eligible2(peer) || peer.instance !== tab.instance || peer.resumeId !== tab.resumeId || !group2.workspaces.some((w) => w.id === tab.workspaceId) || !group2.rows.some((r) => r.id === tab.sessionId && r.workspaceId === tab.workspaceId && (live.filter === "active" ? !r.archived : r.archived === false) && r.peer.id === tab.target && r.peer.instance === tab.instance && r.peer.resumeId === tab.resumeId)) continue;
+      if (pool.prime(roster, tab, desk.retained)) {
+        primed.add(tab.key);
+        return true;
+      }
+      if (pool.hasSlot(tab.target)) return false;
+      if (!preparing.has(tab.key) && pool.size() < capacity && pool.pending() < 2) {
+        preparing.add(tab.key);
+        pool.prepare(roster, peer, capacity, true);
+        return true;
+      }
+    }
+    return false;
+  }
+  function pump(overlap = false) {
     timer = void 0;
-    if (!valid2() || !roster || pool.busy() || desk.get().rechecking || desk.get().problem) return;
+    if (!valid2() || !roster || desk.get().rechecking || desk.get().problem) return;
+    const state = desk.get();
+    if (pool.busy() && !(overlap && !state.switchLayout && state.panes.some((p) => p.key === state.focused && p.target && order.get(p.target) === 0 && !p.blocked && !p.retired))) return;
     const limit = budget();
-    for (const group2 of snapshot) {
+    if (!overlap && primeSaved(limit)) return;
+    for (const group2 of [...snapshot].sort((a, b) => rank(a.peer) - rank(b.peer))) {
       if (pool.pending() >= Math.min(2, limit) || pool.size() >= limit) return;
       const p = group2.peer;
-      if (group2.loading || group2.error || !group2.workspaces?.some((w) => w.id) || !eligible2(p) || desk.get().panes.some((v) => v.native && !v.retired && v.blocked !== "HIDDEN" && v.target === p.id)) continue;
+      if (overlap && rank(p) !== 1) continue;
+      if (!seen.size && rank(p) === 0 && order.size && eligible2(p) && group2.loading && !group2.catalogReady && !group2.error && !waiting) {
+        waiting = true;
+        priority = win.setTimeout(() => {
+          priority = void 0;
+          schedule();
+        }, 350);
+      }
+      if (priority !== void 0 && rank(p) > 0 && pool.size() + 1 >= limit) return;
+      if (group2.loading && !group2.catalogReady || group2.error || !group2.workspaces?.some((w) => w.id) || !eligible2(p) || desk.get().panes.some((v) => v.native && !v.retired && v.target === p.id && (v.blocked !== "HIDDEN" || desk.retained.has?.(v)))) continue;
       const key = JSON.stringify([p.id, p.instance, p.resumeId]);
       if (seen.has(key)) continue;
       seen.add(key);
       pool.prepare(roster, p, limit, true);
       if (seen.size === 1 && pool.pending()) {
-        timer = win.setTimeout(pump, 1050);
+        timer = reload() && order.size > 1 && rank(p) === 0 && limit >= 2 ? win.setTimeout(() => pump(true), 800) : win.setTimeout(pump, 1650);
         return;
       }
     }
@@ -6072,6 +6252,7 @@ function startPreload({ win = globalThis.window, desk, index, call, disabled = (
       return;
     }
     if (roster && roster.instance !== devices.instance) reset();
+    order ??= warmOrder(win, controller);
     roster = devices;
     snapshot = groups;
     pool.check(devices, groups);
@@ -6084,7 +6265,7 @@ function startPreload({ win = globalThis.window, desk, index, call, disabled = (
       reset();
       return;
     }
-    if (!s.devices || s.devices.self !== controller.self) return;
+    if (s.discovering || !s.devices || s.devices.self !== controller.self) return;
     ++epoch;
     probing = false;
     win.clearTimeout(probe);
@@ -6101,7 +6282,8 @@ function startPreload({ win = globalThis.window, desk, index, call, disabled = (
     try {
       const devices = await call({ op: "devices" });
       if (!current() || devices.self !== controller.self || devices.nativeStandby !== true) return;
-      const groups = devices.peers.filter(eligible2).slice(0, Math.max(0, budget())).map((peer) => ({ peer, loading: true }));
+      order ??= warmOrder(win, controller);
+      const groups = devices.peers.filter(eligible2).sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(0, budget())).map((peer) => ({ peer, loading: true }));
       ingest(devices, groups);
       const todo = groups.slice();
       async function worker() {
@@ -6150,7 +6332,7 @@ function startPreload({ win = globalThis.window, desk, index, call, disabled = (
     online = peers;
     if (index.get().devices) fromIndex();
     if (!roster && !probing && attempts < 2 && probe === void 0 && entries.remotes.some((d) => d.online)) {
-      probe = win.setTimeout(discover, 550);
+      probe = win.setTimeout(discover, 100);
     }
   }
   function visibility() {
@@ -6158,12 +6340,14 @@ function startPreload({ win = globalThis.window, desk, index, call, disabled = (
     else if (controller) observe(controller);
   }
   const off = index.subscribe(fromIndex);
+  const offDesk = desk.subscribe?.(schedule);
   pool.onChange(schedule);
   doc?.addEventListener?.("visibilitychange", visibility);
   win?.navigator?.connection?.addEventListener?.("change", visibility);
   return { observe, stop() {
     stopped = true;
     off();
+    offDesk?.();
     pool.onChange(null);
     doc?.removeEventListener?.("visibilitychange", visibility);
     win?.navigator?.connection?.removeEventListener?.("change", visibility);

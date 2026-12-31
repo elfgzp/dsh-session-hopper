@@ -10,7 +10,7 @@ function fixture() {
   function element(){
     return {style:{},dataset:{},setAttribute(){},removeAttribute(){},contentWindow:{postMessage:()=>assert.fail('opened before click')},
       addEventListener(){},removeEventListener(){},
-      append(el){elements.add(el);el.isConnected=true;requests++},
+      append(el){elements.add(el);el.isConnected=true;el.parentElement=this;requests++},
       moveBefore(el){assert.ok(el.isConnected);this.moved=el;},
       remove(){this.isConnected=false;elements.delete(this)}};
   }
@@ -38,6 +38,119 @@ function returning() {
   const take=(p=pane)=>views.take(f.devices,p,f.dest);
   return {...f,views,pane,park,frame,take,card};
 }
+function priming({legacy=false,ready=true,startup=true}={}){
+  const f=fixture(), sent=[];
+  if(legacy){
+    f.win.document.body.moveBefore=f.dest.moveBefore=undefined;
+    f.win.ResizeObserver=f.win.MutationObserver=class {};
+  }
+  f.devices.nativeStandby=true;
+  f.peer.resumeId='pair';
+  const tab={...f.pane,key:'existing',savedTab:true,native:true,blocked:'HIDDEN',resumeId:'pair',workspaceId:'project',sessionId:'same'};
+  const views=createRetainedViews(f.win);
+  f.pool.prepare(f.devices,f.peer,2,startup);
+  const [frame]=f.elements;
+  frame.contentWindow[Symbol.for('dsh.hopper.standby')]=true;
+  frame.contentWindow.postMessage=(request,origin)=>{assert.equal(origin,f.win.location.origin);sent.push(request)};
+  frame.contentDocument={documentElement:{inert:false},querySelector:()=>({getAttribute:()=>tab.sessionId})};
+  if(ready)f.emit(frame);
+  const prime=()=>f.pool.prime(f.devices,tab,views);
+  const opened=(patch={})=>f.emit(frame,{data:{...sent[0],type:'relay-native-opened',...patch}});
+  return {...f,views,tab,frame,sent,prime,opened};
+}
+test('an exact restored session can be staged once while local, protected until authorized take',()=>{
+  for(const legacy of [false,true]){
+    const f=priming({legacy});
+    assert.equal(f.prime(),true);
+    assert.equal(f.prime(),false);
+    assert.equal(f.sent.length,1);
+    const [{nonce}]=f.sent;
+    assert.ok(nonce);
+    assert.deepEqual(f.sent[0],{type:'relay-native-open',nonce,...f.pane,workspaceId:'project',sessionId:'same'});
+    assert.equal(f.views.has(f.tab),false);
+    f.opened();
+    assert.equal(f.pool.size(),0);
+    assert.equal(f.views.has(f.tab),true);
+    assert.equal(f.views.closedCount(),0);
+    assert.equal(f.frame.inert,true);
+    assert.equal(f.frame.dataset.nativeStandby,'1');
+    const hit=f.views.take(f.devices,{...f.tab,blocked:null},f.dest);
+    assert.equal(hit?.frame,f.frame);
+    assert.equal(hit.nonce,nonce);
+    assert.equal(hit.frame.dataset.nativeStandby,undefined);
+    assert.equal(hit.frame.dataset.nativePreload,undefined);
+    assert.equal(f.requests(),1);
+    assert.equal(f.timers.size+f.listeners.size,0);
+  }
+});
+test('a speculative open requires a protected startup page and a named, paired, parked session',()=>{
+  for(const change of [
+    f=>f.tab.sessionId='',f=>f.tab.workspaceId=undefined,f=>f.tab.key='',f=>f.tab.blocked='DENIED',
+    f=>f.tab.savedTab=false,f=>f.tab.blocked=null,f=>f.tab.deviceSettings=true,f=>f.tab.retired=true,f=>f.tab.local=true,
+    f=>f.tab.pending=true,f=>f.tab.draft='pending',f=>f.tab.resumeId='changed',f=>f.tab.target='other',
+    f=>f.devices.instance='c'.repeat(32),f=>f.peer.mutual=false,f=>f.devices.nativeStandby=false,
+    f=>f.win.document.hidden=true,f=>delete f.frame.contentWindow[Symbol.for('dsh.hopper.standby')],
+    f=>delete f.frame.dataset.nativeStandby
+  ]){
+    const f=priming();change(f);
+    assert.equal(f.prime(),false);assert.equal(f.sent.length,0);
+    f.pool.clear();
+  }
+  for(const opts of [{ready:false},{startup:false}]){
+    const f=priming(opts);
+    assert.equal(f.prime(),false);assert.equal(f.sent.length,0);
+    f.pool.clear();
+  }
+});
+test('an authorized click takes over an identical pending open without another navigation',()=>{
+  for(const legacy of [false,true]){
+    const f=priming({legacy});
+    assert.equal(f.pool.hasSlot(f.tab.target),true);
+    assert.ok(f.prime());
+    const hit=f.pool.take(f.devices,{...f.tab,blocked:null},f.dest);
+    assert.equal(hit?.frame,f.frame);
+    assert.equal(hit.pendingNonce,f.sent[0].nonce);
+    assert.equal(hit.frame.dataset.nativeStandby,'1');
+    assert.equal(f.pool.hasSlot(f.tab.target),false);
+    f.opened();
+    assert.equal(f.views.has(f.tab),false);
+    assert.equal(f.sent.length,1);
+    assert.equal(f.requests(),1);
+    assert.equal(f.timers.size+f.listeners.size,0);
+  }
+});
+test('an in-flight take rejects a blocked, stale or different tab and an unprotected document',()=>{
+  for(const change of [
+    (f,p)=>p.key='other',(f,p)=>p.workspaceId='different',(f,p)=>p.sessionId='another',
+    (f,p)=>p.instance='d'.repeat(32),(f,p)=>p.resumeId='other',(f,p)=>p.blocked='DENIED',
+    (f,p)=>p.retired=true,(f,p)=>p.local=true,f=>f.devices.self='changed',
+    f=>f.devices.instance='e'.repeat(32),f=>f.peer.mutual=false,
+    f=>delete f.frame.contentWindow[Symbol.for('dsh.hopper.standby')],
+    f=>f.frame.contentDocument={...f.frame.contentDocument}
+  ]){
+    const f=priming();assert.ok(f.prime());
+    const pane={...f.tab,blocked:null};
+    change(f,pane);
+    assert.equal(f.pool.take(f.devices,pane,f.dest),null);
+    f.opened();
+    assert.equal(f.pool.size()+f.elements.size+f.timers.size+f.listeners.size,0);
+  }
+});
+test('unrelated clicks, closure, timeout and route changes discard unfinished primes including late receipts',()=>{
+  for(const change of [
+    f=>assert.equal(f.pool.take(f.devices,{...f.tab,sessionId:'another'},f.dest),null),
+    f=>f.pool.cancelPrime(f.tab.key),f=>f.pool.clear(),f=>[...f.timers.values()].forEach(fn=>fn()),
+    f=>f.pool.check(f.devices,[{peer:f.peer,workspaces:[{id:'another'}]}]),
+    f=>f.peer.resumeId='replacement',f=>f.win.document.hidden=true,f=>f.frame.contentDocument={...f.frame.contentDocument},
+    ...[{type:'relay-native-error'},{sessionId:'another'},{nonce:'other'},{workspaceId:'other'},
+      {target:'other'},{instance:'c'.repeat(32)}].map(patch=>f=>f.opened(patch))
+  ]){
+    const f=priming();assert.ok(f.prime());
+    change(f);f.opened();
+    assert.equal(f.views.has(f.tab),false);
+    assert.equal(f.pool.size()+f.elements.size+f.timers.size+f.listeners.size,0);
+  }
+});
 test('returning to an authorized tab keeps its actual runtime and nonce, without replaying open',()=>{
   const f=returning();
   assert.ok(f.park());
@@ -88,6 +201,56 @@ test('recently closed history reopens only the same workspace and exact session'
   assert.equal(f.take({...next,sessionId:undefined}),null);
   assert.equal(f.take({...next,sessionId:'different'}),null);
   assert.equal(f.take(next).frame,f.frame);
+  assert.equal(f.requests(),1);
+});
+test('legacy fixed pages survive a local detour or single close without moving the iframe',()=>{
+  for(const closed of [false,true]){
+    const f=returning();
+    const {body}=f.win.document;
+    body.moveBefore=f.dest.moveBefore=undefined;
+    f.win.ResizeObserver=f.win.MutationObserver=class {};
+    f.frame.parentElement=body;
+    f.peer.resumeId=f.pane.resumeId='paired';
+    assert.ok(f.views.park(f.devices,f.pane,f.frame,{nonce:'one',closed}));
+    assert.equal(f.frame.inert,true);
+    const tab=closed ? {...f.pane,key:'new'} : f.pane;
+    const hit=f.take(tab);
+    assert.equal(hit?.fixed,true);
+    assert.equal(hit.frame,f.frame);
+    assert.equal(hit.frame.parentElement,body);
+    assert.equal(f.requests(),1);
+    assert.equal(f.timers.size+f.listeners.size,0);
+  }
+});
+test('fixed pages never resume after an unauthorized move, revocation, expiry or composer change',()=>{
+  for(const change of [
+    f=>f.frame.parentElement=f.dest, f=>f.peer.resumeId='new', f=>f.devices.instance='f'.repeat(32),
+    f=>f.peer.mutual=false, f=>f.card.getAttribute=()=>'other', f=>f.win.document.hidden=true,
+    f=>f.views.check(f.devices,[{peer:f.peer,workspaces:[{id:'other'}]}]),
+    f=>[...f.timers.values()].forEach(fn=>fn())
+  ]){
+    const f=returning();
+    f.win.document.body.moveBefore=f.dest.moveBefore=undefined;
+    f.win.ResizeObserver=f.win.MutationObserver=class {};
+    f.frame.parentElement=f.win.document.body;
+    f.peer.resumeId=f.pane.resumeId='paired';
+    assert.ok(f.park());
+    change(f);
+    assert.equal(f.take(),null);
+    assert.equal(f.timers.size+f.listeners.size+f.elements.size,0);
+  }
+});
+test('touch intent can warm a fixed frame before the desk even mounts',()=>{
+  const f=fixture();
+  f.win.document.body.moveBefore=null;
+  f.win.ResizeObserver=f.win.MutationObserver=class {};
+  f.win.matchMedia=()=>({matches:true});
+  f.prepare();
+  assert.equal(f.requests(),1);
+  const [frame]=f.elements;
+  f.emit(frame);
+  assert.equal(f.pool.inPlace(f.pane),false);
+  assert.equal(f.pool.take(f.devices,f.pane,f.dest)?.fixed,true);
   assert.equal(f.requests(),1);
 });
 test('never hold unapproved, local, mismatched, closed, incomplete or hidden-page frames',()=>{
@@ -165,6 +328,15 @@ test('touch devices budget one spare and honor a longer child idle lease only wh
   f.emit(frame,{data:{type:'relay-native-ready',target:other.id,instance:other.instance,idleMs:90000}});
   assert.equal(f.delays.at(-1),60000);
   assert.ok(f.pool.take(f.devices,{target:'q',instance:other.instance},f.dest)?.ready);
+});
+test('a new child can hold a blank page for five minutes, but cannot choose an arbitrary timeout',()=>{
+  for(const [standbyMs,expected] of [[330000,300000],[Infinity,60000],[undefined,60000]]){
+    const f=fixture();f.prepare();
+    f.emit([...f.elements][0],{data:{type:'relay-native-ready',...f.pane,idleMs:90000,standbyMs}});
+    assert.equal(f.delays.at(-1),expected);
+    f.pool.check({...f.devices,peers:[]});
+    assert.equal(f.timers.size+f.elements.size,0);
+  }
 });
 test('a failed DOM move discards the spare so the pane can cold start',()=>{
   const f=fixture();f.prepare();
@@ -292,8 +464,8 @@ test('a touch browser without moveBefore can consume a spare only in its origina
     f.win.matchMedia=()=>({matches:true});
     f.win.document.body.moveBefore=null;
     const mount={isConnected:true,append(frame){
-      frame.parentElement=this;
       f.dest.append(frame);
+      frame.parentElement=this;
     }};
     const cleanup=f.pool.reserve(mount);
     f.prepare();

@@ -98,7 +98,7 @@ test('Only the same-origin parent can open a session, once and only once',async 
   assert.equal(f.installed,true);
   assert.equal(f.root.inert,true);
   await tick();
-  assert.deepEqual(f.responses,[{type:'relay-native-ready',...identity,settings:true,idleMs:90000}]);
+  assert.deepEqual(f.responses,[{type:'relay-native-ready',...identity,settings:true,idleMs:90000,standbyMs:330000}]);
   f.send(route,{});
   f.send(route,undefined,'https://other.invalid');
   assert.deepEqual(f.opens,[]);

@@ -338,8 +338,9 @@ function mount(ctx,call,parent,origin,doc) {
     device={target:self,instance};
     // Start this lease at readiness, not while loading a large plugin set.
     window.clearTimeout(timeout);
-    timeout=window.setTimeout(()=>fail('TIMEOUT'),90000);
-    post({type:'relay-native-ready',...device,settings:true,idleMs:90000});
+    timeout=window.setTimeout(()=>fail('TIMEOUT'),330000);
+    // Older parents only recognize the original 90 second lease.
+    post({type:'relay-native-ready',...device,settings:true,idleMs:90000,standbyMs:330000});
   }).catch(()=>fail('HOST_UNAVAILABLE'));
   return stop;
 }

@@ -81,7 +81,7 @@ function tabRoutes(items){
     const entry=route(p);
     if(!entry || p.retired || p.deviceSettings || p.companion ||
        ['DENIED','SESSION_NOT_FOUND','WORKSPACE_NOT_FOUND'].includes(p.blocked))continue;
-    if(fingerprint(p.resumeId))entry.resumeId=p.resumeId;
+    if(fingerprint(p.resumeId) && !p.unopened)entry.resumeId=p.resumeId;
     if(p.selected===true)entry.selected=true;
     unique.set(identity(entry),entry);
     if(unique.size>=100)break;
@@ -172,8 +172,13 @@ export function trackTabs(desk,scope,self,storage){
     if(position?.entries.some(p=>!ids.has(p.target)))position=loadPosition(scope,storage);
   }
   function restore(snap,cancelled,open,openLocal){
-    if(!scope || snap.loading || snap.error || snap.devices?.self!==self || !snap.devices.instance)return;
+    if(!scope || snap.discovering || snap.error || snap.devices?.self!==self || !snap.devices.instance)return;
     const s=desk.get();
+    // Only the visible selection can proceed during a partial refresh.
+    // Wait for both sides of a split. Merge background tabs once at the end.
+    if(snap.loading && (!first || cancelled || !position || s.inView || s.panes.length ||
+       !snap.groups.some(g=>g.loading) ||
+       position.entries.some(p=>!snap.groups.some(g=>g.peer.id===p.target && !g.loading))))return;
     if(opening && !s.panes.length && !s.error && !s.problem)return;
     opening=false;
     // A reused device name must not inherit the previous pairing. Only a
@@ -195,9 +200,22 @@ export function trackTabs(desk,scope,self,storage){
       first=false;
       if(!cancelled && !s.inView && !s.panes.length){
         const primary=position?.entries[position.focus];
-        const resume=resolvePosition(position,snap,self) ||
-          (primary && position.entries.length===2 && resolvePosition({entries:[primary],focus:0},snap,self));
+        const ready=snap.loading ? {...snap,loading:false} : snap;
+        const resume=resolvePosition(position,ready,self) ||
+          (primary && position.entries.length===2 && resolvePosition({entries:[primary],focus:0},ready,self));
         if(resume){
+          // Use only live metadata from this exact registration. The native
+          // child still checks membership, archive state and the composer.
+          for(const entry of resume.entries){
+            const group=snap.groups.find(g=>g.peer.id===entry.target);
+            const peer=group.peer;
+            if(!peer.native || peer.local || !peer.mutual || !fingerprint(peer.resumeId))continue;
+            entry.resumeId=peer.resumeId;
+            const row=group.rows?.find(r=>(snap.filter==='active' ? !r.archived : r.archived===false) && r.peer.id===entry.target &&
+              r.peer.instance===entry.instance && r.peer.resumeId===peer.resumeId &&
+              r.workspaceId===entry.workspaceId && r.id===entry.sessionId);
+            if(row)entry.indexed={title:row.title};
+          }
           opening=true;
           open(resume);
           return;
@@ -207,7 +225,7 @@ export function trackTabs(desk,scope,self,storage){
             !r.archived && r.workspaceId===local.workspaceId && r.id===local.sessionId))openLocal(local.sessionId);
       }
     }
-    if(!saved.length && !pins.length)return;
+    if(snap.loading || (!saved.length && !pins.length))return;
     merging=true;
     try{desk.restorePins(pins,snap,saved)}
     finally{merging=false}

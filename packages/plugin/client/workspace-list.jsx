@@ -342,7 +342,8 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
     };
   },[active,desk,index,area]);
 
-  const openIds = state.panes.map(p=>p.sessionId || '').join('/');
+  const openIds = JSON.stringify(state.panes.filter(p=>p.sessionId && !p.blocked && !p.retired)
+    .map(p=>[p.target,p.instance,p.workspaceId,p.sessionId]));
   React.useEffect(()=>{
     if (!active) return;
     let stopped = false, timer, first = true;
@@ -367,8 +368,16 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
     };
   },[active,index,self,scope]);
   React.useEffect(()=>{
-    if (!active || !openIds) return;
-    const timer = setTimeout(()=>index.refresh(),600);
+    if (!active || openIds==='[]') return;
+    // Existing and restored tabs already have a row. Do not race the
+    // foreground composer with a second full fleet refresh for every click.
+    const timer = setTimeout(()=>{
+      const snap=index.get();
+      if(document.hidden || snap.loading || snap.error || snap.filter==='archived')return;
+      const missing=JSON.parse(openIds).some(([target,instance,workspaceId,id])=>
+        !snap.rows.some(r=>r.peer.id===target && r.peer.instance===instance && r.workspaceId===workspaceId && r.id===id));
+      if(missing)void index.refresh();
+    },600);
     return ()=>clearTimeout(timer);
   },[openIds,active,index]);
 

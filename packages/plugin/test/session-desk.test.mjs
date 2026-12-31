@@ -898,7 +898,7 @@ function browserTabs(){
   return {data,storage,scope,browser};
 }
 
-test('reopen keeps every tab in order, focuses the selected device and reads only that session',async()=>{
+test('reopen keeps tab order and uses the live native index without duplicating a body read',async()=>{
   const {browser,data,scope,storage}=browserTabs();
   const a=browser();await a.restore();
   await a.remote(1);a.home();await a.remote(2);
@@ -910,8 +910,10 @@ test('reopen keeps every tab in order, focuses the selected device and reads onl
   assert.deepEqual(b.names(),['a','b','c']);
   assert.deepEqual(b.desk.get().panes.map(p=>p.target),['b','a','c']);
   assert.deepEqual(b.desk.get().visible,[b.desk.get().panes[2].key]);
-  assert.deepEqual(b.calls.filter(c=>c.op==='read').map(c=>c.target),['c']);
+  assert.deepEqual(b.calls.filter(c=>c.op==='read'),[]);
+  assert.deepEqual(b.calls.filter(c=>c.op==='catalog').map(c=>c.target),['c']);
   assert.equal(b.desk.get().panes[0].blocked,'HIDDEN');
+  assert.equal(b.desk.spareCapacity(),5,'a bookmark is not a live runtime');
   b.desk.close(b.desk.get().panes[0].key);
   await b.restore(true);
   assert.deepEqual(b.names(),['a','c']);
@@ -923,7 +925,56 @@ test('reopen keeps every tab in order, focuses the selected device and reads onl
   assert.equal(loadTabs(scope,storage).length,0);
   const d=browser();await d.restore();assert.deepEqual(d.names(),[]);
 });
+test('resume the exact indexed device while a different device is still listing',async()=>{
+  const {browser}=browserTabs();
+  const a=browser();await a.restore();await a.remote(1);await a.remote(2);
+  const b=browser();
+  b.snap.loading=true;
+  b.groups[1].loading=true;
+  b.groups[2].loading=true;
+  await b.restore();assert.deepEqual(b.calls,[]);
+  b.groups[2].loading=false;
+  await b.restore();
+  assert.deepEqual(b.names(),['c']);
+  assert.equal(b.calls.filter(c=>c.op==='read').length,0);
+  b.snap.loading=b.groups[1].loading=false;
+  await b.restore(true);
+  assert.deepEqual(b.names(),['b','c']);
+  assert.equal(b.desk.get().focused,b.desk.get().panes[1].key);
+});
+test('restoring a split shares a fresh catalog only within one target instance',async()=>{
+  const {desk,devices,calls}=fixture();
+  Object.assign(devices.peers[1],{native:true,mutual:true});
+  const entries=['same','other'].map(sessionId=>({target:'b',instance:'b1',workspaceId:'work',sessionId}));
+  await desk.open('',{resume:{self:'a',instance:'a1',entries,focus:0}});
+  assert.equal(calls.filter(c=>c.op==='catalog').length,1);
+  assert.equal(calls.filter(c=>c.op==='read').length,2,'exact fallback for unindexed sessions');
+});
 
+test('an explicitly restored background tab remains hidden until the click rechecks its catalog',async()=>{
+  const {browser}=browserTabs();
+  const a=browser();await a.restore();await a.remote(1);await a.remote(2);
+  const b=browser();await b.restore();
+  const [tab,focused]=b.desk.get().panes;
+  assert.equal(tab.savedTab,true);
+  assert.equal(b.desk.get().focused,focused.key);
+  assert.deepEqual(b.desk.get().visible,[focused.key]);
+  assert.equal(tab.blocked,'HIDDEN');
+  b.calls.length=0;
+  await b.desk.activate(tab.key);
+  assert.equal(b.desk.get().panes[0].blocked,null);
+  assert.deepEqual(b.calls.map(c=>[c.op,c.target]),[['catalog','b']]);
+});
+test('a legacy pin alone never becomes background read permission across reloads',async()=>{
+  const {browser,storage,scope}=browserTabs();
+  storage.setItem(scope+'.pins',JSON.stringify([{target:'b',workspaceId:'work',sessionId:'same'}]));
+  for(let i=0;i<2;i++){
+    const next=browser();await next.restore();
+    assert.equal(next.desk.get().panes[0].savedTab,false);
+    assert.equal(loadTabs(scope,storage)[0].resumeId,undefined);
+    assert.equal(next.calls.length,0);
+  }
+});
 test('a local selection keeps other tabs across browser restart without opening remote bodies',async()=>{
   const {browser,scope,storage}=browserTabs();
   const a=browser();await a.restore();await a.remote(2);a.home();

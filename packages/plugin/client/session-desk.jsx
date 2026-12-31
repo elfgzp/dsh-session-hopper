@@ -461,11 +461,13 @@ export function createSessionDesk(call, navigate) {
          !group?.workspaces.some(w=>w.id===entry.workspaceId))continue;
       if(!d?.online || !d.capable || !d.instance ||
         (!d.local && (d.mutual===false || (d.pairing && !d.mutual))))continue;
-      // No background read, session creation or native frame. A paged-out
-      // tab has a generic title until the user opens its verified route.
+      // Only a previously open, fully indexed tab may be warmed later.
+      // A pin alone or a paged-out bookmark is never a reason to read.
       if(d.native && !d.local && panes.filter(p=>p.native && !p.retired && !p.local).length>=6)continue;
       panes.push({key:String(++sequence),target:d.id,instance:d.instance,resumeId:d.resumeId,workspaceId:entry.workspaceId,
         sessionId:entry.sessionId,title:row?.title,name:d.name,native:!!(d.native || d.local),local:!!d.local,
+        savedTab:!!(row && entry.resumeId && entry.resumeId===d.resumeId && order.includes(entry)),
+        unopened:!entry.resumeId || !order.includes(entry),
         messages:[],draft:'',blocked:'HIDDEN'});
     }
     for(const entry of entries){
@@ -500,7 +502,7 @@ export function createSessionDesk(call, navigate) {
     const keys=new Set(remove.map(p=>p.key));
     const current=pane(state.focused);
     closing=which==='one' && active && !remove[0].blocked && remove[0].native ? remove[0] : undefined;
-    for(const k of keys){retained.drop(k);reads.delete(k);writes.delete(k)}
+    for(const k of keys){warmup.cancelPrime(k);retained.drop(k);reads.delete(k);writes.delete(k)}
     const panes=state.panes.filter(p=>!keys.has(p.key));
     const visible=state.visible.filter(k=>!keys.has(k));
     const change=!current || keys.has(current.key);
@@ -582,6 +584,7 @@ export function createSessionDesk(call, navigate) {
   }
   async function restore(position, ticket) {
     const original = selection;
+    const catalogs=new Map();
     const current = () => ticket === clock && original === selection && active && !state.preferences && !state.panes.length &&
       position.self === state.devices?.self && position.instance === state.devices.instance;
     if (!current() || !Array.isArray(position.entries)) return;
@@ -589,10 +592,13 @@ export function createSessionDesk(call, navigate) {
       if (!item?.sessionId || !item.workspaceId || !enabled(item)) return null;
       try {
         const { target, instance, workspaceId, sessionId } = item;
-        const { workspaces } = await call({ op:'catalog', target, instance });
+        if(!catalogs.has(target))catalogs.set(target,call({op:'catalog',target,instance}));
+        const { workspaces } = await catalogs.get(target);
         const workspace = workspaces.find(w => w.id === workspaceId);
         if (!workspace || !current() || !enabled(item)) return null;
-        const view = await call({ op:'read', target, instance, workspaceId, sessionId });
+        const indexed=item.indexed && item.resumeId && peer(target).native && !peer(target).local;
+        const view = indexed ? {id:sessionId,workspaceId,title:item.indexed.title,messages:[]} :
+          await call({ op:'read', target, instance, workspaceId, sessionId });
         if (!current() || !enabled(item) || view.id !== sessionId || view.workspaceId !== workspaceId) return null;
         return { target, instance, workspaceId, sessionId, key:String(++sequence), draft:'',
           resumeId:peer(target).resumeId,native:!!(peer(target).native || peer(target).local),local:!!peer(target).local,
@@ -616,6 +622,9 @@ export function createSessionDesk(call, navigate) {
   // Only this request can consume them, once. Never cache a prior grant.
   function begin(entry){
     if(!nativeEntry(entry))return;
+    // Reserve the interval before React mounts the requested foreground
+    // pane. An abandoned click must not block future standby work.
+    if(globalThis.window?.setTimeout)window.setTimeout(warmup.foreground(),650);
     const devices=call({op:'devices'});
     devices.catch(()=>{});
     opening.set(entry,{at:Date.now(),devices,filterDevices:registry.begin(),catalog:fetchCatalog(entry.peer)});
@@ -745,7 +754,9 @@ export function createSessionDesk(call, navigate) {
     if (!preview && ticket === clock && requested===intent && active) await Promise.all(state.visible.map(k=>resume(k)));
   }
   function hide() {
-    warmup.clear();
+    // A detour to the local editor unmounts only inline spares. Body-owned
+    // standby pages still expire normally and are checked on every take.
+    if(warmup.inlineOnly)warmup.clear();
     active = false;
     clock++; scan++; selection++; listing++;
     reads.clear();
@@ -764,6 +775,7 @@ export function createSessionDesk(call, navigate) {
   function spareCapacity(){
     const layout=state.switchLayout ?? state;
     return Math.max(0,6-state.panes.filter(p=>p.native && !p.retired &&
+      (p.blocked!=='HIDDEN' || retained.has(p)) &&
       (!p.local || layout.visible.includes(p.key))).length);
   }
   function trimSpare(){
@@ -803,7 +815,7 @@ export function createSessionDesk(call, navigate) {
           title:undefined,loading:false});
         return true;
       }
-      patch(key,{sessionId:data.sessionId,loading:false,retries:0,retryAt:0,
+      patch(key,{sessionId:data.sessionId,loading:false,retries:0,retryAt:0,...(p.unopened?{unopened:false}:{}),
         ...(typeof data.title==='string' && data.title.trim() ? {title:data.title.slice(0,200)} : {})});
       return true;
     },
@@ -1123,7 +1135,7 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
   // unused same-device runtime for the next selection. Never re-arm from
   // roster polls, retries, background tabs or the preloaded child itself.
   React.useEffect(()=>{
-    if(state!=='visible' || p.local || p.deviceSettings || !p.sessionId ||
+    if(hidden || state!=='visible' || p.local || p.deviceSettings || !p.sessionId ||
        !window.matchMedia?.('(any-pointer: coarse)').matches)return;
     const timer=window.setTimeout(()=>{
       const s=desk.get();
@@ -1131,10 +1143,13 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       if(!s.inView || s.preferences || s.problem || s.rechecking || s.focused!==p.key || s.visible.length!==1 ||
           !peer || !s.panes.some(v=>v.key===p.key && !v.blocked && !v.retired) ||
           s.panes.some(v=>v.key!==p.key && v.native && !v.blocked && !v.retired && sameDevice(v,p)))return;
-      desk.warmup.prepare(s.devices,peer,desk.spareCapacity()-desk.retained.closedCount());
+      if(!desk.warmup.busy() && !s.panes.some(v=>v.savedTab && v.blocked==='HIDDEN' && v.target===peer.id)){
+        const spare=desk.warmup.startupLimit()-(6-desk.spareCapacity())-desk.retained.closedCount();
+        if(spare>desk.warmup.size())desk.warmup.prepare(s.devices,peer,spare);
+      }
     },500);
     return ()=>window.clearTimeout(timer);
-  },[state,desk,p.key,p.target,p.instance,p.resumeId,p.sessionId,p.local,p.deviceSettings]);
+  },[hidden,state,desk,p.key,p.target,p.instance,p.resumeId,p.sessionId,p.local,p.deviceSettings]);
   // Layout cleanup runs before React disconnects the iframe's ancestors.
   React.useLayoutEffect(()=>{
     if(p.reserve)return desk.warmup.reserve(mount.current);
@@ -1156,9 +1171,10 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
     el.dataset.nativeCache=retained?'return':spare?.ready?'ready':spare?'starting':'cold';
     el.style.visibility='hidden';
     el.title=(p.name||p.target)+' · '+title;
-    const fixed=spare?.fixed ? bindFixedFrame(el,mount.current) : null;
-    const nonce=retained?.nonce ?? requestId();
-    let done=false,sent=false,failed=false,workspaceSwitch=false;
+    const root=!spare && !retained && !p.local && !p.deviceSettings && desk.warmup.fixedRoot();
+    const fixed=(root || retained?.fixed || spare?.fixed) ? bindFixedFrame(el,mount.current) : null;
+    const nonce=retained?.nonce ?? spare?.pendingNonce ?? requestId();
+    let done=false,sent=!!spare?.pendingNonce,failed=false,workspaceSwitch=false;
     const fail=code=>{
       if(failed)return;
       failed=true;
@@ -1182,7 +1198,8 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
         workspaceSwitch:!!p.workspaceChoices},origin);
     };
     let timeout=window.setTimeout(()=>{
-      if(failed || done || sent)return;
+      if(failed || done)return;
+      if(sent)return fail('OPEN_TIMEOUT');
       if(spare?.bootMs<45000 && !attempt){
         // No handshake, so not even an open request has been sent. Discard
         // this speculative page and try one fresh navigation in the same tab.
@@ -1272,12 +1289,13 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       loaded();
       if(!failed){
         if(p.workspaceChoices && !workspaceSwitch)watchPicker(resumed);
-        el.style.visibility='visible';
+        if(fixed)fixed.show();
+        else el.style.visibility='visible';
         setState('visible');
       }
     } else if(!spare) {
       el.src=url;
-      mount.current.append(el);
+      (root || mount.current).append(el);
     } else {
       loaded();
       if(!failed && spare.ready)send();

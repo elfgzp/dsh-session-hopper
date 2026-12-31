@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createNativeWarmup} from '../client/native-warm.js';
 import {startPreload} from '../client/startup-preload.js';
+import {bookmarkKey} from '../client/session-bookmarks.js';
+import {createMachineIndex} from '../client/machine-index.js';
 
 const id=n=>String(n).repeat(32);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -9,9 +11,9 @@ function fixture({drawer=true,legacy=false,save=false,hidden=false,memory=8,nati
   let timer=0,at=0,onIndex,snap={},panes=[];
   const tasks=new Map(),frames=new Set(),listeners={},calls=[];
   const origin='https://test.invalid';
-  const body={append(f){frames.add(f);f.isConnected=true},moveBefore:legacy?undefined:()=>{}};
+  const body={append(f){frames.add(f);f.isConnected=true;f.parentElement=this},moveBefore:legacy?undefined:()=>{}};
   const win={
-    location:{origin},navigator:{deviceMemory:memory,connection:{saveData:save}},ResizeObserver:class {},
+    location:{origin},navigator:{deviceMemory:memory,connection:{saveData:save}},ResizeObserver:class {},MutationObserver:class {},
     matchMedia:()=>({matches:true}),
     document:{body,baseURI:origin+'/',hidden,
       createElement(){return {style:{},dataset:{},contentWindow:{postMessage(){assert.fail('early open')}},
@@ -52,10 +54,73 @@ function fixture({drawer=true,legacy=false,save=false,hidden=false,memory=8,nati
     useNative(){native=true;preload.observe(status)}};
 }
 
+test('the last focused machine gets the first slot even before opening the drawer',async()=>{
+  for(const drawer of [false,true]){
+    const f=fixture({drawer,memory:2});
+    const key=bookmarkKey(f.status.origin,f.devices.self);
+    const entries=['4','5'].map(target=>({target,workspaceId:'work',sessionId:'same'}));
+    f.win.localStorage={getItem:k=>k===key ? JSON.stringify({entries,focus:1}) : null};
+    f.enter();await f.advance(1400);
+    assert.equal(f.frames.size,1);
+    assert.ok([...f.frames][0].src.includes(id(5)));
+    assert.ok(f.calls.every(q=>!q.sessionId && (!q.target || q.target==='5')));
+    f.preload.stop();
+  }
+});
+test('a slower preferred catalog has first claim on the only available page',async()=>{
+  const f=fixture({memory:2});
+  const key=bookmarkKey(f.status.origin,f.devices.self);
+  f.win.localStorage={getItem:k=>k===key ? JSON.stringify({entries:[
+    {target:'5',workspaceId:'work',sessionId:'same'}]}) : null};
+  f.groups[4].loading=true;
+  f.enter();await f.advance(150);assert.equal(f.frames.size,0);
+  f.groups[4].loading=false;
+  f.publish();await f.advance(500);assert.equal(f.frames.size,1);
+  assert.ok([...f.frames][0].src.includes(id(5)));
+  f.preload.stop();
+});
+test('on reload the saved foreground boots first, then only the next saved host may overlap',async()=>{
+  const f=fixture();
+  const key=bookmarkKey(f.status.origin,f.devices.self);
+  const entries=['5','3'].map(target=>({target,workspaceId:'work',sessionId:'same'}));
+  f.win.localStorage={getItem:k=>k===key+'.tabs' ? JSON.stringify(entries) : null};
+  f.win.performance={getEntriesByType:()=>[{type:'reload'}]};
+  f.enter();await f.advance(500);
+  assert.equal(f.frames.size,1);
+  await f.advance(550);
+  assert.deepEqual([...f.frames].map(e=>f.peers.find(p=>e.src.includes(p.instance)).id),['3','5']);
+  f.preload.stop();
+});
+test('start a blank page alongside the first list read, never on last poll’s stale catalog',async()=>{
+  const f=fixture({drawer:false});
+  f.devices.peers=f.peers.slice(0,2);
+  f.devices.workspaces=[];
+  let finish,authorize;
+  const index=createMachineIndex(async q=>{
+    if(q.op==='devices')return f.devices;
+    if(q.op==='catalog')return new Promise(resolve=>{authorize=resolve});
+    if(q.op==='list')return new Promise(resolve=>{finish=resolve});
+    return [];
+  });
+  const pre=startPreload({win:f.win,desk:f.desk,index,call:()=>assert.fail()});
+  pre.observe(f.status);
+  const work=index.refresh();await tick();
+  authorize({all:true,workspaces:[{id:'work'}]});await tick();await f.advance(250);
+  assert.equal(f.frames.size,1);
+  finish([]);await work;
+  pre.stop();
+  const reload=index.refresh();await tick();
+  const again=startPreload({win:f.win,desk:f.desk,index,call:()=>assert.fail()});
+  again.observe(f.status);await f.advance(800);assert.equal(f.frames.size,0);
+  authorize({all:true,workspaces:[]});await reload;
+  await f.advance(1000);assert.equal(f.frames.size,0);again.stop();
+});
 test('entering the shell warms all four paired hosts in two-wide waves; selecting one keeps the others',async()=>{
   const f=fixture();f.enter();
   assert.equal(f.frames.size,0);
-  await f.advance(1500);
+  await f.advance(1250);
+  assert.equal(f.frames.size,1,'avoid a second cold download during an immediate open');
+  await f.advance(500);
   assert.equal(f.frames.size,2);
   for(const frame of f.frames){assert.ok(frame.inert);f.ready(frame)}
   await f.advance(1500);
@@ -126,6 +191,31 @@ test('restored background tabs have no live frame and do not suppress a startup 
   assert.equal(f.frames.size,1);
   assert.ok([...f.frames][0].src.includes(id(2)));
   f.preload.stop();
+});
+test('only live, indexed, saved tabs prime after foreground boot, under a memory cap',async()=>{
+  for(const memory of [2,4,8]){
+    const f=fixture({memory}),seen=[];
+    const state={devices:f.devices,panes:f.panes,inView:true,visible:['active'],focused:'active'};
+    f.desk.get=()=>state;
+    f.desk.spareCapacity=()=>5;
+    f.desk.warmup.prime=(devices,p)=>{seen.push(p.target);return true};
+    f.desk.retained.has=()=>false;
+    for(const g of f.groups.slice(1)){
+      const p=g.peer;
+      g.rows=[{id:'same',workspaceId:'work',peer:p}];
+      f.panes.push({key:p.id,target:p.id,sessionId:'same',workspaceId:'work',instance:p.instance,
+        resumeId:p.resumeId,native:true,savedTab:true,blocked:'HIDDEN'});
+    }
+    f.groups[1].rows[0].archived=true;
+    f.groups[2].rows[0].peer=f.peers[4];
+    f.panes[2].resumeId='changed';
+    const finish=f.desk.warmup.foreground();
+    f.enter();f.publish({devices:f.devices,groups:f.groups,filter:'active'});await f.advance(2000);
+    assert.deepEqual(seen,[]);
+    finish();await f.advance(2000);f.publish();await f.advance(1000);
+    assert.deepEqual(seen,memory===2?[]:['5']);
+    f.preload.stop();
+  }
 });
 test('a controller without the no-creation prelude never starts an automatic page',async()=>{
   const f=fixture();

@@ -57,6 +57,13 @@ export function createMachineIndex(call) {
         replace({ ...group(peer), all, idlePulse, loading: false });
         return;
       }
+      // Blank standby needs a fresh catalog, not every page of the list.
+      // Keep the list busy and never carry rows outside the current scope.
+      if (!append && !local && peer.native && peer.mutual && names.size) {
+        replace({...item, workspaces, all, catalogReady:true,
+          rows:item.rows.filter(r=>names.has(r.workspaceId))});
+        if (!current()) return;
+      }
       const request = local ? { op: 'localList' } : all
         ? { op: 'list', all: true } : { op: 'list', workspaceId: workspaces[0].id };
       if(filter!=='active' && (local || peer.native))request.filter=filter;
@@ -99,7 +106,7 @@ export function createMachineIndex(call) {
   async function refresh() {
     const ticket = ++epoch;
     discovering = true;
-    publish({ ...state, loading: true, error: null });
+    publish({ ...state, discovering:true, loading: true, error: null });
     try {
       const filterDevices = registry.begin();
       const devices = filterDevices(await call({ op: 'devices' }));
@@ -113,8 +120,8 @@ export function createMachineIndex(call) {
         if (!peer.capable || !peer.instance) return group(peer, 'UNAVAILABLE');
         if (!peer.local && peer.mutual===false) return group(peer,'DENIED');
         const previous = old.get(peer.id);
-        return previous && previous.peer.instance === peer.instance
-          ? { ...previous, peer, error: null, loading: true } : group(peer);
+        return previous && previous.peer.instance === peer.instance && previous.peer.resumeId===peer.resumeId
+          ? { ...previous, peer, error: null, loading: true, catalogReady:false } : group(peer);
       });
       update(devices, groups);
       const pending = groups.filter(g => g.loading);
