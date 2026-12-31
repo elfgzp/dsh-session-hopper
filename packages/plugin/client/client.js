@@ -2165,63 +2165,93 @@ function nativePage(doc, origin, route2) {
   return url.href + "#dsh-relay-native=1";
 }
 function createNativeWarmup(win = globalThis.window) {
-  let slot;
+  const slots = /* @__PURE__ */ new Map();
   const doc = win?.document;
+  function release(item) {
+    if (slots.get(item.target) !== item) return;
+    slots.delete(item.target);
+    win.clearTimeout(item.timer);
+    if (!slots.size) win.removeEventListener("message", receive);
+  }
+  function drop(target) {
+    const item = slots.get(target);
+    if (!item) return;
+    release(item);
+    item.frame.remove();
+  }
   function clear() {
-    if (!slot) return;
-    slot.stop();
-    slot.frame.remove();
-    slot = null;
+    for (const target of slots.keys()) drop(target);
   }
   function check(devices, groups) {
-    if (!slot) return;
-    const peer = devices?.peers?.find((p) => p.id === slot.target);
-    const group2 = groups?.find((g) => g.peer.id === slot.target);
-    if (groups && (group2?.error || !group2?.workspaces?.length || group2.peer.instance !== slot.instance) || !allowed(peer) || peer.instance !== slot.instance || devices.self !== slot.self || devices.instance !== slot.source) clear();
+    for (const [target, item] of slots) {
+      const peer = devices?.peers?.find((p) => p.id === target);
+      const group2 = groups?.find((g) => g.peer.id === target);
+      if (groups && (group2?.error || !group2?.workspaces?.length || group2.peer.instance !== item.instance) || !allowed(peer) || peer.instance !== item.instance || peer.resumeId !== item.resumeId || devices.self !== item.self || devices.instance !== item.source) drop(target);
+    }
   }
-  function prepare(devices, peer) {
+  function receive(e) {
+    if (e.origin !== win.location.origin || !e.source) return;
+    for (const item of slots.values()) {
+      if (e.source !== item.frame.contentWindow) continue;
+      if (e.data?.type === "relay-native-error") return drop(item.target);
+      if (e.data?.type !== "relay-native-ready") return;
+      if (e.data.instance !== item.instance || e.data.target !== item.target) return drop(item.target);
+      if (item.ready) return;
+      item.ready = true;
+      win.clearTimeout(item.timer);
+      item.timer = win.setTimeout(item.expire, 15e3);
+      return;
+    }
+  }
+  function prepare(devices, peer, budget = 2) {
     if (!doc?.body?.moveBefore || doc.hidden || win.navigator?.connection?.saveData || !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
     check(devices);
     const current = devices.peers.find((p) => p.id === peer.id);
-    if (!allowed(current) || peer.instance !== current.instance || slot?.target === peer.id) return;
-    const origin = win.location.origin;
-    const src = nativePage(doc, origin, peer);
+    if (!allowed(current) || peer.instance !== current.instance || peer.resumeId !== current.resumeId) return;
+    const capacity = Math.min(win.navigator?.deviceMemory <= 4 ? 1 : 2, Math.floor(budget));
+    if (!(capacity > 0)) return clear();
+    const existing = slots.get(peer.id);
+    if (existing) {
+      slots.delete(peer.id);
+      slots.set(peer.id, existing);
+    }
+    while (slots.size > (existing ? capacity : capacity - 1)) drop(slots.keys().next().value);
+    if (existing) return;
+    const src = nativePage(doc, win.location.origin, peer);
     if (!src) return;
-    clear();
     const frame = doc.createElement("iframe");
     frame.referrerPolicy = "no-referrer";
     frame.tabIndex = -1;
     frame.inert = true;
     frame.setAttribute("aria-hidden", "true");
     frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none;border:0";
-    let timeout;
-    function receive(e) {
-      if (e.origin !== origin || !frame.contentWindow || e.source !== frame.contentWindow || slot?.frame !== frame) return;
-      if (e.data?.type === "relay-native-error") return clear();
-      if (e.data?.type !== "relay-native-ready") return;
-      if (e.data.instance !== slot.instance || e.data.target !== slot.target) return clear();
-      slot.ready = true;
-    }
-    const stop = () => {
-      win.clearTimeout(timeout);
-      win.removeEventListener("message", receive);
+    const item = {
+      frame,
+      ready: false,
+      self: devices.self,
+      source: devices.instance,
+      target: peer.id,
+      instance: peer.instance,
+      resumeId: peer.resumeId
     };
-    slot = { frame, ready: false, stop, self: devices.self, source: devices.instance, target: peer.id, instance: peer.instance };
-    timeout = win.setTimeout(clear, 8e3);
-    win.addEventListener("message", receive);
+    item.expire = () => {
+      if (slots.get(peer.id) === item) drop(peer.id);
+    };
+    item.timer = win.setTimeout(item.expire, 45e3);
+    if (!slots.size) win.addEventListener("message", receive);
+    slots.set(peer.id, item);
     frame.src = src;
     try {
       doc.body.append(frame);
     } catch {
-      clear();
+      drop(peer.id);
     }
   }
   function take(devices, pane, container) {
     check(devices);
-    if (!slot || pane.local || slot.instance !== pane.instance || slot.target !== pane.target) return null;
-    const item = slot;
-    slot = null;
-    item.stop();
+    const item = slots.get(pane.target);
+    if (!item || pane.local || item.instance !== pane.instance || item.resumeId !== pane.resumeId) return null;
+    release(item);
     const el = item.frame;
     try {
       container.moveBefore(el, null);
@@ -2235,7 +2265,10 @@ function createNativeWarmup(win = globalThis.window) {
       return null;
     }
   }
-  return { prepare, take, check, clear };
+  function trim(budget) {
+    while (slots.size > Math.max(0, budget)) drop(slots.keys().next().value);
+  }
+  return { prepare, take, check, clear, drop, trim };
 }
 function createRetainedViews(win = globalThis.window) {
   const doc = win?.document, saved = /* @__PURE__ */ new Map();
@@ -2249,9 +2282,17 @@ function createRetainedViews(win = globalThis.window) {
   function clear() {
     for (const key of saved.keys()) drop(key);
   }
+  function dropTarget(target) {
+    for (const [key, item] of saved) if (item.target === target) drop(key);
+  }
+  function trimClosed(budget) {
+    const recent2 = [...saved.values()].filter((item) => item.closed);
+    while (recent2.length > Math.max(0, budget)) drop(recent2.shift().key);
+    return recent2.length;
+  }
   function matches(devices, route2) {
     const peer = devices?.peers?.find((p) => p.id === route2.target);
-    return allowed(peer) && peer.instance === route2.instance && devices.self === route2.self && devices.instance === route2.source && generation(route2.source);
+    return allowed(peer) && peer.instance === route2.instance && peer.resumeId === route2.resumeId && devices.self === route2.self && devices.instance === route2.source && generation(route2.source);
   }
   function check(devices, groups) {
     for (const [key, item] of saved) {
@@ -2280,11 +2321,13 @@ function createRetainedViews(win = globalThis.window) {
   function park(devices, pane, frame, { nonce, workspaceSwitch, closed = false }) {
     if (!doc?.body?.moveBefore || doc.hidden || win.navigator?.connection?.saveData || !pane?.native || pane.local || pane.retired || pane.blocked && pane.blocked !== "HIDDEN" || !valid2(frame, pane.sessionId)) return false;
     const { key, target, instance, workspaceId, sessionId } = pane;
-    const route2 = { target, instance, workspaceId, sessionId, self: devices?.self, source: devices?.instance };
+    const route2 = { key, target, instance, workspaceId, sessionId, resumeId: pane.resumeId, self: devices?.self, source: devices?.instance };
     if (!matches(devices, route2)) return false;
     drop(key);
     if (closed) {
-      for (const [id, item] of saved) if (item.closed) drop(id);
+      for (const [id, item] of saved) if (item.closed && item.target === target) drop(id);
+      const limit = win.navigator?.deviceMemory <= 4 ? 1 : 2;
+      trimClosed(limit - 1);
     }
     const invalidate = () => drop(key);
     const message = (e) => {
@@ -2301,7 +2344,7 @@ function createRetainedViews(win = globalThis.window) {
     }
     win.addEventListener("message", message);
     frame.addEventListener("load", invalidate);
-    const timer = win.setTimeout(invalidate, closed ? 3e4 : 9e4);
+    const timer = win.setTimeout(invalidate, 9e4);
     saved.set(key, { ...route2, frame, nonce, workspaceSwitch, closed, newChat: !!pane.workspaceChoices, stop() {
       win.clearTimeout(timer);
       win.removeEventListener("message", message);
@@ -2321,11 +2364,11 @@ function createRetainedViews(win = globalThis.window) {
     }
   }
   function take(devices, pane, container) {
-    const key = saved.has(pane.key) ? pane.key : recent(pane);
+    const key = saved.has(pane.key) && !saved.get(pane.key).closed ? pane.key : recent(pane);
     const item = saved.get(key);
     if (!item) return null;
     const { frame, nonce, workspaceSwitch } = item;
-    if (doc.hidden || pane.local || pane.blocked || pane.retired || !item.closed && !has(pane) || !matches(devices, item) || !valid2(frame, item.sessionId)) {
+    if (doc.hidden || pane.local || pane.blocked || pane.retired || item.resumeId !== pane.resumeId || !item.closed && !has(pane) || !matches(devices, item) || !valid2(frame, item.sessionId)) {
       drop(key);
       return null;
     }
@@ -2342,7 +2385,7 @@ function createRetainedViews(win = globalThis.window) {
       return null;
     }
   }
-  return { park, take, check, drop, clear, has, recent };
+  return { park, take, check, drop, dropTarget, trimClosed, clear, has, recent, closedCount: () => [...saved.values()].filter((item) => item.closed).length };
 }
 
 // client/native-child.js
@@ -2720,8 +2763,8 @@ function createSessionDesk(call, navigate) {
   }
   const enabled = (route2) => active && !state.problem && !unavailable(route2);
   function lock(route2, reason) {
-    warmup.clear();
-    for (const p of state.panes) if (sameDevice(p, route2)) retained.drop(p.key);
+    warmup.drop(route2.target);
+    retained.dropTarget(route2.target);
     if (reason === "SESSION_NOT_FOUND" && route2.key) {
       reads.delete(route2.key);
       writes.delete(route2.key);
@@ -3430,9 +3473,19 @@ function createSessionDesk(call, navigate) {
       void list(state.selection.workspaceId);
     }
   }
+  function spareCapacity() {
+    const layout = state.switchLayout ?? state;
+    return Math.max(0, 6 - state.panes.filter((p) => p.native && !p.retired && (!p.local || layout.visible.includes(p.key))).length);
+  }
+  function trimSpare() {
+    const free = spareCapacity();
+    warmup.trim(free - retained.trimClosed(free));
+  }
   return {
     warmup,
     retained,
+    spareCapacity,
+    trimSpare,
     begin,
     browse,
     get: () => state,
@@ -3897,6 +3950,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
     if (attempt) desk.warmup.clear();
     const retained = !p.deviceSettings && !attempt && desk.retained.take(desk.get().devices, p, mount2.current);
     const spare = !p.deviceSettings && !retained && !attempt && desk.warmup.take(desk.get().devices, p, mount2.current);
+    desk.trimSpare();
     const el = retained?.frame ?? spare?.frame ?? document.createElement("iframe");
     el.referrerPolicy = "no-referrer";
     el.dataset.nativeView = p.target;
@@ -4037,7 +4091,10 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
         tab,
         el,
         { nonce, workspaceSwitch, closed: !!closed }
-      )) return;
+      )) {
+        desk.trimSpare();
+        return;
+      }
       el.remove();
     }
     return dispose;
@@ -4790,8 +4847,8 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
           instance: group2.peer.instance,
           workspaceId: w.id,
           sessionId: el.dataset.deskSession
-        })) || current.panes.filter((p) => p.native && !p.local && !p.retired).length >= 6 || current.panes.some((p) => p.native && (!p.blocked || desk.retained.has(p)) && p.target === target && p.instance === group2.peer.instance && p.sessionId === el.dataset.deskSession)) return;
-        pool.prepare(snapshot.devices, group2.peer);
+        })) || current.panes.some((p) => p.native && (!p.blocked || desk.retained.has(p)) && p.target === target && p.instance === group2.peer.instance && p.sessionId === el.dataset.deskSession)) return;
+        pool.prepare(snapshot.devices, group2.peer, desk.spareCapacity() - desk.retained.closedCount());
       };
       cancel();
       if (event.type === "pointerdown" || event.type === "click") begin();

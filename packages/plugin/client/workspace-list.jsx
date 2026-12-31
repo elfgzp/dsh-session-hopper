@@ -367,10 +367,9 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
         if (!el.isConnected || document.hidden || snapshot.error || group?.error || !group?.workspaces?.length ||
             group.workspaces.some(w=>desk.retained.recent({target,instance:group.peer.instance,workspaceId:w.id,
               sessionId:el.dataset.deskSession})) ||
-            current.panes.filter(p=>p.native && !p.local && !p.retired).length>=6 ||
             current.panes.some(p=>p.native && (!p.blocked || desk.retained.has(p)) && p.target===target &&
               p.instance===group.peer.instance && p.sessionId===el.dataset.deskSession)) return;
-        pool.prepare(snapshot.devices,group.peer);
+        pool.prepare(snapshot.devices,group.peer,desk.spareCapacity()-desk.retained.closedCount());
       };
       cancel();
       if (event.type==='pointerdown' || event.type==='click') begin();

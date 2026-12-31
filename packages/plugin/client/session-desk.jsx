@@ -66,8 +66,8 @@ export function createSessionDesk(call, navigate) {
 
   // Invalidate any reads started before revocation, including reads in a second pane.
   function lock(route, reason) {
-    warmup.clear();
-    for(const p of state.panes)if(sameDevice(p,route))retained.drop(p.key);
+    warmup.drop(route.target);
+    retained.dropTarget(route.target);
     if (reason === 'SESSION_NOT_FOUND' && route.key) {
       reads.delete(route.key);
       writes.delete(route.key);
@@ -671,7 +671,18 @@ export function createSessionDesk(call, navigate) {
       void list(state.selection.workspaceId);
     }
   }
-  return { warmup, retained, begin, browse, get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  // Consume the requested runtime first. Only unused pages yield capacity,
+  // including when a local split or a settings panel mounts a new runtime.
+  function spareCapacity(){
+    const layout=state.switchLayout ?? state;
+    return Math.max(0,6-state.panes.filter(p=>p.native && !p.retired &&
+      (!p.local || layout.visible.includes(p.key))).length);
+  }
+  function trimSpare(){
+    const free=spareCapacity();
+    warmup.trim(free-retained.trimClosed(free));
+  }
+  return { warmup, retained, spareCapacity, trimSpare, begin, browse, get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     verifyNative,reconnect,nativeInterrupted,rememberLocal,activate,split,togglePin,restorePins,
     consumeClosed(key){if(closing?.key===key){const p=closing;closing=undefined;return p}},
     nativeOpened(key,data) {
@@ -1025,6 +1036,7 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
     if(attempt)desk.warmup.clear();
     const retained=!p.deviceSettings && !attempt && desk.retained.take(desk.get().devices,p,mount.current);
     const spare=!p.deviceSettings && !retained && !attempt && desk.warmup.take(desk.get().devices,p,mount.current);
+    desk.trimSpare();
     const el=retained?.frame ?? spare?.frame ?? document.createElement('iframe');
     el.referrerPolicy='no-referrer';
     el.dataset.nativeView=p.target;
@@ -1152,7 +1164,10 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       const tab=closed || snapshot.panes.find(item=>item.key===p.key);
       if(!p.deviceSettings && done && !failed && !snapshot.problem && !pendingSwitch.current && tab &&
           (closed || !snapshot.inView) && desk.retained.park(snapshot.devices,tab,el,
-            {nonce,workspaceSwitch,closed:!!closed}))return;
+            {nonce,workspaceSwitch,closed:!!closed})){
+        desk.trimSpare();
+        return;
+      }
       el.remove();
     }
     return dispose;

@@ -197,7 +197,8 @@ async function assetHost(t) {
     const gzip=controls.compress && req.method==='GET' && req.headers['accept-encoding']==='gzip';
     if(req.method==='HEAD' && controls.disconnect)return res.destroy();
     res.writeHead(req.method==='HEAD' ? controls.status : 200,
-      gzip?{...controls.headers,'content-encoding':'gzip'}:controls.headers);
+      gzip?{...controls.headers,'content-encoding':'gzip'}:
+        req.method==='HEAD'?{...controls.headers,...controls.headHeaders}:controls.headers);
     res.end(gzip?gzipSync('/* demo */'):'/* demo */');
   }));
   const bridge=new WebSocketServer({port:0,host:'127.0.0.1'});
@@ -218,14 +219,128 @@ async function assetHost(t) {
   controls.owner={principal:{kind:'owner'},signal:new AbortController().signal};
   api.recheck();
   const local=await listen(createServer((req,res)=>handle(req,res,controls.owner)));
+  const fetchAsset=(path,headers={})=>fetch('http://127.0.0.1:'+local+base+path,
+    {headers:{'accept-encoding':'identity',...headers}});
   const get=async(path,headers={})=>{
-    const r=await fetch('http://127.0.0.1:'+local+base+path,{headers:{'accept-encoding':'identity',...headers}});
+    const r=await fetchAsset(path,headers);
     assert.match(r.headers.get('cache-control'),/no-store/);
     return [r.status,await r.text()];
   };
-  return {api,controls,methods,get};
+  return {api,controls,methods,get,fetchAsset};
 }
 const combo='plugins/??@sample/one/client.js,two/client.js&rev=abcdef012345';
+const scriptRequest={'sec-fetch-dest':'script'};
+const conditional=tag=>({...scriptRequest,'if-none-match':tag});
+async function moduleTag(response) {
+  assert.equal(response.status,200);
+  assert.equal(await response.text(),'/* demo */');
+  assert.equal(response.headers.get('cache-control'),'private, no-cache, must-revalidate');
+  const vary=response.headers.get('vary')?.toLowerCase();
+  assert.match(vary,/accept-encoding/);
+  assert.match(vary,/sec-fetch-dest/);
+  const tag=response.headers.get('etag');
+  assert.match(tag,/^"dsh-[0-9a-f]{32}"$/);
+  return tag;
+}
+test('browser JS revalidation requires a live HEAD and an exact proxy-issued variant tag',async t=>{
+  const {fetchAsset,controls,methods}=await assetHost(t);
+  controls.headers.etag='"upstream"';
+  for(const path of [combo,'plugins/@sample/ui/client.js?rev=123456abcdef','plugins/ui/client.main.js?rev=123456abcdef']){
+    const tag=await moduleTag(await fetchAsset(path,scriptRequest));
+    const warm=await fetchAsset(path,conditional(tag));
+    assert.equal(warm.status,304);
+    assert.equal(warm.headers.get('etag'),tag);
+    assert.equal(warm.headers.get('cache-control'),'private, no-cache, must-revalidate');
+    assert.equal(warm.headers.get('content-length'),null);
+    assert.equal(await warm.text(),'');
+    assert.deepEqual(methods.slice(-2),['GET','HEAD']);
+  }
+  controls.compress=true;
+  const tag=await moduleTag(await fetchAsset(combo,scriptRequest));
+  const gzipTag=await moduleTag(await fetchAsset(combo,{...conditional(tag),'accept-encoding':'gzip'}));
+  assert.notEqual(gzipTag,tag);
+  assert.equal((await fetchAsset(combo,{...conditional(gzipTag),'accept-encoding':'gzip'})).status,304);
+  assert.equal(await moduleTag(await fetchAsset(combo,conditional(gzipTag))),tag);
+});
+test('expired browser tags need a fresh GET even before a delayed cleanup timer runs',async t=>{
+  const {methods,fetchAsset}=await assetHost(t);
+  const tag=await moduleTag(await fetchAsset(combo,scriptRequest));
+  const now=Date.now();
+  let elapsed=90000;
+  t.mock.method(Date,'now',()=>now+elapsed);
+  assert.equal((await fetchAsset(combo,conditional(tag))).status,304);
+  elapsed=6*60000;
+  assert.notEqual(await moduleTag(await fetchAsset(combo,conditional(tag))),tag);
+  assert.deepEqual(methods,['GET','HEAD','GET']);
+});
+test('browser tags cannot be transferred between owners, routes, revisions or revoked entries',async t=>{
+  const {api,controls,methods,fetchAsset}=await assetHost(t);
+  const tag=await moduleTag(await fetchAsset(combo,scriptRequest));
+  const changed=await moduleTag(await fetchAsset(combo.replace('abcdef','111111'),conditional(tag)));
+  assert.notEqual(changed,tag);
+  controls.owner={principal:{kind:'owner'},signal:new AbortController().signal};
+  const next=await moduleTag(await fetchAsset(combo,conditional(tag)));
+  assert.notEqual(next,tag);
+  controls.view={...roster,instance:'c'.repeat(32)};api.recheck();
+  const fresh=await moduleTag(await fetchAsset(combo,conditional(next)));
+  assert.notEqual(fresh,next);
+  assert.deepEqual(methods,['GET','GET','GET','GET']);
+  controls.status=403;
+  const refused=await fetchAsset(combo,conditional(fresh));
+  assert.equal(refused.status,403);
+  assert.match(refused.headers.get('cache-control'),/no-store/);
+  assert.equal(refused.headers.get('etag'),null);
+  controls.status=200;
+  assert.notEqual(await moduleTag(await fetchAsset(combo,conditional(fresh))),fresh);
+  assert.deepEqual(methods.slice(-2),['HEAD','GET']);
+  controls.view=null;api.recheck();
+  assert.equal((await fetchAsset(combo,conditional(fresh))).status,403);
+});
+test('browser revalidation cannot outlive a registration or a changed target validator',async t=>{
+  const {api,controls,methods,fetchAsset}=await assetHost(t);
+  controls.headers.etag='"v1"';
+  let tag=await moduleTag(await fetchAsset(combo,scriptRequest));
+  for(const view of [{...roster,registration:'d'.repeat(32)},
+      {...roster,registration:'d'.repeat(32),peers:[{...peer,registration:'e'.repeat(32)}]}]){
+    controls.view=view;api.recheck();
+    const next=await moduleTag(await fetchAsset(combo,conditional(tag)));
+    assert.notEqual(next,tag);
+    tag=next;
+  }
+  controls.headers.etag='"v2"';
+  assert.notEqual(await moduleTag(await fetchAsset(combo,conditional(tag))),tag);
+  assert.deepEqual(methods,['GET','GET','GET','HEAD','GET']);
+});
+test('unsafe browser requests and responses never validate a JS tag',async t=>{
+  const {controls,methods,get,fetchAsset}=await assetHost(t);
+  const tag=await moduleTag(await fetchAsset(combo,scriptRequest));
+  for(const headers of [{'if-none-match':tag},conditional('*'),conditional('W/'+tag),conditional(tag+', '+tag),
+    {...conditional(tag),range:'bytes=0-9'},{...conditional(tag),'if-modified-since':'Thu, 01 Jan 1970 00:00:00 GMT'},
+    {...conditional(tag),'cache-control':'no-store'}]){
+    assert.deepEqual(await get(combo,headers),[200,'/* demo */']);
+  }
+  for(const path of ['index.html','api/sessions','plugins/a/client.node.js?rev=123456abcdef',combo+'&extra=1']){
+    await get(path,conditional(tag));
+  }
+  assert.ok(methods.every(m=>m==='GET'));
+  const original=controls.headers;
+  for(const extra of [{'cache-control':'private, no-store'},{'content-type':'text/html'},{'set-cookie':'x=1'},
+    {'vary':'Cookie'},{'content-range':'bytes 0-9/10'}]){
+    const current=await moduleTag(await fetchAsset(combo,scriptRequest));
+    controls.headers={...original,...extra};
+    await get(combo,conditional(current));
+    assert.deepEqual(methods.slice(-2),['HEAD','GET']);
+    controls.headers=original;
+  }
+  const current=await moduleTag(await fetchAsset(combo,scriptRequest));
+  controls.headHeaders={'content-encoding':'br'};
+  assert.notEqual(await moduleTag(await fetchAsset(combo,conditional(current))),current);
+  assert.deepEqual(methods.slice(-2),['HEAD','GET']);
+  controls.disconnect=true;
+  const retry=await moduleTag(await fetchAsset(combo,conditional(current)));
+  assert.notEqual(retry,current);
+  assert.deepEqual(methods.slice(-2),['HEAD','GET']);
+});
 test('immutable script hits check current target permission and isolate owners and generations',async t=>{
   const {api,controls,methods,get}=await assetHost(t);
   const expected=[200,'/* demo */'];

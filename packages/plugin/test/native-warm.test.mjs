@@ -4,6 +4,7 @@ import {createNativeWarmup,createRetainedViews} from '../client/native-warm.js';
 
 function fixture() {
   const origin='https://example.org', listeners=new Map(), timers=new Map();
+  const delays=[];
   let requests=0;
   const elements=new Set();
   function element(){
@@ -15,14 +16,14 @@ function fixture() {
   }
   const win={location:{origin},document:{body:element(),createElement:element,baseURI:origin+'/',hidden:false},
     addEventListener:(k,v)=>listeners.set(k,v),removeEventListener:k=>listeners.delete(k),
-    setTimeout(fn){timers.set(fn,fn);return fn},clearTimeout:id=>timers.delete(id)};
+    setTimeout(fn,ms){delays.push(ms);timers.set(fn,fn);return fn},clearTimeout:id=>timers.delete(id)};
   const peer={id:'p',instance:'a'.repeat(32),mutual:true,online:true,native:true,capable:true};
   const devices={self:'s',instance:'b'.repeat(32),peers:[peer]};
   const pane={target:peer.id,instance:peer.instance};
   const dest=element(),pool=createNativeWarmup(win);
   const prepare=()=>pool.prepare(devices,peer);
   const emit=(frame,opts={})=>listeners.get('message')?.({source:frame.contentWindow,origin,data:{type:'relay-native-ready',...pane},...opts});
-  return {peer,devices,pane,win,dest,pool,prepare,emit,elements,timers,listeners,requests:()=>requests};
+  return {peer,devices,pane,win,dest,pool,prepare,emit,elements,timers,listeners,delays,requests:()=>requests};
 }
 
 function returning() {
@@ -143,6 +144,100 @@ test('a failed DOM move discards the spare so the pane can cold start',()=>{
   assert.equal(f.pool.take(f.devices,f.pane,f.dest),null);
   assert.equal(f.timers.size+f.listeners.size+f.elements.size,0);
 });
+test('two devices may prepare independently, consume once, and never open a session by speculation',()=>{
+  const f=fixture();
+  const other={...f.peer,id:'q',instance:'c'.repeat(32)};
+  f.devices.peers.push(other);
+  f.prepare();
+  const [a]=f.elements;
+  f.emit(a);
+  f.pool.prepare(f.devices,other);
+  assert.equal(f.elements.size,2);
+  f.prepare();
+  assert.equal(f.requests(),2);
+  const result=f.pool.take(f.devices,f.pane,f.dest);
+  assert.equal(result.frame,a);
+  assert.ok(result.ready);
+  assert.equal(f.pool.take(f.devices,{target:'q',instance:other.instance},f.dest).ready,false);
+  assert.equal(f.timers.size,0);
+});
+
+test('slow startup is not evicted at 8s, readiness starts a separate bounded idle timer',()=>{
+  const f=fixture();
+  f.prepare();
+  assert.deepEqual(f.delays,[45000]);
+  const [a]=f.elements;
+  f.emit(a);
+  assert.deepEqual(f.delays,[45000,15000]);
+  f.emit(a);
+  assert.equal(f.delays.length,2);
+  assert.equal(f.timers.size,1);
+  for(const expire of f.timers.values())expire();
+  assert.equal(f.elements.size,0);
+});
+
+test('the warm pool is LRU bounded and drops stale device identities independently',()=>{
+  const f=fixture();
+  const q={...f.peer,id:'q',instance:'c'.repeat(32)}, r={...q,id:'r',instance:'d'.repeat(32)};
+  f.devices.peers.push(q,r);
+  f.prepare();f.pool.prepare(f.devices,q);f.prepare();f.pool.prepare(f.devices,r);
+  assert.equal(f.elements.size,2);
+  assert.equal(f.pool.take(f.devices,{target:'q',instance:q.instance},f.dest),null);
+  f.peer.mutual=false;
+  f.pool.check(f.devices);
+  assert.equal(f.elements.size,1);
+  assert.ok(f.pool.take(f.devices,{target:'r',instance:r.instance},f.dest));
+});
+
+test('sequential single closes on two machines preserve both exact runtimes, not a third',()=>{
+  const f=returning(),tabs=[];
+  for(let i=0;i<3;i++){
+    const target='peer'+i,instance=String(i).repeat(32);
+    f.devices.peers.push({...f.peer,id:target,instance});
+    const tab={...f.pane,key:String(i),target,instance};
+    const frame=f.win.document.createElement('iframe');
+    f.dest.append(frame);frame.contentDocument=f.frame.contentDocument;
+    assert.ok(f.views.park(f.devices,tab,frame,{nonce:'n'+i,closed:true}));
+    tabs.push({...tab,key:'reopen'+i});
+  }
+  assert.equal(f.take(tabs[0]),null);
+  assert.equal(f.take(tabs[1]).nonce,'n1');
+  assert.equal(f.take(tabs[2]).nonce,'n2');
+  assert.equal(f.timers.size,0);
+});
+
+test('zero budget drops preloads and closed pages, never an open parked tab',()=>{
+  const f=returning();
+  f.prepare();f.pool.prepare(f.devices,f.peer,0);
+  assert.equal(f.requests(),2);
+  assert.equal(f.elements.size,1);
+  assert.ok(f.park());
+  f.views.trimClosed(0);
+  assert.equal(f.take().frame,f.frame);
+  assert.ok(f.views.park(f.devices,f.pane,f.frame,{nonce:'closed',closed:true}));
+  f.views.trimClosed(0);
+  assert.equal(f.elements.size,0);
+});
+
+test('a reused tab key cannot bypass device, workspace or session matching',()=>{
+  for(const diff of [{target:'other'},{workspaceId:'other'},{sessionId:'other'}]){
+    const f=returning();
+    assert.ok(f.views.park(f.devices,f.pane,f.frame,{nonce:'n',closed:true}));
+    assert.equal(f.take({...f.pane,...diff}),null);
+    f.views.dropTarget(f.pane.target);
+    assert.equal(f.elements.size,0);
+  }
+});
+
+test('identity rotation invalidates both an idle page and a recently closed one',()=>{
+  const f=returning();
+  f.peer.resumeId=f.pane.resumeId='old';
+  f.prepare();assert.ok(f.views.park(f.devices,f.pane,f.frame,{nonce:'n',closed:true}));
+  f.peer.resumeId='next';
+  f.pool.check(f.devices);f.views.check(f.devices);
+  assert.equal(f.elements.size+f.timers.size+f.listeners.size,0);
+});
+
 test('no speculation on unsupported browsers, local or unavailable targets or metered networks',()=>{
   for(const change of [f=>f.win.document.body.moveBefore=null,f=>f.peer.local=true,f=>f.peer.native=false,
     f=>f.peer.mutual=false,f=>f.peer.instance='invalid',f=>f.win.document.hidden=true,f=>f.win.navigator={connection:{saveData:true}}]){

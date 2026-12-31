@@ -2273,7 +2273,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net2 = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash4 } = __require("crypto");
+    var { randomBytes: randomBytes3, createHash: createHash4 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2824,7 +2824,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes2(16).toString("base64");
+      const key = randomBytes3(16).toString("base64");
       const request2 = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -8460,6 +8460,7 @@ function selectionScript(child, self, relayUrl2) {
 }
 
 // src/native-source.mjs
+import { randomBytes } from "node:crypto";
 import { Agent, request } from "node:http";
 import { Readable, Transform } from "node:stream";
 
@@ -8609,10 +8610,17 @@ function tunnelAgent(open, peer) {
     for (const ws of live) ws.terminate();
   } };
 }
+var browserModule = (req) => req.headers["sec-fetch-dest"] === "script";
+function moduleHeaders(req, headers, item) {
+  if (!item || !browserModule(req)) return;
+  headers["cache-control"] = "private, no-cache, must-revalidate";
+  headers.vary = "Accept-Encoding, Sec-Fetch-Dest";
+  headers.etag = item.tag;
+}
 function moduleGet(req, path) {
   const h = req.headers;
-  if (req.method !== "GET" || path.length > 3072 || h.range !== void 0 || h["transfer-encoding"] || h["content-length"] && h["content-length"] !== "0" || /no-store/i.test(h["cache-control"] || "") || Object.keys(h).some((k) => k.startsWith("if-"))) return false;
-  if (/^\/plugins\/(?:@[\w.-]+\/)?[\w.-]+\/client\.(?!node\.)[A-Za-z0-9][\w.-]*\.js\?rev=[a-f0-9]{12}$/.test(path)) return true;
+  if (req.method !== "GET" || path.length > 3072 || h.range !== void 0 || h["transfer-encoding"] || h["content-length"] && h["content-length"] !== "0" || /no-store/i.test(h["cache-control"] || "") || Object.keys(h).some((k) => k.startsWith("if-") && !(k === "if-none-match" && browserModule(req) && /^"dsh-[a-f0-9]{32}"$/.test(h[k])))) return false;
+  if (/^\/plugins\/(?:@[\w.-]+\/)?[\w.-]+\/client\.(?:(?!node\.)[A-Za-z0-9][\w.-]*\.)?js\?rev=[a-f0-9]{12}$/.test(path)) return true;
   const combo = /^\/plugins\/\?\?([^?&]+)&rev=[a-f0-9]{12}$/.exec(path);
   return !!combo && combo[1].split(",").every((s) => /^(?:@[\w.-]+\/)?[\w.-]+\/client\.js$/.test(s));
 }
@@ -8620,6 +8628,7 @@ function immutableModule(h) {
   return /^(?:text|application)\/javascript(?:;\s*charset=utf-8)?$/i.test(h["content-type"] || "") && /^public,\s*max-age=31536000,\s*immutable$/i.test(h["cache-control"] || "") && (!h.vary || /^accept-encoding$/i.test(h.vary)) && !["set-cookie", "content-disposition", "content-range", "trailer"].some((k) => k in h);
 }
 function moduleStore() {
+  const ttl = 5 * 6e4;
   const items = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new WeakMap();
   let serial = 0, bytes = 0;
   function drop(item) {
@@ -8649,9 +8658,20 @@ function moduleStore() {
     const encoding = headers["content-encoding"];
     if (!id2 || peer.signal.aborted || items.has(id2) || reply.statusCode !== 200 || !immutableModule(headers) || encoding !== void 0 && (encoding !== "gzip" || opts.headers["accept-encoding"] !== "gzip")) return;
     if (items.size >= 64) drop(items.values().next().value);
-    const item = { key: id2, agent: opts.agent, owner: owners.get(peer), chunks: [], size: 0, encoding, type: headers["content-type"] };
+    const item = {
+      key: id2,
+      agent: opts.agent,
+      owner: owners.get(peer),
+      chunks: [],
+      size: 0,
+      encoding,
+      type: headers["content-type"],
+      validator: headers.etag,
+      tag: '"dsh-' + randomBytes(16).toString("hex") + '"',
+      expires: Date.now() + ttl
+    };
     items.set(id2, item);
-    item.timer = setTimeout(() => drop(item), 6e4);
+    item.timer = setTimeout(() => drop(item), ttl);
     item.timer.unref?.();
     reply.on("data", (chunk) => {
       if (items.get(id2) !== item) return;
@@ -8667,9 +8687,11 @@ function moduleStore() {
     reply.once("close", () => {
       if (!item.ready) drop(item);
     });
+    return item;
   }
   return { key, collect, clear, drop, find(id2, opts) {
     const item = items.get(id2);
+    if (item && Date.now() >= item.expires) return drop(item);
     if (item?.ready && item.agent === opts.agent) return item;
   } };
 }
@@ -8701,13 +8723,14 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
   function respond(res, code) {
     if (begin(res, code, { "cache-control": "no-store" })) res.end();
   }
+  const matches = (mounted, r, p) => mounted && mounted.source === r.instance && mounted.id === p.id && mounted.self === r.self && mounted.sourceRegistration === r.registration && mounted.registration === p.registration;
   function prepare(req, peer, upgrade2) {
     if (!authorized(req, peer)) return;
     const active = roster();
     const route = nativeRoute(active, req.url);
     if (!route || !["GET", "POST", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS"].includes(req.method)) return;
     const mounted = routes.get(route.peer.instance);
-    if (!mounted || mounted.source !== active.instance || mounted.id !== route.peer.id || upgrade2 && route.path.split("?")[0] !== mux) return;
+    if (!matches(mounted, active, route.peer) || upgrade2 && route.path.split("?")[0] !== mux) return;
     return {
       host: "127.0.0.1",
       port: 80,
@@ -8735,7 +8758,7 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
       if (!nativeResponseOpen(res)) return;
       const fresh = prepare(req, peer, false);
       if (!fresh || fresh.agent !== opts.agent) return respond(res, 403);
-      forward(req, res, peer, fresh, id2);
+      forward(req, res, peer, fresh, scripts.key(peer, fresh));
     }
     const probe = request({ ...opts, method: "HEAD" }, (reply) => {
       reply.on("error", () => {
@@ -8746,8 +8769,15 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
       const status = reply.statusCode || 502;
       const fresh = prepare(req, peer, false);
       if (!fresh || fresh.agent !== opts.agent) return respond(res, 403);
-      if (status === 200 && fresh.targetVersion === opts.targetVersion && immutableModule(reply.headers) && hit.type === reply.headers["content-type"] && scripts.find(id2, fresh) === hit) {
+      if (status === 200 && fresh.targetVersion === opts.targetVersion && immutableModule(reply.headers) && hit.type === reply.headers["content-type"] && hit.validator === reply.headers.etag && (reply.headers["content-encoding"] === void 0 || reply.headers["content-encoding"] === hit.encoding) && scripts.find(id2, fresh) === hit) {
         const headers = responseHeaders(reply.headers);
+        moduleHeaders(req, headers, hit);
+        if (headers.etag && req.headers["if-none-match"] === headers.etag) {
+          delete headers["content-length"];
+          delete headers["content-encoding"];
+          if (begin(res, 304, headers)) res.end();
+          return;
+        }
         headers["content-length"] = String(hit.size);
         delete headers["content-encoding"];
         if (hit.encoding) headers["content-encoding"] = hit.encoding;
@@ -8804,6 +8834,14 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
       reply.on("error", () => {
         if (forwarding && !res.writableEnded) res.destroy();
       });
+      if (id2) {
+        const fresh = prepare(req, peer, false);
+        if (!fresh || fresh.agent !== opts.agent || fresh.targetVersion !== opts.targetVersion) {
+          reply.destroy();
+          return respond(res, 403);
+        }
+        moduleHeaders(req, headers, scripts.collect(id2, peer, opts, reply));
+      }
       if (!begin(res, status, headers)) {
         if (prelude) prelude.destroy();
         reply.destroy();
@@ -8811,7 +8849,6 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
       }
       forwarding = true;
       res.once("close", () => reply.destroy());
-      if (id2 && prepare(req, peer, false)?.agent === opts.agent) scripts.collect(id2, peer, opts, reply);
       if (prelude) {
         prelude.on("error", () => res.destroy());
         reply.pipe(prelude).pipe(res);
@@ -8875,7 +8912,7 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
   function recheck() {
     const r = roster();
     for (const [key, item] of routes) {
-      if (item.source === r?.instance && r.peers.some((p) => eligible(p) && p.id === item.id && p.instance === key)) continue;
+      if (r?.peers.some((p) => eligible(p) && p.instance === key && matches(item, r, p))) continue;
       scripts.clear(item.agent);
       routes.delete(key);
       item.unregister();
@@ -8884,7 +8921,15 @@ function installNativeRoutes(web, { roster, open, owns, log }) {
     for (const p of r?.peers || []) {
       if (!eligible(p) || routes.has(p.instance)) continue;
       const unregister = web.registerUpgrade({ path: root + "/" + p.instance + mux, auth: "required", handler: upgrade });
-      routes.set(p.instance, { ...tunnelAgent(open, p), id: p.id, source: r.instance, unregister });
+      routes.set(p.instance, {
+        ...tunnelAgent(open, p),
+        id: p.id,
+        source: r.instance,
+        unregister,
+        self: r.self,
+        sourceRegistration: r.registration,
+        registration: p.registration
+      });
     }
   }
   return { recheck, close() {
@@ -9571,7 +9616,7 @@ function createRelayProxy({
 
 // src/relay.mjs
 import net from "node:net";
-import { randomBytes } from "node:crypto";
+import { randomBytes as randomBytes2 } from "node:crypto";
 var POOL_SIZE = 8;
 var PING_INTERVAL_MS = 15e3;
 var PONG_TIMEOUT_MS = 2e4;
@@ -9623,7 +9668,7 @@ function checkRelayScope(config, destination) {
 }
 function backoffMs(attempt, cap) {
   const raw = Math.min(1e3 * 2 ** Math.max(0, attempt - 1), cap);
-  const jitter = 0.8 + randomBytes(1)[0] / 255 * 0.4;
+  const jitter = 0.8 + randomBytes2(1)[0] / 255 * 0.4;
   return Math.floor(raw * jitter);
 }
 function tokenEqualStr(a, b) {
@@ -9791,7 +9836,7 @@ var RelayClient = class {
     const fields = req?.op === "connect" ? ["op", "code", "target"] : req?.op === "unpair" ? ["op", "target", "registration"] : ["op"];
     if (!["generate", "status", "connect", "cancel", "unpair"].includes(req?.op) || Object.keys(req).some((k) => !fields.includes(k))) return fail3("INVALID");
     if (this._pairCalls.size >= 8 || ws.bufferedAmount > 2 * 1024 * 1024) return fail3("BUSY");
-    const nonce = randomBytes(16).toString("hex");
+    const nonce = randomBytes2(16).toString("hex");
     return new Promise((resolve2) => {
       const timer = setTimeout(() => this._finishPair(nonce, fail3("UNAVAILABLE")), this._sessionTimeout);
       timer.unref?.();
@@ -9821,7 +9866,7 @@ var RelayClient = class {
     const payload = sessionJSON(body, 16 * 1024);
     if (!this._allowsSessionBody(payload, id2, instance)) throw sessionError("SESSION_INVALID");
     if (this._sessionCalls.size >= 8 || ws.bufferedAmount > 2 * 1024 * 1024) throw sessionError("SESSION_BUSY");
-    const nonce = randomBytes(16).toString("hex");
+    const nonce = randomBytes2(16).toString("hex");
     return new Promise((resolve2, reject) => {
       const timer = setTimeout(() => {
         this._finishSession(nonce, "SESSION_TIMEOUT");

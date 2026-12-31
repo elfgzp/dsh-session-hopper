@@ -1,4 +1,4 @@
-// One unused target runtime. Never open a workspace or send a session ID here.
+// At most two unused target runtimes, created only on user intent. Never open a workspace or send a session ID here.
 // Moving an existing iframe with appendChild would reload the entire DSH app.
 const generation = value => /^[a-f0-9]{32}$/.test(value);
 const allowed = p => p && !p.local && p.native && p.online && p.capable &&
@@ -12,63 +12,83 @@ export function nativePage(doc, origin, route) {
 }
 
 export function createNativeWarmup(win = globalThis.window) {
-  let slot;
+  const slots=new Map();
   const doc = win?.document;
-  function clear() {
-    if (!slot) return;
-    slot.stop();
-    slot.frame.remove();
-    slot = null;
+  function release(item) {
+    if(slots.get(item.target)!==item)return;
+    slots.delete(item.target);
+    win.clearTimeout(item.timer);
+    if(!slots.size)win.removeEventListener('message',receive);
   }
+  function drop(target) {
+    const item=slots.get(target);
+    if(!item)return;
+    release(item);
+    item.frame.remove();
+  }
+  function clear() { for(const target of slots.keys())drop(target); }
   function check(devices, groups) {
-    if (!slot) return;
-    const peer = devices?.peers?.find(p => p.id === slot.target);
-    const group = groups?.find(g => g.peer.id === slot.target);
-    if ((groups && (group?.error || !group?.workspaces?.length || group.peer.instance !== slot.instance)) ||
-        !allowed(peer) || peer.instance !== slot.instance ||
-        devices.self !== slot.self || devices.instance !== slot.source) clear();
+    for(const [target,item] of slots) {
+      const peer=devices?.peers?.find(p=>p.id===target);
+      const group=groups?.find(g=>g.peer.id===target);
+      if ((groups && (group?.error || !group?.workspaces?.length || group.peer.instance!==item.instance)) ||
+          !allowed(peer) || peer.instance!==item.instance || peer.resumeId!==item.resumeId ||
+          devices.self!==item.self || devices.instance!==item.source)drop(target);
+    }
   }
-  function prepare(devices, peer) {
+  function receive(e) {
+    if(e.origin!==win.location.origin || !e.source)return;
+    for(const item of slots.values()) {
+      if(e.source!==item.frame.contentWindow)continue;
+      if(e.data?.type==='relay-native-error')return drop(item.target);
+      if(e.data?.type!=='relay-native-ready')return;
+      if(e.data.instance!==item.instance || e.data.target!==item.target)return drop(item.target);
+      if(item.ready)return;
+      item.ready=true;
+      // The child's own handshake timer begins after its modules have loaded.
+      // Its 25s deadline still applies, including for older targets.
+      win.clearTimeout(item.timer);
+      item.timer=win.setTimeout(item.expire,15000);
+      return;
+    }
+  }
+  function prepare(devices, peer, budget=2) {
     if (!doc?.body?.moveBefore || doc.hidden || win.navigator?.connection?.saveData ||
         !devices?.self || !generation(devices.instance) || !allowed(peer)) return;
     check(devices);
     const current = devices.peers.find(p => p.id === peer.id);
-    if (!allowed(current) || peer.instance !== current.instance || slot?.target === peer.id) return;
-    const origin = win.location.origin;
-    const src = nativePage(doc, origin, peer);
+    if (!allowed(current) || peer.instance !== current.instance || peer.resumeId!==current.resumeId) return;
+    const capacity=Math.min(win.navigator?.deviceMemory<=4 ? 1 : 2,Math.floor(budget));
+    if(!(capacity>0))return clear();
+    const existing=slots.get(peer.id);
+    if(existing) {
+      slots.delete(peer.id);
+      slots.set(peer.id,existing);
+    }
+    while(slots.size>(existing?capacity:capacity-1))drop(slots.keys().next().value);
+    if(existing)return;
+    const src = nativePage(doc, win.location.origin, peer);
     if (!src) return;
-    clear();
     const frame = doc.createElement('iframe');
     frame.referrerPolicy = 'no-referrer';
     frame.tabIndex = -1;
     frame.inert = true;
     frame.setAttribute('aria-hidden','true');
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none;border:0';
-    let timeout;
-    function receive(e) {
-      if (e.origin !== origin || !frame.contentWindow || e.source !== frame.contentWindow || slot?.frame !== frame) return;
-      if (e.data?.type === 'relay-native-error') return clear();
-      if (e.data?.type !== 'relay-native-ready') return;
-      if (e.data.instance !== slot.instance || e.data.target !== slot.target) return clear();
-      slot.ready = true;
-    }
-    const stop = () => {
-      win.clearTimeout(timeout);
-      win.removeEventListener('message', receive);
-    };
-    slot = { frame, ready:false, stop, self:devices.self, source:devices.instance, target:peer.id, instance:peer.instance };
-    // Older receivers time out 25 s after boot, including time spent idle.
-    timeout = win.setTimeout(clear, 8000);
-    win.addEventListener('message', receive);
+    const item={frame,ready:false,self:devices.self,source:devices.instance,target:peer.id,
+      instance:peer.instance,resumeId:peer.resumeId};
+    item.expire=()=>{if(slots.get(peer.id)===item)drop(peer.id)};
+    item.timer=win.setTimeout(item.expire,45000);
+    if(!slots.size)win.addEventListener('message',receive);
+    slots.set(peer.id,item);
     frame.src = src;
-    try { doc.body.append(frame); } catch { clear(); }
+    try { doc.body.append(frame); } catch { drop(peer.id); }
   }
   function take(devices, pane, container) {
     check(devices);
-    if (!slot || pane.local || slot.instance !== pane.instance || slot.target !== pane.target) return null;
-    const item = slot;
-    slot = null;
-    item.stop();
+    const item=slots.get(pane.target);
+    if(!item || pane.local || item.instance!==pane.instance || item.resumeId!==pane.resumeId)return null;
+    release(item);
     const el = item.frame;
     try {
       container.moveBefore(el, null);
@@ -82,7 +102,10 @@ export function createNativeWarmup(win = globalThis.window) {
       return null;
     }
   }
-  return { prepare, take, check, clear };
+  function trim(budget){
+    while(slots.size>Math.max(0,budget))drop(slots.keys().next().value);
+  }
+  return { prepare, take, check, clear, drop, trim };
 }
 
 // Switching to local DSH unmounts the main slot. Keep only live native tabs
@@ -97,9 +120,17 @@ export function createRetainedViews(win=globalThis.window) {
     item.frame.remove();
   }
   function clear(){for(const key of saved.keys())drop(key)}
+  function dropTarget(target){
+    for(const [key,item] of saved)if(item.target===target)drop(key);
+  }
+  function trimClosed(budget){
+    const recent=[...saved.values()].filter(item=>item.closed);
+    while(recent.length>Math.max(0,budget))drop(recent.shift().key);
+    return recent.length;
+  }
   function matches(devices,route) {
     const peer=devices?.peers?.find(p=>p.id===route.target);
-    return allowed(peer) && peer.instance===route.instance && devices.self===route.self &&
+    return allowed(peer) && peer.instance===route.instance && peer.resumeId===route.resumeId && devices.self===route.self &&
       devices.instance===route.source && generation(route.source);
   }
   function check(devices,groups){
@@ -132,10 +163,16 @@ export function createRetainedViews(win=globalThis.window) {
         !pane?.native || pane.local || pane.retired || pane.blocked && pane.blocked!=='HIDDEN' ||
         !valid(frame,pane.sessionId))return false;
     const {key,target,instance,workspaceId,sessionId}=pane;
-    const route={target,instance,workspaceId,sessionId,self:devices?.self,source:devices?.instance};
+    const route={key,target,instance,workspaceId,sessionId,resumeId:pane.resumeId,self:devices?.self,source:devices?.instance};
     if(!matches(devices,route))return false;
     drop(key);
-    if(closed)for(const [id,item] of saved)if(item.closed)drop(id);
+    if(closed){
+      // One recently closed runtime per machine. Evict only closed pages,
+      // never another open tab parked while the local DSH panel is active.
+      for(const [id,item] of saved)if(item.closed && item.target===target)drop(id);
+      const limit=win.navigator?.deviceMemory<=4 ? 1 : 2;
+      trimClosed(limit-1);
+    }
     const invalidate=()=>drop(key);
     const message=e=>{
       if(e.source===frame.contentWindow && e.origin===win.location.origin &&
@@ -150,7 +187,7 @@ export function createRetainedViews(win=globalThis.window) {
     } catch {return false}
     win.addEventListener('message',message);
     frame.addEventListener('load',invalidate);
-    const timer=win.setTimeout(invalidate,closed?30000:90000);
+    const timer=win.setTimeout(invalidate,90000);
     saved.set(key,{...route,frame,nonce,workspaceSwitch,closed,newChat:!!pane.workspaceChoices,stop(){
       win.clearTimeout(timer);
       win.removeEventListener('message',message);
@@ -173,11 +210,11 @@ export function createRetainedViews(win=globalThis.window) {
   }
   // Only reached after the normal fresh roster and workspace authorization.
   function take(devices,pane,container){
-    const key=saved.has(pane.key)?pane.key:recent(pane);
+    const key=saved.has(pane.key) && !saved.get(pane.key).closed ? pane.key : recent(pane);
     const item=saved.get(key);
     if(!item)return null;
     const {frame,nonce,workspaceSwitch}=item;
-    if(doc.hidden || pane.local || pane.blocked || pane.retired || (!item.closed && !has(pane)) ||
+    if(doc.hidden || pane.local || pane.blocked || pane.retired || item.resumeId!==pane.resumeId || (!item.closed && !has(pane)) ||
        !matches(devices,item) || !valid(frame,item.sessionId)){drop(key);return null}
     saved.delete(key);
     item.stop();
@@ -189,5 +226,5 @@ export function createRetainedViews(win=globalThis.window) {
       return {frame,nonce,workspaceSwitch,sessionId:item.sessionId};
     } catch {frame.remove();return null}
   }
-  return {park,take,check,drop,clear,has,recent};
+  return {park,take,check,drop,dropTarget,trimClosed,clear,has,recent,closedCount:()=>[...saved.values()].filter(item=>item.closed).length};
 }

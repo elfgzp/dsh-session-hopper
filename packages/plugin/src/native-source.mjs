@@ -1,6 +1,7 @@
 // A named, authenticated DSH submount per live target generation. The relay
 // picks the other end before the first HTTP byte. Neither host's cookies
 // nor the browser's global relay selection are used to choose the target.
+import { randomBytes } from 'node:crypto';
 import { Agent, request } from 'node:http';
 import { Readable, Transform } from 'node:stream';
 import { createWebSocketStream } from 'ws';
@@ -141,14 +142,26 @@ function tunnelAgent(open,peer) {
   return {agent,dispose(){closed=true;agent.destroy();for(const ws of live)ws.terminate();}};
 }
 
-// DSH's module registry gives these two URL forms a content revision.
+// Browser validators identify a single in-memory representation. Never forward
+// these to DSH or accept a wildcard, a list, a weak tag or any other condition.
+const browserModule=req=>req.headers['sec-fetch-dest']==='script';
+function moduleHeaders(req,headers,item) {
+  if(!item || !browserModule(req))return;
+  headers['cache-control']='private, no-cache, must-revalidate';
+  headers.vary='Accept-Encoding, Sec-Fetch-Dest';
+  headers.etag=item.tag;
+}
+
+// DSH's module registry gives these URL forms a content revision.
 // Its HEAD handler checks the exact revision without building a bundle.
 function moduleGet(req,path) {
   const h=req.headers;
   if(req.method!=='GET' || path.length>3072 || h.range!==undefined ||
       h['transfer-encoding'] || (h['content-length'] && h['content-length']!=='0') ||
-      /no-store/i.test(h['cache-control']||'') || Object.keys(h).some(k=>k.startsWith('if-')))return false;
-  if(/^\/plugins\/(?:@[\w.-]+\/)?[\w.-]+\/client\.(?!node\.)[A-Za-z0-9][\w.-]*\.js\?rev=[a-f0-9]{12}$/.test(path))return true;
+      /no-store/i.test(h['cache-control']||'') ||
+      Object.keys(h).some(k=>k.startsWith('if-') && !(k==='if-none-match' && browserModule(req) &&
+        /^"dsh-[a-f0-9]{32}"$/.test(h[k]))))return false;
+  if(/^\/plugins\/(?:@[\w.-]+\/)?[\w.-]+\/client\.(?:(?!node\.)[A-Za-z0-9][\w.-]*\.)?js\?rev=[a-f0-9]{12}$/.test(path))return true;
   const combo=/^\/plugins\/\?\?([^?&]+)&rev=[a-f0-9]{12}$/.exec(path);
   return !!combo && combo[1].split(',').every(s=>/^(?:@[\w.-]+\/)?[\w.-]+\/client\.js$/.test(s));
 }
@@ -162,6 +175,7 @@ function immutableModule(h) {
 // One process-wide budget for these routes, including incomplete responses.
 // Reuse bytes, never permission. No body is served without a live target HEAD.
 function moduleStore() {
+  const ttl=5*60000;
   const items=new Map(), owners=new WeakMap();
   let serial=0,bytes=0;
   function drop(item) {
@@ -192,9 +206,10 @@ function moduleStore() {
     if(!id || peer.signal.aborted || items.has(id) || reply.statusCode!==200 || !immutableModule(headers) ||
        (encoding!==undefined && (encoding!=='gzip' || opts.headers['accept-encoding']!=='gzip')))return;
     if(items.size>=64)drop(items.values().next().value);
-    const item={key:id,agent:opts.agent,owner:owners.get(peer),chunks:[],size:0,encoding,type:headers['content-type']};
+    const item={key:id,agent:opts.agent,owner:owners.get(peer),chunks:[],size:0,encoding,type:headers['content-type'],
+      validator:headers.etag,tag:'"dsh-'+randomBytes(16).toString('hex')+'"',expires:Date.now()+ttl};
     items.set(id,item);
-    item.timer=setTimeout(()=>drop(item),60000);
+    item.timer=setTimeout(()=>drop(item),ttl);
     item.timer.unref?.();
     reply.on('data',chunk=>{
       if(items.get(id)!==item)return;
@@ -209,9 +224,11 @@ function moduleStore() {
       item.ready=true;
     });
     reply.once('close',()=>{if(!item.ready)drop(item)});
+    return item;
   }
   return {key,collect,clear,drop,find(id,opts){
     const item=items.get(id);
+    if(item && Date.now()>=item.expires)return drop(item);
     if(item?.ready && item.agent===opts.agent)return item;
   }};
 }
@@ -251,13 +268,16 @@ export function installNativeRoutes(web,{roster,open,owns,log}) {
   function respond(res,code) {
     if(begin(res,code,{'cache-control':'no-store'}))res.end();
   }
+  // Re-pairing either end retires the whole tunnel, including its validators.
+  const matches=(mounted,r,p)=>mounted && mounted.source===r.instance && mounted.id===p.id &&
+    mounted.self===r.self && mounted.sourceRegistration===r.registration && mounted.registration===p.registration;
   function prepare(req,peer,upgrade) {
     if (!authorized(req,peer))return;
     const active=roster();
     const route=nativeRoute(active,req.url);
     if (!route || !['GET','POST','HEAD','PUT','DELETE','PATCH','OPTIONS'].includes(req.method))return;
     const mounted=routes.get(route.peer.instance);
-    if (!mounted || mounted.source!==active.instance || mounted.id!==route.peer.id ||
+    if (!matches(mounted,active,route.peer) ||
         (upgrade && route.path.split('?')[0]!==mux))return;
     return {host:'127.0.0.1',port:80,agent:mounted.agent,path:route.path==='/'?'/index.html':route.path,method:req.method,
       source:active.instance,target:route.peer.instance,targetVersion:route.peer.version,
@@ -279,7 +299,7 @@ export function installNativeRoutes(web,{roster,open,owns,log}) {
       if(!nativeResponseOpen(res))return;
       const fresh=prepare(req,peer,false);
       if(!fresh || fresh.agent!==opts.agent)return respond(res,403);
-      forward(req,res,peer,fresh,id);
+      forward(req,res,peer,fresh,scripts.key(peer,fresh));
     }
     const probe=request({...opts,method:'HEAD'},reply=>{
       // A discarded HEAD body cannot terminate a GET that now owns res.
@@ -292,8 +312,17 @@ export function installNativeRoutes(web,{roster,open,owns,log}) {
       if(!fresh || fresh.agent!==opts.agent)return respond(res,403);
       if(status===200 && fresh.targetVersion===opts.targetVersion &&
           immutableModule(reply.headers) && hit.type===reply.headers['content-type'] &&
+          hit.validator===reply.headers.etag &&
+          (reply.headers['content-encoding']===undefined || reply.headers['content-encoding']===hit.encoding) &&
           scripts.find(id,fresh)===hit){
         const headers=responseHeaders(reply.headers);
+        moduleHeaders(req,headers,hit);
+        if(headers.etag && req.headers['if-none-match']===headers.etag){
+          delete headers['content-length'];
+          delete headers['content-encoding'];
+          if(begin(res,304,headers))res.end();
+          return;
+        }
         headers['content-length']=String(hit.size);
         delete headers['content-encoding'];
         if(hit.encoding)headers['content-encoding']=hit.encoding;
@@ -347,6 +376,14 @@ export function installNativeRoutes(web,{roster,open,owns,log}) {
       const headers=responseHeaders(reply.headers);
       const prelude=stage==='page' && legacyDesktopPage(opts.targetVersion,opts.method,status,headers,true);
       reply.on('error',()=>{if(forwarding && !res.writableEnded)res.destroy()});
+      if(id){
+        const fresh=prepare(req,peer,false);
+        if(!fresh || fresh.agent!==opts.agent || fresh.targetVersion!==opts.targetVersion){
+          reply.destroy();
+          return respond(res,403);
+        }
+        moduleHeaders(req,headers,scripts.collect(id,peer,opts,reply));
+      }
       if(!begin(res,status,headers)){
         if(prelude)prelude.destroy();
         reply.destroy();
@@ -354,7 +391,6 @@ export function installNativeRoutes(web,{roster,open,owns,log}) {
       }
       forwarding=true;
       res.once('close',()=>reply.destroy());
-      if(id && prepare(req,peer,false)?.agent===opts.agent)scripts.collect(id,peer,opts,reply);
       if(prelude) {
         prelude.on('error',()=>res.destroy());
         reply.pipe(prelude).pipe(res);
@@ -397,14 +433,15 @@ export function installNativeRoutes(web,{roster,open,owns,log}) {
   function recheck(){
     const r=roster();
     for(const [key,item] of routes) {
-      if(item.source===r?.instance && r.peers.some(p=>eligible(p) && p.id===item.id && p.instance===key))continue;
+      if(r?.peers.some(p=>eligible(p) && p.instance===key && matches(item,r,p)))continue;
       scripts.clear(item.agent);
       routes.delete(key);item.unregister();item.dispose();
     }
     for(const p of r?.peers||[]){
       if(!eligible(p) || routes.has(p.instance))continue;
       const unregister=web.registerUpgrade({path:root+'/'+p.instance+mux,auth:'required',handler:upgrade});
-      routes.set(p.instance,{...tunnelAgent(open,p),id:p.id,source:r.instance,unregister});
+      routes.set(p.instance,{...tunnelAgent(open,p),id:p.id,source:r.instance,unregister,
+        self:r.self,sourceRegistration:r.registration,registration:p.registration});
     }
   }
   return {recheck,close(){
