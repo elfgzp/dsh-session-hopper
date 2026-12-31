@@ -171,7 +171,7 @@ export function trackTabs(desk,scope,self,storage){
     pins=pins.filter(p=>ids.has(p.target));
     if(position?.entries.some(p=>!ids.has(p.target)))position=loadPosition(scope,storage);
   }
-  function restore(snap,cancelled,open,openLocal){
+  function restore(snap,cancelled,open,openLocal,localStatus){
     if(!scope || snap.discovering || snap.error || snap.devices?.self!==self || !snap.devices.instance)return;
     const s=desk.get();
     // Only the visible selection can proceed during a partial refresh.
@@ -194,6 +194,21 @@ export function trackTabs(desk,scope,self,storage){
       savePins(scope,pins,storage);
       if(position?.entries.some(p=>replaced.has(p.target))){
         storePosition(null);
+      }
+    }
+    if(first && !cancelled && !position && !s.inView && !s.panes.length){
+      const local=saved.find(p=>p.target===self && p.selected);
+      if(local){
+        const here=snap.groups.find(g=>g.peer.local && g.peer.id===self && g.peer.instance===snap.devices.instance);
+        const status=localStatus ? localStatus(local) :
+          here?.error || !here ? 'wait' : snap.rows.some(r=>r.peer.local && r.peer.id===self &&
+            r.peer.instance===snap.devices.instance && !r.archived && r.workspaceId===local.workspaceId &&
+            r.id===local.sessionId) ? 'open' : 'skip';
+        // An empty or failed page is not proof that a saved local chat is
+        // gone. Keep the one-shot choice until the native catalog arrives.
+        if(status==='wait')return 'wait';
+        first=false;
+        if(status==='open' && here)openLocal(local.sessionId);
       }
     }
     if(first){
@@ -220,9 +235,6 @@ export function trackTabs(desk,scope,self,storage){
           open(resume);
           return;
         }
-        const local=saved.find(p=>p.target===self && p.selected);
-        if(!position && local && snap.rows.some(r=>r.peer.local && r.peer.id===self &&
-            !r.archived && r.workspaceId===local.workspaceId && r.id===local.sessionId))openLocal(local.sessionId);
       }
     }
     if(snap.loading || (!saved.length && !pins.length))return;

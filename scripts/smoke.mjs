@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const plugin = (...names) => names.map(name => 'packages/plugin/test/' + name + '.test.mjs');
 const groups = {
   devices: plugin('cross-device'),
-  tabs: plugin('session-desk', 'session-bookmarks', 'workspace-list', 'native-selection', 'startup-preload'),
+  tabs: plugin('session-desk', 'session-bookmarks', 'workspace-list', 'native-selection', 'startup-preload', 'local-recovery', 'native-pane'),
   native: [
     ...plugin('native-child', 'native-source', 'native-target', 'native-warm', 'native-pane', 'native-single-reply'),
     'packages/server/test/native.test.mjs',

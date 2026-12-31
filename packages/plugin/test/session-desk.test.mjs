@@ -988,6 +988,39 @@ test('a local selection keeps other tabs across browser restart without opening 
   assert.deepEqual(c.names(),['a']);
 });
 
+test('opening a local tab after closing all clears the empty workspace flag',()=>{
+  const {desk,devices}=fixture();
+  const here=()=>desk.rememberLocal(devices,{sessionId:'same',workspaceId:'work',title:'Here'});
+  here();desk.close(desk.get().focused,'all');
+  assert.equal(desk.get().empty,true);
+  here();
+  assert.equal(desk.get().empty,false);
+});
+
+test('an unavailable first local list does not consume the saved selection',async()=>{
+  const {browser,scope,storage}=browserTabs();
+  const a=browser();await a.restore();await a.remote(2);a.home();
+  const b=browser();
+  b.groups[0].error='UNAVAILABLE';
+  b.snap.rows=b.rows.slice(1);
+  assert.equal(await b.restore(),undefined);
+  assert.equal(loadTabs(scope,storage).find(p=>p.selected)?.target,'a');
+  b.groups[0].error=null;b.snap.rows=b.rows;
+  assert.equal(await b.restore(),'same');
+  assert.deepEqual(b.names(),['c','a']);
+  assert.equal(b.calls.length,0);
+});
+
+test('pending native catalog holds focus and user navigation cancels recovery',async()=>{
+  const {browser}=browserTabs();
+  const a=browser();await a.restore();await a.remote(2);a.home();
+  const b=browser();
+  assert.equal(b.history.restore(b.snap,false,assert.fail,assert.fail,()=>'wait'),'wait');
+  assert.equal(await b.restore(true),undefined);
+  assert.equal(await b.restore(false),undefined);
+  assert.equal(b.calls.length,0);
+});
+
 test('re-pairing, explicit navigation and deleted registrations cannot reopen stale tabs',async()=>{
   const {browser,scope,storage}=browserTabs();
   const a=browser();await a.restore();await a.remote(1);await a.remote(2);
@@ -1424,4 +1457,86 @@ test('DSH settings reject stale, legacy, restricted and unpaired targets',async(
     await desk.open('',{entry});
     assert.equal(desk.get().panes.length,0);
   }
+});
+
+async function splitWithLocal() {
+  const f=fixture();
+  const {desk,devices,row}=f;
+  const remote=Object.assign(devices.peers[1],{native:true,mutual:true,resumeId:'stable-pair'});
+  await desk.open('',{entry:{...row,peer:remote}});
+  await desk.open('',{entry:{...row,peer:devices.peers[0],split:true}});
+  const local=desk.get().panes.find(p=>p.local);
+  f.calls.length=0;
+  return {...f,local,remote};
+}
+
+test('a local split reopens its own session across a transport failure or source restart',async()=>{
+  for(const restart of [false,true]){
+    const {desk,devices,calls,local}=await splitWithLocal();
+    const visible=desk.get().visible;
+    if(restart)devices.instance=devices.peers[0].instance='a2';
+    else assert.equal(desk.nativeInterrupted(local,'PAGE_FAILED'),true);
+    await desk.sync();
+    await desk.reconnect(local.key);
+    const next=desk.get().panes.find(p=>p.key===local.key);
+    assert.equal(next.blocked,null);
+    assert.equal(next.instance,devices.instance);
+    assert.equal(next.generation,1);
+    assert.equal(next.sessionId,local.sessionId);
+    assert.deepEqual(desk.get().visible,visible);
+    assert.equal(desk.get().focused,local.key);
+    assert.deepEqual(calls,[{op:'devices'},{op:'catalog',target:'a',instance:devices.instance}]);
+    assert.equal(desk.nativeInterrupted(local,'OFFLINE'),false);
+  }
+});
+
+test('reconnecting the local split cannot authorize a replaced peer with the same session ID',async()=>{
+  const {desk,devices,remote,calls,local}=await splitWithLocal();
+  devices.instance=devices.peers[0].instance='a2';
+  remote.resumeId='changed';
+  await desk.sync();await desk.reconnect();
+  assert.equal(desk.get().panes.find(p=>p.key===local.key).blocked,null);
+  assert.equal(desk.get().panes.find(p=>!p.local).blocked,'DENIED');
+  assert.deepEqual(calls,[{op:'devices'},{op:'catalog',target:'a',instance:'a2'}]);
+});
+
+test('local split rechecks its owner, generation and workspace and ignores late catalog replies',async()=>{
+  for(const change of ['owner','generation','workspace','close','denied']){
+    const {desk,devices,rpc,calls,local}=await splitWithLocal();
+    devices.instance=devices.peers[0].instance='a2';
+    if(change==='owner')devices.peers[0].local=false;
+    if(change==='generation')devices.peers[0].instance='wrong';
+    if(change==='workspace')rpc.catalog=()=>({workspaces:[{id:'other'}]});
+    if(change==='denied')rpc.catalog=()=>{throw error('DENIED')};
+    const wait=hold();
+    if(change==='close')rpc.catalog=()=>wait.promise;
+    await desk.sync();
+    const pending=desk.reconnect(local.key);
+    if(change==='close'){
+      assert.equal(calls.at(-1).op,'catalog');
+      desk.close(local.key);
+      wait.resume({workspaces:devices.workspaces});
+    }
+    await pending;
+    const item=desk.get().panes.find(p=>p.key===local.key);
+    if(change==='close')assert.equal(item,undefined);
+    else assert.equal(item.blocked,'DENIED');
+    assert.deepEqual(calls.map(c=>c.op),['owner','generation'].includes(change)?['devices']:['devices','catalog']);
+  }
+});
+
+test('local selection after restart updates the existing pinned tab without duplicating it',async()=>{
+  const {desk,devices,local}=await splitWithLocal();
+  desk.togglePin(local.key);
+  desk.hide();
+  devices.instance=devices.peers[0].instance='a2';
+  const here={workspaceId:local.workspaceId,sessionId:local.sessionId,title:local.title};
+  desk.rememberLocal(devices,here);
+  desk.rememberLocal(devices,here);
+  const state=desk.get();
+  assert.equal(state.panes.length,2);
+  assert.equal(state.focused,local.key);
+  assert.deepEqual(state.pinnedKeys,[local.key]);
+  assert.equal(state.panes.find(p=>p.local).instance,'a2');
+  assert.equal(state.panes.find(p=>!p.local).target,'b');
 });

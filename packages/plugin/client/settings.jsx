@@ -10,6 +10,7 @@ import { WorkspaceList, createWorkspaceNavigation, nativeListOnly } from './work
 import { createMachineIndex } from './machine-index.js';
 import {installNativeChild} from './native-child.js';
 import {startPreload} from './startup-preload.js';
+import {watchLocalRecovery,confirmLocalTab} from './local-recovery.js';
 import { createSessionDesk, SessionDesk } from './session-desk.jsx';
 
 const name = 'dsh-session-hopper';
@@ -345,6 +346,7 @@ function composerHasDraft() {
   if (typeof document === 'undefined') return false;
   const el = document.querySelector('[data-composer-input]');
   if (!el) return false;
+  if(el.querySelector?.('[data-composer-chip],[data-composer-quote]'))return true;
   const text = (el.textContent ?? '').replace(/[\u200B\uFEFF]/g, '').trim();
   return text.length > 0;
 }
@@ -951,6 +953,8 @@ export function apply(ctx) {
     let frame,requested=false;
     const commit=()=>{
       frame=undefined;
+      if(recovery.sync())return;
+      navigation.retryLocal?.();
       const state=desk.get();
       if(panels.getSnapshot().activePanelId!==null || state.inView){requested=false;return}
       const devices=index.get().devices ?? state.devices;
@@ -964,9 +968,27 @@ export function apply(ctx) {
       desk.rememberLocal(devices,{sessionId,workspaceId:ws.workspaceId,title:row.title});
     };
     const check=()=>{if(frame===undefined)frame=requestAnimationFrame(commit)};
+    const recovery=watchLocalRecovery({
+      generation:scope.connection?.generation,check,open:openLocal,
+      confirm:tab=>confirmLocalTab(call,tab),
+      refresh:typeof scope.sessions.refresh==='function'?()=>scope.sessions.refresh():null,
+      read:()=>({
+        state:desk.get(),self:(index.get().devices ?? desk.get().devices)?.self,
+        panel:panels.getSnapshot().activePanelId!==null,current:current.getSnapshot().key,
+        list:sessions.getSnapshot(),catalog:workspaces.getSnapshot(),interaction:navigation.interaction,
+        hidden:globalThis.document?.hidden,get draft(){return composerHasDraft()}
+      })
+    });
+    navigation.localStatus=recovery.status;
     localChanged=()=>{requested=true;check()};
-    const stops=[current,panels,sessions,workspaces,index].map(store=>store.subscribe(check));
-    return ()=>{localChanged=()=>{};cancelAnimationFrame(frame);for(const stop of stops)stop()};
+    const stops=[current,panels,sessions,workspaces,index,desk].map(store=>store.subscribe(check));
+    globalThis.document?.addEventListener('visibilitychange',check);
+    check();
+    return ()=>{
+      navigation.localStatus=undefined;localChanged=()=>{};
+      globalThis.document?.removeEventListener('visibilitychange',check);
+      recovery.stop();cancelAnimationFrame(frame);for(const stop of stops)stop();
+    };
   },'dsh-relay: native local tab selection'));
   ctx.effect(()=>{
     const clear=()=>{desk.retained.clear();desk.warmup.clear()};

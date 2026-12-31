@@ -14,7 +14,7 @@ const {outputFiles}=await build({
 });
 const load=new Function('module','require','window','document','location','globalThis',outputFiles[0].text);
 function fixture({legacy=true,observers=true}={}){
-  const events=new Map(),timers=new Set(),observersLive=new Set(),requests=[],opens=[];
+  const events=new Map(),timers=new Set(),observersLive=new Set(),requests=[],opens=[],retries=[];
   const origin='https://example.org';
   const peer={id:'peer',instance:'b'.repeat(32),native:true,online:true,capable:true,mutual:true,resumeId:'pair'};
   const devices={self:'here',instance:'a'.repeat(32),peers:[peer]};
@@ -42,9 +42,9 @@ function fixture({legacy=true,observers=true}={}){
   const win={document:doc,location:{origin},matchMedia:()=>({matches:true}),
     ...(observers?{MutationObserver:Observer,ResizeObserver:Observer}:{}),
     addEventListener:(name,fn)=>eventsOf(name).add(fn),removeEventListener:(name,fn)=>eventsOf(name).delete(fn),
-    setTimeout(fn){timers.add(fn);return fn},clearTimeout(fn){timers.delete(fn)}};
+    setTimeout(fn,ms){fn.ms=ms;timers.add(fn);return fn},clearTimeout(fn){timers.delete(fn)}};
   const effects=[],module={exports:{}};
-  const react={useState:v=>[v,()=>{}],useEffect(){},useRef:current=>({current}),
+  const react={useState:v=>[v,next=>{if(v===0)retries.push(next(v))}],useEffect(){},useRef:current=>({current}),
     useLayoutEffect:fn=>effects.push(fn),createElement(tag,props){if(props?.ref)props.ref.current=mount}};
   load(module,()=>react,win,doc,win.location,{window:win,crypto:globalThis.crypto});
   const {createSessionDesk,NativePane}=module.exports;
@@ -62,10 +62,10 @@ function fixture({legacy=true,observers=true}={}){
       for(const clean of cleanups)clean();
     };
   };
+  const emit=data=>{
+    for(const fn of eventsOf('message'))fn({source:requests.at(-1).contentWindow,origin,data});
+  };
   const opened=()=>{
-    const emit=data=>{
-      for(const fn of eventsOf('message'))fn({source:requests.at(-1).contentWindow,origin,data});
-    };
     emit({type:'relay-native-ready',target:tab.target,instance:tab.instance});
     emit({...opens.at(-1),type:'relay-native-opened'});
   };
@@ -77,7 +77,10 @@ function fixture({legacy=true,observers=true}={}){
     for(const set of events.values())assert.equal(set.size,0);
     assert.ok(requests.every(frame=>!frame.isConnected));
   };
-  return {show,opened,hidden,stop,requests,opens,body,mount,desk,tab,devices,peer};
+  const tick=()=>{
+    for(const fn of [...timers])if(fn.ms<=2500 && timers.delete(fn))fn();
+  };
+  return {show,opened,hidden,stop,requests,opens,body,mount,desk,tab,devices,peer,retries,tick,emit};
 }
 
 test('legacy touch panes retain cold and warmed documents, follow visibility and never replay open',()=>{
@@ -115,6 +118,62 @@ test('ordinary mounts still work without observers or with native iframe moves',
     assert.equal(f.requests[0].parentElement,f.mount);
     f.opened();leave(false);
     assert.equal(f.requests[0].isConnected,!legacy);
+    f.stop();
+  }
+});
+
+function standby({loading=false,status=200,legacy=true}={}){
+  const f=fixture({legacy});
+  f.devices.nativeStandby=true;
+  f.desk.warmup.prepare(f.devices,f.peer,2,true);
+  const frame=f.requests[0], child=frame.contentWindow, doc=frame.contentDocument;
+  const resources=[];
+  let loaded;
+  frame.addEventListener=(key,fn)=>{if(key==='load')loaded=fn};
+  child.location={href:loading?'about:blank':frame.src};
+  child[Symbol.for('dsh.hopper.standby')]=true;
+  child.performance={getEntriesByType:key=>key==='navigation'?[{responseStatus:status}]:resources};
+  doc.readyState='complete';
+  doc.querySelector=()=>null;
+  const leave=f.show();
+  function load(){
+    child.location.href=frame.src;
+    doc.readyState='complete';
+    loaded();
+  }
+  return {...f,child,doc,resources,leave,load};
+}
+test('a finished but empty standby retries once before routing, including load after take',()=>{
+  for(const legacy of [true,false])for(const loading of [true,false]){
+    const f=standby({loading,legacy});
+    if(loading){
+      f.tick();
+      f.child.location.href=f.requests[0].src;
+      f.doc.readyState='interactive';
+      f.tick();
+      f.load();
+    }
+    assert.deepEqual(f.retries,[]);
+    f.tick();f.tick();
+    assert.deepEqual(f.retries,[1]);
+    f.opened();
+    assert.deepEqual(f.opens,[]);
+    f.leave(false);f.stop();
+  }
+});
+test('standby recovery ignores progress, native responses, refusals and unmounted frames',()=>{
+  for(const signal of ['progress','installed','composer','ready','error','401','403','removed']){
+    const f=standby({status:Number(signal)||200});
+    if(signal==='progress')f.resources.push({initiatorType:'script'});
+    if(signal==='installed')f.doc.documentElement.inert=true;
+    if(signal==='composer')f.doc.querySelector=()=>({});
+    if(signal==='ready')f.emit({type:'relay-native-ready',target:f.peer.id,instance:f.peer.instance});
+    if(signal==='error')f.emit({type:'relay-native-error',code:'DENIED'});
+    if(signal==='removed')f.leave(false);
+    f.tick();
+    assert.deepEqual(f.retries,[],signal);
+    assert.equal(f.opens.length,signal==='ready'?1:0,signal);
+    if(signal!=='removed')f.leave(false);
     f.stop();
   }
 });

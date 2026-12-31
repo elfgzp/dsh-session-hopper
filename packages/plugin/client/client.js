@@ -1165,7 +1165,17 @@ function createMachineIndex(call) {
       const depth = Math.min(MAX_ROWS, item.rows.length);
       do {
         if (next) seen.add(next);
-        const result = await call({ ...route2, ...request, page: true, ...next ? { after: next } : {} });
+        const query = { ...route2, ...request, page: true, ...next ? { after: next } : {} };
+        let result;
+        try {
+          result = await call(query);
+        } catch (e) {
+          if (!local || append || next || !current() || !["UNAVAILABLE", "HOST_UNAVAILABLE", "HOST_TIMEOUT", "TIMEOUT"].includes(failure(e))) throw e;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          if (!current()) return;
+          if (globalThis.document?.hidden) throw e;
+          result = await call(query);
+        }
         if (!current()) return;
         const page = Array.isArray(result) ? { items: result } : result;
         for (const entry of page.items) {
@@ -3398,7 +3408,9 @@ var transient = (code) => [
   "PAGE_TIMEOUT",
   "PAGE_FAILED"
 ].includes(code);
-var resumable = (p) => p.native && !p.local && !p.deviceSettings && !p.retired && p.resumeId && p.sessionId && p.workspaceId && !p.pending && !p.draft;
+var resumable = (p) => p.native && !p.deviceSettings && !p.retired && p.sessionId && p.workspaceId && !p.pending && !p.draft && (p.local ? !p.workspaceChoices && !p.resumeId : !!p.resumeId);
+var owner = (d, devices) => d.local === true && d.id === devices.self && d.instance === devices.instance;
+var sameRegistration = (p, d, devices) => p.local ? owner(d, devices) : !d.local && d.native && d.mutual === true && d.resumeId === p.resumeId;
 var reconnecting = (p) => resumable(p) && transient(p.blocked);
 var pauseReason = (p, reason) => p.blocked && p.blocked !== "HIDDEN" && !transient(p.blocked) ? p.blocked : reason;
 var address = ({ target, instance, workspaceId }) => ({ target, instance, workspaceId });
@@ -3438,6 +3450,7 @@ function createSessionDesk(call, navigate) {
   function unavailable(route2) {
     const d = peer(route2.target);
     if (!d?.online || !d.instance) return "OFFLINE";
+    if (route2.local && !owner(d, state.devices)) return "DENIED";
     if (route2.resumeId && (route2.resumeId !== d.resumeId || !d.mutual || d.local)) return "DENIED";
     if (d.instance !== route2.instance) return "OFFLINE";
     if (route2.deviceSettings && (d.local || !d.native || d.mutual !== true)) return "DENIED";
@@ -3695,10 +3708,10 @@ function createSessionDesk(call, navigate) {
       if (!p || !reconnecting(p) || checking.has(key) || (manualKey ? key !== manualKey : p.retryAt > Date.now())) return;
       const d = peer(p.target);
       if (!d?.online || !d.instance || !d.capable) return;
-      if (d.local || !d.native || d.mutual !== true || d.resumeId !== p.resumeId) return patch(key, { blocked: "DENIED" });
+      if (!sameRegistration(p, d, state.devices)) return patch(key, { blocked: "DENIED" });
       const current = () => {
         const tab = pane(key), live = peer(p.target);
-        return active && clock === ticket && !state.preferences && !state.problem && source === state.devices?.instance && state.visible.includes(key) && tab && reconnecting(tab) && tab.generation === p.generation && sameWorkspace(tab, p) && tab.sessionId === p.sessionId && tab.resumeId === p.resumeId && live?.instance === d.instance && live.resumeId === p.resumeId && live.mutual === true && live.native && live.capable && live.online && !live.local;
+        return active && clock === ticket && !state.preferences && !state.problem && source === state.devices?.instance && state.visible.includes(key) && tab && reconnecting(tab) && tab.generation === p.generation && sameWorkspace(tab, p) && tab.sessionId === p.sessionId && tab.resumeId === p.resumeId && live?.instance === d.instance && live.capable && live.online && sameRegistration(p, live, state.devices);
       };
       checking.add(key);
       try {
@@ -3817,11 +3830,12 @@ function createSessionDesk(call, navigate) {
     return focus(key, split2);
   }
   function rememberLocal(devices, { sessionId, workspaceId, title }) {
-    const here = devices?.peers.find((d) => d.local && d.id === devices.self);
-    if (active || !here || !sessionId || !workspaceId) return;
+    const here = devices?.peers.find((d) => owner(d, devices));
+    if (active || !here?.instance || !sessionId || !workspaceId) return;
     const route2 = { target: here.id, instance: here.instance, workspaceId };
-    const prior = state.panes.find((p) => p.local && !p.retired && sameDevice(p, route2) && p.sessionId === sessionId);
-    if (prior && state.focused === prior.key && title === prior.title && workspaceId === prior.workspaceId && !state.visible.length) return;
+    const prior = state.panes.find((p) => p.local && !p.retired && p.target === here.id && p.sessionId === sessionId && (p.instance === here.instance || p.workspaceId === workspaceId));
+    if (prior?.workspaceId === workspaceId && title === void 0) title = prior.title;
+    if (prior && prior.instance === here.instance && state.focused === prior.key && title === prior.title && workspaceId === prior.workspaceId && !state.visible.length) return;
     const tab = {
       ...route2,
       key: prior?.key ?? String(++sequence),
@@ -3835,7 +3849,7 @@ function createSessionDesk(call, navigate) {
       blocked: "HIDDEN"
     };
     const panes = prior ? state.panes.map((p) => p === prior ? tab : p) : [...state.panes, tab];
-    update({ devices: state.devices ?? devices, panes, visible: [], focused: tab.key });
+    update({ devices: state.devices ?? devices, panes, visible: [], focused: tab.key, empty: false });
   }
   function activate(key) {
     const tab = pane(key);
@@ -4757,9 +4771,11 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       if (!pendingSwitch.current && desk.nativeInterrupted(p, reason)) return;
       setState(reason);
     };
+    let standbyTimer;
     const send = () => {
       if (sent || failed || !el.contentWindow) return;
       sent = true;
+      window.clearTimeout(standbyTimer);
       window.clearTimeout(timeout);
       timeout = window.setTimeout(() => fail("TIMEOUT"), 45e3);
       if (p.deviceSettings) {
@@ -4776,13 +4792,15 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
         workspaceSwitch: !!p.workspaceChoices
       }, origin);
     };
+    const restartUnused = () => {
+      failed = true;
+      retry((v) => v + 1);
+    };
     let timeout = window.setTimeout(() => {
       if (failed || done) return;
       if (sent) return fail("OPEN_TIMEOUT");
-      if (spare?.bootMs < 45e3 && !attempt) {
-        failed = true;
-        retry((v) => v + 1);
-      } else fail("TIMEOUT");
+      if (spare?.bootMs < 45e3 && !attempt) return restartUnused();
+      fail("TIMEOUT");
     }, spare?.bootMs ?? 45e3);
     const matches = (data) => data?.target === p.target && data.instance === p.instance;
     const watchPicker = (data) => {
@@ -4842,12 +4860,30 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       }
     };
     const focus = () => desk.markFocused(p.key);
+    const blankStandby = () => {
+      const child = el.contentWindow, doc = el.contentDocument;
+      if (!el.isConnected || !doc || doc.readyState !== "complete" || child.location.href !== el.src || !child[Symbol.for("dsh.hopper.standby")] || doc.documentElement?.inert || doc.querySelector("#root > *,[data-composer-card]")) return;
+      return child.performance?.getEntriesByType?.("resource")?.length;
+    };
     const loaded = () => {
       try {
         const status = el.contentWindow.performance?.getEntriesByType?.("navigation")?.[0]?.responseStatus;
         if (status === 401 || status === 403) return fail("PAGE_DENIED");
         if (status >= 400) return fail();
         el.contentWindow.addEventListener("focus", focus);
+        if (!spare || spare.ready || sent || failed || attempt) return;
+        const progress = blankStandby();
+        if (progress === void 0) return;
+        const doc = el.contentDocument;
+        window.clearTimeout(standbyTimer);
+        standbyTimer = window.setTimeout(() => {
+          if (sent || failed || done) return;
+          try {
+            if (el.contentDocument === doc && blankStandby() === progress) restartUnused();
+          } catch {
+            fail();
+          }
+        }, 1500);
       } catch {
         fail();
       }
@@ -4883,6 +4919,7 @@ function NativePane({ p, title, desk, text, error, focused, color, hidden }) {
       finish();
       fixed?.stop();
       stopPicker?.();
+      window.clearTimeout(standbyTimer);
       window.clearTimeout(timeout);
       window.removeEventListener("message", receive);
       el.removeEventListener("load", loaded);
@@ -5284,7 +5321,7 @@ function trackTabs(desk, scope, self, storage) {
     pins = pins.filter((p) => ids.has(p.target));
     if (position?.entries.some((p) => !ids.has(p.target))) position = loadPosition(scope, storage);
   }
-  function restore(snap, cancelled, open, openLocal) {
+  function restore(snap, cancelled, open, openLocal, localStatus2) {
     if (!scope || snap.discovering || snap.error || snap.devices?.self !== self || !snap.devices.instance) return;
     const s = desk.get();
     if (snap.loading && (!first || cancelled || !position || s.inView || s.panes.length || !snap.groups.some((g) => g.loading) || position.entries.some((p) => !snap.groups.some((g) => g.peer.id === p.target && !g.loading)))) return;
@@ -5301,6 +5338,16 @@ function trackTabs(desk, scope, self, storage) {
       savePins(scope, pins, storage);
       if (position?.entries.some((p) => replaced.has(p.target))) {
         storePosition(null);
+      }
+    }
+    if (first && !cancelled && !position && !s.inView && !s.panes.length) {
+      const local = saved.find((p) => p.target === self && p.selected);
+      if (local) {
+        const here = snap.groups.find((g) => g.peer.local && g.peer.id === self && g.peer.instance === snap.devices.instance);
+        const status = localStatus2 ? localStatus2(local) : here?.error || !here ? "wait" : snap.rows.some((r) => r.peer.local && r.peer.id === self && r.peer.instance === snap.devices.instance && !r.archived && r.workspaceId === local.workspaceId && r.id === local.sessionId) ? "open" : "skip";
+        if (status === "wait") return "wait";
+        first = false;
+        if (status === "open" && here) openLocal(local.sessionId);
       }
     }
     if (first) {
@@ -5322,8 +5369,6 @@ function trackTabs(desk, scope, self, storage) {
           open(resume);
           return;
         }
-        const local = saved.find((p) => p.target === self && p.selected);
-        if (!position && local && snap.rows.some((r) => r.peer.local && r.peer.id === self && !r.archived && r.workspaceId === local.workspaceId && r.id === local.sessionId)) openLocal(local.sessionId);
       }
     }
     if (snap.loading || !saved.length && !pins.length) return;
@@ -5708,19 +5753,28 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
   }, [scope, self, registry, navigation, desk]);
   React12.useEffect(() => {
     const history = navigation.history;
-    if (!history || !active || document.hidden) return;
-    history.restore(
-      snap,
-      navigation.cancelled,
-      (resume) => {
-        navigation.cancelled = true;
-        onOpen("", false, null, resume);
-      },
-      (id) => {
-        navigation.cancelled = true;
-        onLocal(id);
-      }
-    );
+    if (!history || !active) return;
+    const restore = () => {
+      if (document.hidden || index.get() !== snap || navigation.history !== history) return;
+      const result = history.restore(
+        snap,
+        navigation.cancelled,
+        (resume) => {
+          navigation.cancelled = true;
+          onOpen("", false, null, resume);
+        },
+        (id) => {
+          navigation.cancelled = true;
+          onLocal(id);
+        },
+        navigation.localStatus
+      );
+      navigation.retryLocal = result === "wait" ? restore : void 0;
+    };
+    restore();
+    return () => {
+      if (navigation.retryLocal === restore) navigation.retryLocal = void 0;
+    };
   }, [active, scope, snap, navigation, desk, state.inView, state.panes.length, state.error, state.restoring, onOpen, onLocal]);
   React12.useEffect(() => {
     if (!active || !desk.warmup) return;
@@ -6355,6 +6409,134 @@ function startPreload({ win = globalThis.window, desk, index, call, disabled = (
   } };
 }
 
+// client/local-recovery.js
+var delays = [350, 800, 2e3];
+function localStatus(view, tab) {
+  const { list, catalog, self, current, panel, state } = view;
+  if (panel || state.inView || state.empty || tab.target !== self) return "skip";
+  if (view.hidden || list.phase !== "ready" || catalog.phase !== "ready") return "wait";
+  if (!list.ids.includes(tab.sessionId) || list.byId[tab.sessionId]?.blank !== false || catalog.archivedSessionIds.includes(tab.sessionId) || !catalog.items.some((w) => w.workspaceId === tab.workspaceId && w.sessionIds.includes(tab.sessionId))) return "skip";
+  if (current !== tab.sessionId && (current && !list.byId[current]?.blank || view.draft)) return "skip";
+  return "open";
+}
+async function confirmLocalTab(call, tab) {
+  const { self, instance, peers } = await call({ op: "devices" });
+  if (!instance || self !== tab.target || !peers.some((p) => p.id === self && p.instance === instance && p.local && p.online && p.capable)) return false;
+  let after;
+  const seen = /* @__PURE__ */ new Set();
+  do {
+    const page = await call({ op: "localList", target: self, instance, page: true, ...after ? { after } : {} });
+    const rows = Array.isArray(page) ? page : page.items;
+    if (rows.some((r) => r.id === tab.sessionId && r.workspaceId === tab.workspaceId && !r.archived)) return true;
+    after = page.next;
+    if (!after || seen.has(after)) break;
+    seen.add(after);
+  } while (seen.size < 8);
+  return false;
+}
+function watchLocalRecovery({ generation: generation2, read, refresh, confirm, open, check, schedule = setTimeout, cancel = clearTimeout }) {
+  let timer, attempt = 0, epoch = 0, stopped = false, busy = false, selected, pending;
+  const connected = () => !generation2 || generation2.getSnapshot() !== void 0;
+  const clear = () => {
+    if (timer !== void 0) cancel(timer);
+    timer = void 0;
+  };
+  function retry(view) {
+    if (view.list.phase !== "pending" || view.hidden || !connected()) {
+      clear();
+      return;
+    }
+    if (stopped || busy || timer !== void 0 || !refresh || attempt >= delays.length) return;
+    const ticket = epoch;
+    timer = schedule(async () => {
+      timer = void 0;
+      if (stopped || ticket !== epoch || !connected()) return;
+      const latest2 = read();
+      if (latest2.hidden || latest2.list.phase !== "pending") return;
+      attempt++;
+      busy = true;
+      try {
+        await refresh();
+      } catch {
+      }
+      if (stopped || ticket !== epoch) return;
+      busy = false;
+      retry(read());
+      check();
+    }, delays[attempt]);
+  }
+  const off = generation2?.subscribe(() => {
+    clear();
+    epoch++;
+    attempt = 0;
+    busy = false;
+    pending ??= selected;
+    selected = void 0;
+    if (pending) {
+      delete pending.verified;
+      if (connected() && refresh && !read().hidden) {
+        const ticket = epoch;
+        busy = true;
+        Promise.resolve().then(() => !stopped && ticket === epoch && refresh()).catch(() => {
+        }).then(() => {
+          if (stopped || ticket !== epoch) return;
+          busy = false;
+          check();
+        });
+      }
+    }
+    check();
+  });
+  function sync() {
+    if (stopped) return false;
+    const view = read();
+    retry(view);
+    if (view.hidden) return true;
+    const tab = view.state.panes.find((p) => p.key === view.state.focused);
+    const local = tab?.local && !tab.retired && !tab.pending && !tab.draft && tab.sessionId && !view.panel && !view.state.inView;
+    if (pending) {
+      if (local && pending.key === tab.key && pending.sessionId === tab.sessionId && pending.target === tab.target && pending.workspaceId === tab.workspaceId && view.interaction === pending.interaction) {
+        if (!connected() || busy) return true;
+        const status = localStatus(view, pending);
+        if (status === "wait") return true;
+        if (status === "open" && view.current !== pending.sessionId) {
+          if (confirm && pending.verified === void 0) {
+            const saved = pending, ticket = epoch;
+            busy = true;
+            Promise.resolve().then(() => confirm(saved)).catch(() => false).then((ok) => {
+              if (stopped || ticket !== epoch) return;
+              busy = false;
+              saved.verified = ok === true;
+              check();
+            });
+            return true;
+          }
+          if (pending.verified === false) {
+            pending = void 0;
+            return false;
+          }
+          const id = pending.sessionId;
+          pending = void 0;
+          open(id);
+          return true;
+        }
+      }
+      pending = void 0;
+    }
+    selected = connected() && local && view.current === tab.sessionId && localStatus(view, tab) === "open" ? { key: tab.key, target: tab.target, sessionId: tab.sessionId, workspaceId: tab.workspaceId, interaction: view.interaction } : void 0;
+    return false;
+  }
+  return {
+    sync,
+    status: (tab) => connected() ? localStatus(read(), tab) : "wait",
+    stop() {
+      stopped = true;
+      clear();
+      off?.();
+    }
+  };
+}
+
 // client/settings.jsx
 var name = "dsh-session-hopper";
 var inject = ["connection", "slots", "locale", "layout", "uiWorkspace"];
@@ -6654,6 +6836,7 @@ function composerHasDraft() {
   if (typeof document === "undefined") return false;
   const el = document.querySelector("[data-composer-input]");
   if (!el) return false;
+  if (el.querySelector?.("[data-composer-chip],[data-composer-quote]")) return true;
   const text = (el.textContent ?? "").replace(/[\u200B\uFEFF]/g, "").trim();
   return text.length > 0;
 }
@@ -7483,6 +7666,8 @@ function apply(ctx) {
     let frame, requested = false;
     const commit = () => {
       frame = void 0;
+      if (recovery.sync()) return;
+      navigation.retryLocal?.();
       const state = desk.get();
       if (panels.getSnapshot().activePanelId !== null || state.inView) {
         requested = false;
@@ -7501,14 +7686,40 @@ function apply(ctx) {
     const check = () => {
       if (frame === void 0) frame = requestAnimationFrame(commit);
     };
+    const recovery = watchLocalRecovery({
+      generation: scope.connection?.generation,
+      check,
+      open: openLocal,
+      confirm: (tab) => confirmLocalTab(call, tab),
+      refresh: typeof scope.sessions.refresh === "function" ? () => scope.sessions.refresh() : null,
+      read: () => ({
+        state: desk.get(),
+        self: (index.get().devices ?? desk.get().devices)?.self,
+        panel: panels.getSnapshot().activePanelId !== null,
+        current: current.getSnapshot().key,
+        list: sessions.getSnapshot(),
+        catalog: workspaces.getSnapshot(),
+        interaction: navigation.interaction,
+        hidden: globalThis.document?.hidden,
+        get draft() {
+          return composerHasDraft();
+        }
+      })
+    });
+    navigation.localStatus = recovery.status;
     localChanged = () => {
       requested = true;
       check();
     };
-    const stops = [current, panels, sessions, workspaces, index].map((store) => store.subscribe(check));
+    const stops = [current, panels, sessions, workspaces, index, desk].map((store) => store.subscribe(check));
+    globalThis.document?.addEventListener("visibilitychange", check);
+    check();
     return () => {
+      navigation.localStatus = void 0;
       localChanged = () => {
       };
+      globalThis.document?.removeEventListener("visibilitychange", check);
+      recovery.stop();
       cancelAnimationFrame(frame);
       for (const stop of stops) stop();
     };

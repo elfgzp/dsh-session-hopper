@@ -280,10 +280,16 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   },[scope,self,registry,navigation,desk]);
   React.useEffect(()=>{
     const history=navigation.history;
-    if(!history || !active || document.hidden)return;
-    history.restore(snap,navigation.cancelled,
-      resume=>{navigation.cancelled=true;onOpen('',false,null,resume)},
-      id=>{navigation.cancelled=true;onLocal(id)});
+    if(!history || !active)return;
+    const restore=()=>{
+      if(document.hidden || index.get()!==snap || navigation.history!==history)return;
+      const result=history.restore(snap,navigation.cancelled,
+        resume=>{navigation.cancelled=true;onOpen('',false,null,resume)},
+        id=>{navigation.cancelled=true;onLocal(id)},navigation.localStatus);
+      navigation.retryLocal=result==='wait' ? restore : undefined;
+    };
+    restore();
+    return ()=>{if(navigation.retryLocal===restore)navigation.retryLocal=undefined};
   },[active,scope,snap,navigation,desk,state.inView,state.panes.length,state.error,state.restoring,onOpen,onLocal]);
 
   // A deliberate hover or press on the new chat button gives the remote DSH

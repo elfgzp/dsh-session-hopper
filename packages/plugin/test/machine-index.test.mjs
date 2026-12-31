@@ -25,6 +25,29 @@ function fixture() {
   return { devices, api, calls, index };
 }
 
+test('retry a transient owner page once without waiting for the next device poll',async()=>{
+  const {index,api,calls}=fixture();
+  const good=api.localList;
+  api.localList=()=>{api.localList=good;throw {code:'UNAVAILABLE'}};
+  await index.refresh();
+  assert.deepEqual(index.get().groups[0].rows.map(r=>r.id),['same','other']);
+  assert.equal(calls.filter(p=>p.op==='localList').length,2);
+  assert.equal(calls.filter(p=>p.op==='list').length,1);
+  calls.length=0;
+  api.localList=()=>{throw {code:'DENIED'}};
+  await index.refresh();
+  assert.equal(calls.filter(p=>p.op==='localList').length,1);
+});
+
+test('a stale device generation never retries its local list',async()=>{
+  const {index,api,calls}=fixture();
+  const ready=pending();
+  api.localList=()=>{ready.finish();throw {code:'UNAVAILABLE'}};
+  const run=index.refresh();
+  await ready.promise;index.clear();await run;
+  assert.equal(calls.filter(p=>p.op==='localList').length,1);
+});
+
 test('A complete roster immediately removes a device and its rows despite late metadata replies',async()=>{
   const {index,api}=fixture();
   await index.refresh();

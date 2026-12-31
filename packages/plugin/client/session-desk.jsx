@@ -9,10 +9,13 @@ const failure = e => /^[A-Z_]{2,40}$/.test(e?.code) ? e.code : 'UNAVAILABLE';
 const blocked = code => ['DENIED', 'OFFLINE', 'UNAVAILABLE', 'NOT_FOUND', 'HOST_UNAVAILABLE', 'SESSION_NOT_FOUND', 'WORKSPACE_NOT_FOUND'].includes(code);
 const transient = code => ['OFFLINE','UNAVAILABLE','HOST_UNAVAILABLE','HOST_TIMEOUT','TIMEOUT',
   'CATALOG_TIMEOUT','COMPOSER_TIMEOUT','OPEN_TIMEOUT','PAGE_TIMEOUT','PAGE_FAILED'].includes(code);
-// Only a named, existing remote session is safe to reopen. Never recreate a
-// blank, transfer a draft, or replay an operation when a connection changes.
-const resumable = p => p.native && !p.local && !p.deviceSettings && !p.retired &&
-  p.resumeId && p.sessionId && p.workspaceId && !p.pending && !p.draft;
+// Never recreate a blank, transfer a draft or replay an operation. Local
+// split panes use the current owner identity, not a remote pairing.
+const resumable = p => p.native && !p.deviceSettings && !p.retired && p.sessionId &&
+  p.workspaceId && !p.pending && !p.draft && (p.local ? !p.workspaceChoices && !p.resumeId : !!p.resumeId);
+const owner = (d,devices) => d.local===true && d.id===devices.self && d.instance===devices.instance;
+const sameRegistration = (p,d,devices) => p.local ? owner(d,devices) :
+  !d.local && d.native && d.mutual===true && d.resumeId===p.resumeId;
 const reconnecting = p => resumable(p) && transient(p.blocked);
 const pauseReason = (p,reason) => p.blocked && p.blocked!=='HIDDEN' && !transient(p.blocked) ? p.blocked : reason;
 const address = ({ target, instance, workspaceId }) => ({ target, instance, workspaceId });
@@ -55,6 +58,7 @@ export function createSessionDesk(call, navigate) {
   function unavailable(route) {
     const d = peer(route.target);
     if (!d?.online || !d.instance) return 'OFFLINE';
+    if (route.local && !owner(d,state.devices)) return 'DENIED';
     if (route.resumeId && (route.resumeId!==d.resumeId || !d.mutual || d.local)) return 'DENIED';
     if (d.instance !== route.instance) return 'OFFLINE';
     if (route.deviceSettings && (d.local || !d.native || d.mutual!==true)) return 'DENIED';
@@ -294,14 +298,13 @@ export function createSessionDesk(call, navigate) {
           (manualKey ? key!==manualKey : p.retryAt>Date.now()))return;
       const d=peer(p.target);
       if(!d?.online || !d.instance || !d.capable)return;
-      if(d.local || !d.native || d.mutual!==true || d.resumeId!==p.resumeId)return patch(key,{blocked:'DENIED'});
+      if(!sameRegistration(p,d,state.devices))return patch(key,{blocked:'DENIED'});
       const current=()=>{
         const tab=pane(key), live=peer(p.target);
         return active && clock===ticket && !state.preferences && !state.problem && source===state.devices?.instance &&
           state.visible.includes(key) && tab && reconnecting(tab) && tab.generation===p.generation &&
           sameWorkspace(tab,p) && tab.sessionId===p.sessionId && tab.resumeId===p.resumeId &&
-          live?.instance===d.instance && live.resumeId===p.resumeId && live.mutual===true &&
-          live.native && live.capable && live.online && !live.local;
+          live?.instance===d.instance && live.capable && live.online && sameRegistration(p,live,state.devices);
       };
       checking.add(key);
       try {
@@ -412,15 +415,20 @@ export function createSessionDesk(call, navigate) {
   // Local tabs are references to the top-level DSH selection. They need an
   // embedded runtime only while explicitly displayed alongside another tab.
   function rememberLocal(devices,{sessionId,workspaceId,title}) {
-    const here=devices?.peers.find(d=>d.local && d.id===devices.self);
-    if(active || !here || !sessionId || !workspaceId)return;
+    const here=devices?.peers.find(d=>owner(d,devices));
+    if(active || !here?.instance || !sessionId || !workspaceId)return;
     const route={target:here.id,instance:here.instance,workspaceId};
-    const prior=state.panes.find(p=>p.local && !p.retired && sameDevice(p,route) && p.sessionId===sessionId);
-    if(prior && state.focused===prior.key && title===prior.title && workspaceId===prior.workspaceId && !state.visible.length)return;
+    // Reuse the tab key for a confirmed local selection after a restart.
+    // The next sync still has to invalidate the other connection's panes.
+    const prior=state.panes.find(p=>p.local && !p.retired && p.target===here.id && p.sessionId===sessionId &&
+      (p.instance===here.instance || p.workspaceId===workspaceId));
+    if(prior?.workspaceId===workspaceId && title===undefined)title=prior.title;
+    if(prior && prior.instance===here.instance && state.focused===prior.key && title===prior.title &&
+        workspaceId===prior.workspaceId && !state.visible.length)return;
     const tab={...route,key:prior?.key ?? String(++sequence),name:here.name,sessionId,title,local:true,native:true,
       messages:[],draft:'',blocked:'HIDDEN'};
     const panes=prior?state.panes.map(p=>p===prior?tab:p):[...state.panes,tab];
-    update({devices:state.devices??devices,panes,visible:[],focused:tab.key});
+    update({devices:state.devices??devices,panes,visible:[],focused:tab.key,empty:false});
   }
   function activate(key) {
     const tab=pane(key);
@@ -1183,9 +1191,11 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       if(!pendingSwitch.current && desk.nativeInterrupted(p,reason))return;
       setState(reason);
     };
+    let standbyTimer;
     const send=()=>{
       if(sent || failed || !el.contentWindow)return;
       sent=true;
+      window.clearTimeout(standbyTimer);
       window.clearTimeout(timeout);
       timeout=window.setTimeout(()=>fail('TIMEOUT'),45000);
       if(p.deviceSettings){
@@ -1197,15 +1207,17 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
         workspaceId:switching?.workspaceId ?? p.workspaceId,sessionId:switching?.sessionId ?? p.sessionId,
         workspaceSwitch:!!p.workspaceChoices},origin);
     };
+    const restartUnused=()=>{
+      // No route was posted. Only discard this speculative document. The
+      // next layout effect starts a cold navigation and cannot take a spare.
+      failed=true;
+      retry(v=>v+1);
+    };
     let timeout=window.setTimeout(()=>{
       if(failed || done)return;
       if(sent)return fail('OPEN_TIMEOUT');
-      if(spare?.bootMs<45000 && !attempt){
-        // No handshake, so not even an open request has been sent. Discard
-        // this speculative page and try one fresh navigation in the same tab.
-        failed=true;
-        retry(v=>v+1);
-      } else fail('TIMEOUT');
+      if(spare?.bootMs<45000 && !attempt)return restartUnused();
+      fail('TIMEOUT');
     },spare?.bootMs ?? 45000);
     const matches=data=>data?.target===p.target && data.instance===p.instance;
     const watchPicker=data=>{
@@ -1265,12 +1277,32 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       }
     };
     const focus=()=>desk.markFocused(p.key);
+    // The standby guard runs in <head>. A missing application bundle can
+    // still fire load. installNativeChild sets inert before its first RPC.
+    const blankStandby=()=>{
+      const child=el.contentWindow,doc=el.contentDocument;
+      if(!el.isConnected || !doc || doc.readyState!=='complete' || child.location.href!==el.src ||
+         !child[Symbol.for('dsh.hopper.standby')] || doc.documentElement?.inert ||
+         doc.querySelector('#root > *,[data-composer-card]'))return;
+      return child.performance?.getEntriesByType?.('resource')?.length;
+    };
     const loaded=()=>{
       try {
         const status=el.contentWindow.performance?.getEntriesByType?.('navigation')?.[0]?.responseStatus;
         if(status===401 || status===403)return fail('PAGE_DENIED');
         if(status>=400)return fail();
         el.contentWindow.addEventListener('focus',focus);
+        if(!spare || spare.ready || sent || failed || attempt)return;
+        const progress=blankStandby();
+        if(progress===undefined)return;
+        const doc=el.contentDocument;
+        window.clearTimeout(standbyTimer);
+        standbyTimer=window.setTimeout(()=>{
+          if(sent || failed || done)return;
+          try {
+            if(el.contentDocument===doc && blankStandby()===progress)restartUnused();
+          } catch { fail(); }
+        },1500);
       }
       catch { fail(); }
     };
@@ -1304,6 +1336,7 @@ function NativePane({p,title,desk,text,error,focused,color,hidden}) {
       finish();
       fixed?.stop();
       stopPicker?.();
+      window.clearTimeout(standbyTimer);
       window.clearTimeout(timeout);
       window.removeEventListener('message',receive);
       el.removeEventListener('load',loaded);

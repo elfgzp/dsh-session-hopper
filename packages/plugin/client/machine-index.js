@@ -75,7 +75,19 @@ export function createMachineIndex(call) {
       const depth = Math.min(MAX_ROWS, item.rows.length);
       do {
         if (next) seen.add(next);
-        const result = await call({ ...route, ...request, page: true, ...(next ? { after: next } : {}) });
+        const query = { ...route, ...request, page: true, ...(next ? { after: next } : {}) };
+        let result;
+        try { result = await call(query); }
+        catch (e) {
+          // During native recovery a lost owner list hides the other local
+          // tabs until the next poll. Retry only the initial metadata page.
+          if (!local || append || next || !current() ||
+              !['UNAVAILABLE','HOST_UNAVAILABLE','HOST_TIMEOUT','TIMEOUT'].includes(failure(e))) throw e;
+          await new Promise(resolve => setTimeout(resolve, 300));
+          if (!current()) return;
+          if (globalThis.document?.hidden) throw e;
+          result = await call(query);
+        }
         if (!current()) return;
         const page = Array.isArray(result) ? { items: result } : result;
         for (const entry of page.items) {
