@@ -21,6 +21,7 @@ import { createSessionAccess, sessionError } from './session-access.mjs';
 import { createPreferences } from './permissions.mjs';
 import { managedRestart } from './managed-restart.mjs';
 import { createUpdateRunner } from './update-runner.mjs';
+import { createIdleSchedule } from './idle-schedule.mjs';
 import { createSessionHost } from './session-host.mjs';
 import { activateJoin, nativeForProfile } from './setup.mjs';
 import {
@@ -190,7 +191,12 @@ export function apply(ctx, config = {}, internals = {}) {
     });
   }
   const updater = createUpdateRunner(ctx, {name, currentVersion:pluginVersion, release:config.updateRelease, restart:internals.restart ?? managedRestart(ctx, home)});
-  const sessions = createSessionAccess({service, host: () => sessionHost, preferences, updater});
+  const archiveSchedule = createIdleSchedule({home,profileDir,call:payload=>sessions.call(payload)});
+  const sessions = createSessionAccess({service, host: () => sessionHost, preferences, updater, archivePulse:archiveSchedule.pulse});
+  ctx.inject?.(['std:timer'],scope=>{
+    const detach=archiveSchedule.attach(scope);
+    scope.effect(()=>detach,'dsh-session-hopper: cancel idle session reminders');
+  });
   const maintenance = setInterval(() => { void sessions.tick(); }, 15000);
   maintenance.unref?.();
   let reading=null;
@@ -228,7 +234,12 @@ export function apply(ctx, config = {}, internals = {}) {
       case 'relay.session':
         // Keep business errors inside the success value: the RPC client drops
         // unknown protocol error codes. Never expose a backend error message.
-        try { return ok({ ok: true, value: await sessions.call(payload) }); }
+        try {
+          if(payload?.op==='idleSchedule')return ok({ok:true,value:archiveSchedule.info()});
+          if(payload?.op==='idleScheduleSet')return ok({ok:true,value:archiveSchedule.configure(payload)});
+          if(payload?.op==='idleCheck')return ok({ok:true,value:await archiveSchedule.run()});
+          return ok({ ok: true, value: await sessions.call(payload) });
+        }
         catch (error) { return ok({ ok: false, code: sessionError(error) }); }
         finally { if(payload?.op==='control' || payload?.op==='pair') native.recheck(); }
 
@@ -312,6 +323,7 @@ export function apply(ctx, config = {}, internals = {}) {
         if (payload?.confirm !== true) return fail('恢复出厂需要确认 | reset requires confirmation');
         service.stopRelay();
         service.enrollCancel();
+        archiveSchedule.reset();
         preferences.reset();
         sessions.clear();
         resetSettings();
@@ -349,6 +361,7 @@ export function apply(ctx, config = {}, internals = {}) {
 
   ctx.effect(() => async () => {
     disposed = true;
+    archiveSchedule.dispose();
     clearInterval(maintenance);
     sessions.clear();
     try { disposeRpc?.(); } catch { /* 忽略 */ }

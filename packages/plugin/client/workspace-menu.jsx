@@ -136,7 +136,7 @@ function useViewMenu(button,area,view) {
   return fallback;
 }
 
-export function WorkspaceMenu({button,area,busy,text,mode,order,filter,group,sort,archive,batch,manage,settingsIcon}) {
+export function WorkspaceMenu({button,area,busy,text,mode,order,filter,group,sort,archive,batch,review,manage,settingsIcon}) {
   const [open,setOpen]=React.useState(false);
   const active=mode!=='native';
   const pick=(kind,key)=>({group,order:sort,filter:archive})[kind](key);
@@ -158,6 +158,7 @@ export function WorkspaceMenu({button,area,busy,text,mode,order,filter,group,sor
     }
     items.push({type:'separator',id:'tools'});
   }
+  if (review) items.push({id:'idle',label:text('归档提醒','Archive reminders'),icon:<Icon name="archive"/>});
   if (batch) items.push({id:'batch',label:text('批量归档','Bulk archive'),icon:<Icon name="archive"/>,disabled:batch.disabled});
   if (area) items.push({id:'toggle',label:active ? text('仅看本机会话','Local sessions only') : text('按机器查看会话','View by device'),
     icon:<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d={paths.machines}/></svg>});
@@ -165,6 +166,7 @@ export function WorkspaceMenu({button,area,busy,text,mode,order,filter,group,sor
   const select=id=>{
     setOpen(false);
     if (id==='settings') return manage();
+    if (id==='idle') return review?.();
     if (id==='batch') return batch?.start();
     if (id==='toggle') return group(active?'native':'machines');
     const [kind,key]=id.split(':');

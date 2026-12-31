@@ -2273,7 +2273,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net2 = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes3, createHash: createHash4 } = __require("crypto");
+    var { randomBytes: randomBytes3, createHash: createHash5 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2954,7 +2954,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash4("sha1").update(key + GUID).digest("base64");
+        const digest = createHash5("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3323,7 +3323,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash4 } = __require("crypto");
+    var { createHash: createHash5 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3630,7 +3630,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash4("sha1").update(key + GUID).digest("base64");
+        const digest = createHash5("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -3922,10 +3922,10 @@ var require_alignment_pattern = __commonJS({
       if (version === 1) return [];
       const posCount = Math.floor(version / 7) + 2;
       const size = getSymbolSize(version);
-      const intervals = size === 145 ? 26 : Math.ceil((size - 13) / (2 * posCount - 2)) * 2;
+      const intervals2 = size === 145 ? 26 : Math.ceil((size - 13) / (2 * posCount - 2)) * 2;
       const positions = [size - 7];
       for (let i = 1; i < posCount - 1; i++) {
-        positions[i] = positions[i - 1] - intervals;
+        positions[i] = positions[i - 1] - intervals2;
       }
       positions.push(6);
       return positions.reverse();
@@ -8251,8 +8251,8 @@ var require_lib = __commonJS({
 });
 
 // src/index.js
-import { readFileSync as readFileSync6, writeFileSync as writeFileSync4, mkdirSync as mkdirSync4 } from "node:fs";
-import { join as join5, dirname as dirname4 } from "node:path";
+import { readFileSync as readFileSync7, writeFileSync as writeFileSync5, mkdirSync as mkdirSync5 } from "node:fs";
+import { join as join6, dirname as dirname4 } from "node:path";
 import { homedir as homedir3 } from "node:os";
 import { randomInt as randomInt2 } from "node:crypto";
 
@@ -9946,14 +9946,14 @@ var RelayClient = class {
       if (msg.self !== this.server?.client || !instanceId(msg.instance) || !Array.isArray(msg.peers)) return;
       const maintenance = this._maintenanceVersion && instanceId(msg.registration);
       const pairing = maintenance && msg.pairing === 1;
-      const peers = msg.peers.filter((p) => typeof p?.id === "string" && p.id !== msg.self && instanceId(p.instance)).map(({ id: id2, instance, registration, maintenance: supported, version, mutual, native, pairing: ready }) => ({
+      const peers = msg.peers.filter((p) => typeof p?.id === "string" && p.id !== msg.self && instanceId(p.instance)).map(({ id: id2, instance, registration, maintenance: supported, version, mutual, native, pairing: ready2 }) => ({
         id: id2,
         instance,
         ...maintenance && supported === true && instanceId(registration) && validVersion(version) ? {
           registration,
           maintenance: true,
           version,
-          ...pairing && ready === true ? { pairing: true, ...mutual === true ? { mutual: true, ...native === true && this.native?.enabled() ? { native: true } : {} } : {} } : {}
+          ...pairing && ready2 === true ? { pairing: true, ...mutual === true ? { mutual: true, ...native === true && this.native?.enabled() ? { native: true } : {} } : {} } : {}
         } : {}
       }));
       this._sessionView = {
@@ -10567,14 +10567,14 @@ function createRelayService({
       if (previous === host) return;
       const listen = (target) => new Promise((resolve2, reject) => {
         const fail3 = (err) => {
-          p.server.off("listening", ready);
+          p.server.off("listening", ready2);
           reject(err);
         };
-        const ready = () => {
+        const ready2 = () => {
           p.server.off("error", fail3);
           resolve2();
         };
-        p.server.once("error", fail3).once("listening", ready);
+        p.server.once("error", fail3).once("listening", ready2);
         p.server.listen(p.port, target);
       });
       rebinding = true;
@@ -11173,8 +11173,12 @@ function command(p) {
   else if (p.op !== "catalog") cmd.workspaceId = id(p.workspaceId);
   if (["read", "send", "cancel", "organize"].includes(p.op)) cmd.sessionId = id(p.sessionId);
   if (p.op === "organize") {
-    if (!["archive", "restore", "pin", "unpin", "rename", "fork", "read", "unread"].includes(p.action)) fail2("INVALID");
+    if (!["archive", "archiveIfIdle", "restore", "pin", "unpin", "rename", "fork", "read", "unread"].includes(p.action)) fail2("INVALID");
     cmd.action = p.action;
+    if (p.action === "archiveIfIdle") {
+      if (!Number.isSafeInteger(p.expectedUpdatedAt) || p.expectedUpdatedAt <= 0) fail2("INVALID");
+      cmd.expectedUpdatedAt = p.expectedUpdatedAt;
+    }
     if (p.action === "read") {
       if (!Number.isSafeInteger(p.throughTurn) || p.throughTurn < 0) fail2("INVALID");
       cmd.throughTurn = p.throughTurn;
@@ -11215,7 +11219,7 @@ function sessionPage(rows, after) {
   const next = first + items.length < rows.length ? items.at(-1).id : null;
   return { items, next };
 }
-function createSessionAccess({ service, host, preferences, updater }) {
+function createSessionAccess({ service, host, preferences, updater, archivePulse }) {
   const grants = /* @__PURE__ */ new Map();
   let local = null;
   const inbox = createInbox({ preferences, updater, roster });
@@ -11280,7 +11284,7 @@ function createSessionAccess({ service, host, preferences, updater }) {
       instance: live.get(p.id) ?? "",
       capable: live.has(p.id) && (p.id !== r.self || !!h?.available())
     }));
-    return { self: r.self, instance: r.instance, peers, workspaces, registryComplete };
+    return { self: r.self, instance: r.instance, peers, workspaces, registryComplete, ...archivePulse?.() ?? {} };
   }
   async function execute(g, cmd) {
     const h = currentHost();
@@ -11304,7 +11308,7 @@ function createSessionAccess({ service, host, preferences, updater }) {
       };
       const spaces = await h.workspaces();
       check(g, h);
-      if (op === "catalog") return { workspaces: spaces, all: true };
+      if (op === "catalog") return { workspaces: spaces, all: true, ...archivePulse?.() ?? {} };
       if (op === "list" && cmd.all) {
         const registered = new Set(spaces.map((w) => w.id));
         const rows = await h.list(options);
@@ -11341,6 +11345,7 @@ function createSessionAccess({ service, host, preferences, updater }) {
             sessionId,
             action: cmd.action,
             title: cmd.title,
+            ...cmd.action === "archiveIfIdle" ? { expectedUpdatedAt: cmd.expectedUpdatedAt } : {},
             throughTurn: cmd.throughTurn,
             authorized,
             onDispatch
@@ -11474,12 +11479,12 @@ function createSessionAccess({ service, host, preferences, updater }) {
 import { isAbsolute as isAbsolute2, join as join2, resolve } from "node:path";
 function managedRestart(ctx, home, child = process) {
   let pending = false;
-  const ready = () => {
+  const ready2 = () => {
     const profile = ctx.get?.("profileContext");
     return !pending && profile?.name === "web" && isAbsolute2(home) && profile.home === home && typeof profile.dir === "string" && resolve(profile.dir) === join2(home, "profiles", "web") && typeof ctx.get("appExit") === "function" && child.connected === true && typeof child.send === "function" && child.ppid > 1 && child.env.DSH_HOPPER_WEB_PARENT === String(child.ppid);
   };
   const restart = async () => {
-    if (!ready()) return false;
+    if (!ready2()) return false;
     pending = true;
     try {
       await new Promise((ok, fail3) => child.send("hopper:web:restart:1", (err) => err ? fail3(err) : ok()));
@@ -11494,7 +11499,7 @@ function managedRestart(ctx, home, child = process) {
       return false;
     }
   };
-  return Object.assign(restart, { ready });
+  return Object.assign(restart, { ready: ready2 });
 }
 
 // src/update-runner.mjs
@@ -11682,8 +11687,213 @@ function createUpdateRunner(ctx, { name: name2 = "dsh-session-hopper", currentVe
   return { inspect: () => execute(false, version), run: () => execute(true, version), settings: settings2 };
 }
 
+// src/idle-schedule.mjs
+import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
+import { readFileSync as readFileSync4, writeFileSync as writeFileSync3, renameSync as renameSync2, mkdirSync as mkdirSync3, unlinkSync } from "node:fs";
+import { join as join3 } from "node:path";
+
+// src/idle-archive.mjs
+var ZONE = 8 * 36e5;
+var intervals = [1, 2, 3, 6, 12];
+function idleCutoff(now, months) {
+  if (!intervals.includes(months)) throw new RangeError("Invalid inactivity period");
+  const d = new Date(now + ZONE), day = d.getUTCDate();
+  d.setUTCMonth(d.getUTCMonth() - months, 1);
+  const end = new Date(d);
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  d.setUTCDate(Math.min(day, end.getUTCDate()));
+  return d.getTime() - ZONE;
+}
+var ready = (d, p) => p.online && p.capable && p.instance && (p.id === d.self ? p.local : !p.local && p.mutual === true && p.native === true);
+var eligible2 = (row, cutoff) => row.manageable === true && row.idleArchive === true && !row.pinned && !row.archived && Number.isSafeInteger(row.updatedAt) && row.updatedAt > 0 && row.updatedAt < cutoff;
+var same = (devices, p) => devices?.peers?.some((d) => d.id === p.id && d.instance === p.instance && d.resumeId === p.resumeId && ready(devices, d));
+var currentSource = (report, d) => report.self === d?.self && report.instance === d?.instance;
+async function scanIdle(call, { months, now = Date.now(), active = () => true }) {
+  const cutoff = idleCutoff(now, months);
+  const d = await call({ op: "devices" });
+  if (!d?.self || !d.instance || !Array.isArray(d.peers)) throw Error("OFFLINE");
+  const result = { self: d.self, instance: d.instance, months, cutoff, rows: [], skipped: [], checked: 0 };
+  const pending = d.peers.slice();
+  async function visit(peer) {
+    if (!ready(d, peer)) return { peer, reason: peer.online ? "access" : "offline" };
+    const route = { target: peer.id, instance: peer.instance };
+    const catalog = peer.local ? d : await call({ op: "catalog", ...route });
+    const spaces = new Map(catalog.workspaces.filter((w) => w.id).map((w) => [w.id, w.name || w.id]));
+    const all = peer.local || catalog.all === true;
+    if (!all && spaces.size !== 1) return { peer, reason: "access" };
+    const cmd = peer.local ? { op: "localList" } : { op: "list", ...all ? { all: true } : { workspaceId: spaces.keys().next().value } };
+    const cursors = /* @__PURE__ */ new Set(), rows = /* @__PURE__ */ new Map();
+    let after;
+    if (spaces.size) do {
+      if (!active()) throw Error("CANCELED");
+      const page = await call({ ...route, ...cmd, page: true, ...after ? { after } : {} });
+      if (!Array.isArray(page?.items)) return { peer, reason: "upgrade" };
+      for (const item of page.items) {
+        const { workspaceId, id: id2, title, updatedAt } = item;
+        if (!id2 || !spaces.has(workspaceId)) continue;
+        if (typeof item.idleArchive !== "boolean") return { peer, reason: "upgrade" };
+        if (eligible2(item, cutoff)) rows.set(id2, { peer, workspaceId, workspaceName: spaces.get(workspaceId), id: id2, title, updatedAt });
+      }
+      after = page.next;
+      if (after && (typeof after !== "string" || cursors.has(after) || cursors.size >= 99)) return { peer, reason: "limit" };
+      cursors.add(after);
+    } while (after);
+    return { peer, rows: [...rows.values()].sort((a, b) => a.updatedAt - b.updatedAt) };
+  }
+  const scanned = /* @__PURE__ */ new Map();
+  async function worker() {
+    while (pending.length && active()) {
+      const peer = pending.shift();
+      try {
+        scanned.set(peer.id, await visit(peer));
+      } catch {
+        scanned.set(peer.id, { peer, reason: "failed" });
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, pending.length) }, worker));
+  if (!active()) throw Error("CANCELED");
+  const fresh = await call({ op: "devices" });
+  if (!currentSource(result, fresh)) throw Error("OFFLINE");
+  for (const peer of fresh.peers) {
+    const group = scanned.get(peer.id);
+    if (!group || group.reason || !same(fresh, group.peer)) {
+      result.skipped.push({ peer, reason: group?.reason || "changed" });
+    } else {
+      result.checked++;
+      result.rows.push(...group.rows);
+    }
+  }
+  return result;
+}
+
+// src/idle-schedule.mjs
+var validTime = (value) => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+function nextRun(now, time) {
+  const [h, m] = time.split(":").map(Number);
+  const d = new Date(now + ZONE);
+  d.setUTCHours(h, m, 0, 0);
+  const today = d.getTime() - ZONE;
+  return today > now ? today : today + 864e5;
+}
+function createIdleSchedule({ home, profileDir, call, now = Date.now }) {
+  const dir = join3(home, "dsh-relay");
+  const profile = createHash4("sha256").update(profileDir || home).digest("hex").slice(0, 16);
+  const file = join3(dir, "idle-review-" + profile + ".json");
+  let clock, cancel, sequence = 0, running;
+  const defaults = { enabled: false, time: "09:00", months: 1 };
+  let state = { ...defaults };
+  try {
+    const saved = JSON.parse(readFileSync4(file, "utf8"));
+    if (validTime(saved.time) && intervals.includes(saved.months)) {
+      state = { enabled: saved.enabled === true, time: saved.time, months: saved.months };
+      if (state.enabled) {
+        const next = nextRun(now(), state.time);
+        state.nextAt = Number.isSafeInteger(saved.nextAt) && saved.nextAt > 0 ? Math.min(next, saved.nextAt) : next;
+        const last = saved.last;
+        if (last && [last.at, last.checked, last.skipped, last.count].every((n) => Number.isSafeInteger(n) && n >= 0))
+          state.last = { at: last.at, checked: last.checked, skipped: last.skipped, count: last.count };
+      }
+    }
+  } catch {
+  }
+  function save(value) {
+    mkdirSync3(dir, { recursive: true, mode: 448 });
+    const tmp = file + "." + randomUUID3();
+    try {
+      writeFileSync3(tmp, JSON.stringify(value), { flag: "wx", mode: 384 });
+      renameSync2(tmp, file);
+      state = value;
+    } finally {
+      try {
+        unlinkSync(tmp);
+      } catch {
+      }
+    }
+  }
+  function info() {
+    return { ...state, available: !!clock, running: !!running };
+  }
+  function pulse() {
+    if (clock && state.enabled) return { idlePulse: { at: state.last?.at || 0, months: state.months } };
+  }
+  function stop() {
+    sequence++;
+    cancel?.();
+    cancel = void 0;
+    running = void 0;
+  }
+  function arm() {
+    cancel?.();
+    cancel = void 0;
+    if (!clock || !state.enabled) return;
+    const ticket = sequence;
+    cancel = clock.timeout(async () => {
+      if (ticket !== sequence) return;
+      if (now() < state.nextAt) return arm();
+      try {
+        await run();
+      } catch {
+      }
+    }, Math.max(1e3, state.nextAt - now()));
+  }
+  function attach(timer) {
+    stop();
+    clock = timer;
+    arm();
+    return () => {
+      if (clock === timer) dispose();
+    };
+  }
+  function dispose() {
+    stop();
+    clock = void 0;
+  }
+  function configure({ enabled, months, time }) {
+    if (typeof enabled !== "boolean" || !intervals.includes(months) || !validTime(time)) throw Object.assign(Error(), { code: "INVALID" });
+    if (enabled && !clock) throw Error("UNAVAILABLE");
+    if (state.enabled === enabled && state.time === time && state.months === months) return info();
+    save({ enabled, months, time, ...enabled ? { nextAt: nextRun(now(), time) } : {} });
+    stop();
+    arm();
+    return info();
+  }
+  async function run() {
+    if (!clock || !state.enabled) throw Error("UNAVAILABLE");
+    if (running) return running;
+    const ticket = sequence, active = () => ticket === sequence;
+    const start = now();
+    running = (async () => {
+      try {
+        const report = await scanIdle(call, { months: state.months, now: start, active });
+        if (active()) {
+          if (!report.checked) throw Error("OFFLINE");
+          const last = { at: now(), checked: report.checked, skipped: report.skipped.length, count: report.rows.length };
+          save({ enabled: true, months: state.months, time: state.time, last, nextAt: nextRun(now(), state.time) });
+        }
+      } catch (error) {
+        if (!active()) return info();
+        state = { ...state, nextAt: Math.min(nextRun(now(), state.time), now() + 15 * 6e4), retry: true };
+        throw error;
+      } finally {
+        if (active()) {
+          running = void 0;
+          arm();
+        }
+      }
+      return info();
+    })();
+    return running;
+  }
+  function reset() {
+    save({ ...defaults });
+    stop();
+  }
+  return { info, pulse, run, attach, dispose, configure, reset };
+}
+
 // src/session-host.mjs
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 var TEXT_LIMIT = 32768;
 var HISTORY_LIMIT = 60;
 var NEW_TITLE = "\u65B0\u4F1A\u8BDD";
@@ -11788,8 +11998,10 @@ function createSessionHost(ctx, getReading = () => ctx.sessionStatus) {
     for (const ws of workspaces) {
       for (const id2 of members(ws)) membership.set(id2, ws.id);
     }
-    const archived = new Set(registry.archivedSessionIds);
-    const pins = new Map((registry.pinnedSessionIds ?? []).map((id2, i) => [id2, i]));
+    const { archivedSessionIds, pinnedSessionIds } = registry;
+    const archived = new Set(archivedSessionIds);
+    const pins = new Map((pinnedSessionIds ?? []).map((id2, i) => [id2, i]));
+    const knownState = Array.isArray(archivedSessionIds) && Array.isArray(pinnedSessionIds);
     const manageable = details && ["archiveSession", "unarchiveSession", "pinSession", "unpinSession"].every((method) => typeof registry[method] === "function");
     const results = [];
     for (const item of items) {
@@ -11798,13 +12010,14 @@ function createSessionHost(ctx, getReading = () => ctx.sessionStatus) {
       const hidden = archived.has(id2);
       if (membership.has(id2) && (filter === "all" || hidden === (filter === "archived")) && visible(item, created)) {
         const info = metadata(item, membership.get(id2));
-        if (manageable) Object.assign(info, { manageable: true, archived: hidden, pinned: pins.has(id2), pinRank: pins.get(id2) });
+        const idleArchive = knownState && !hidden && !pins.has(id2) && item.blank === false && item.running === false && Number.isSafeInteger(info.updatedAt) && info.updatedAt > 0;
+        if (manageable) Object.assign(info, { manageable: true, archived: hidden, pinned: pins.has(id2), pinRank: pins.get(id2), idleArchive });
         if (manageable && !hidden && reading) {
           const record = reading.get(id2);
           info.completedTurn = record?.completedTurn ?? 0;
           info.unread = record?.manualUnread === true || info.completedTurn > (record?.readTurn ?? 0);
         }
-        results.push({ info, busy: item.running === true });
+        results.push({ info, busy: item.running === true, idleArchive });
       }
     }
     return results;
@@ -11823,10 +12036,15 @@ function createSessionHost(ctx, getReading = () => ctx.sessionStatus) {
     available,
     workspaces: () => run((_, registry) => registry.list().map((ws) => ({ id: ws.id, name: ws.title }))),
     list: ({ workspaceId, filter, metadata: metadata2 } = {}) => run(async (controller, registry, signal) => (await catalog(controller, registry, signal, workspaceId, filter, metadata2)).map((entry) => entry.info)),
-    organize: (request2 = {}) => withSession(request2, async (controller, _signal, { info, busy }, registry) => {
+    organize: (request2 = {}) => withSession(request2, async (controller, _signal, { info, busy, idleArchive }, registry) => {
       const { action, title } = request2;
       const sessionId = info.id;
-      if (action === "archive" && busy) throw new HostError("BUSY");
+      if ((action === "archive" || action === "archiveIfIdle") && busy) throw new HostError("BUSY");
+      if (action === "archiveIfIdle") {
+        const expected = request2.expectedUpdatedAt;
+        if (!Number.isSafeInteger(expected) || expected <= 0) throw new HostError("INVALID");
+        if (!idleArchive || info.updatedAt !== expected || registry.pinnedSessionIds?.includes(sessionId) !== false || registry.archivedSessionIds?.includes(sessionId) !== false) throw new HostError("REQUEST_CONFLICT");
+      }
       const runWrite = (fn) => {
         request2.onDispatch?.();
         return fn();
@@ -11834,6 +12052,7 @@ function createSessionHost(ctx, getReading = () => ctx.sessionStatus) {
       try {
         switch (action) {
           // The registry performs a final activity check. Do not stop running work.
+          case "archiveIfIdle":
           case "archive":
             await runWrite(() => registry.archiveSession(sessionId));
             break;
@@ -11897,7 +12116,7 @@ function createSessionHost(ctx, getReading = () => ctx.sessionStatus) {
       request2.onDispatch?.();
       const receipt = await controller.prompt({
         sessionId: info.id,
-        requestId: randomUUID3(),
+        requestId: randomUUID4(),
         mode: "queue",
         content: [{ type: "text", text }]
       }, signal);
@@ -11914,14 +12133,14 @@ function createSessionHost(ctx, getReading = () => ctx.sessionStatus) {
 }
 
 // src/setup.mjs
-import { randomUUID as randomUUID4 } from "node:crypto";
-import { lstatSync, readFileSync as readFileSync4, renameSync as renameSync2, unlinkSync } from "node:fs";
-import { join as join3 } from "node:path";
+import { randomUUID as randomUUID5 } from "node:crypto";
+import { lstatSync, readFileSync as readFileSync5, renameSync as renameSync3, unlinkSync as unlinkSync2 } from "node:fs";
+import { join as join4 } from "node:path";
 function matchesProfile(home, dir, profile) {
-  return (profile === "web" || profile === "desktop") && dir === join3(home, "profiles", profile);
+  return (profile === "web" || profile === "desktop") && dir === join4(home, "profiles", profile);
 }
 function settings(home) {
-  return JSON.parse(readFileSync4(join3(home, "dsh-relay", "settings.json"), "utf8"));
+  return JSON.parse(readFileSync5(join4(home, "dsh-relay", "settings.json"), "utf8"));
 }
 function nativeForProfile(home, profileDir, configured) {
   if (configured !== void 0) return configured === true;
@@ -11933,13 +12152,13 @@ function nativeForProfile(home, profileDir, configured) {
   }
 }
 async function activateJoin({ home, profileDir, service, url }) {
-  const file = join3(home, "dsh-relay", "setup-request.json");
+  const file = join4(home, "dsh-relay", "setup-request.json");
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
   const local = settings(home);
   if (local.setupProfile !== void 0 && !matchesProfile(home, profileDir, local.setupProfile)) return;
-  const claim = file + ".claimed." + randomUUID4();
+  const claim = file + ".claimed." + randomUUID5();
   try {
-    renameSync2(file, claim);
+    renameSync3(file, claim);
   } catch (error) {
     if (error.code === "ENOENT") return;
     throw error;
@@ -11948,9 +12167,9 @@ async function activateJoin({ home, profileDir, service, url }) {
   try {
     const stat = lstatSync(claim);
     if (!stat.isFile() || stat.size > 4096) return;
-    request2 = JSON.parse(readFileSync4(claim, "utf8"));
+    request2 = JSON.parse(readFileSync5(claim, "utf8"));
   } finally {
-    unlinkSync(claim);
+    unlinkSync2(claim);
   }
   if (local.relayToken || !url || url !== local.relayUrl || request2?.url !== url || !Number.isSafeInteger(request2.expires) || request2.expires <= Date.now()) return;
   const relay = new URL(url);
@@ -11959,8 +12178,8 @@ async function activateJoin({ home, profileDir, service, url }) {
 }
 
 // src/settings.mjs
-import { readFileSync as readFileSync5, writeFileSync as writeFileSync3, mkdirSync as mkdirSync3, rmSync as rmSync3 } from "node:fs";
-import { join as join4, dirname as dirname3 } from "node:path";
+import { readFileSync as readFileSync6, writeFileSync as writeFileSync4, mkdirSync as mkdirSync4, rmSync as rmSync3 } from "node:fs";
+import { join as join5, dirname as dirname3 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 
 // src/ip.mjs
@@ -11972,13 +12191,13 @@ function isValidIpv4(value) {
 }
 
 // src/settings.mjs
-var SETTINGS_REL = join4("dsh-relay", "settings.json");
+var SETTINGS_REL = join5("dsh-relay", "settings.json");
 function settingsPath() {
-  return join4(process.env.DSH_HOME ?? join4(homedir2(), ".dsh"), SETTINGS_REL);
+  return join5(process.env.DSH_HOME ?? join5(homedir2(), ".dsh"), SETTINGS_REL);
 }
 function read() {
   try {
-    const raw = JSON.parse(readFileSync5(settingsPath(), "utf8"));
+    const raw = JSON.parse(readFileSync6(settingsPath(), "utf8"));
     return raw && typeof raw === "object" ? raw : {};
   } catch {
     return {};
@@ -11986,8 +12205,8 @@ function read() {
 }
 function write(s) {
   try {
-    mkdirSync3(dirname3(settingsPath()), { recursive: true });
-    writeFileSync3(settingsPath(), JSON.stringify(s, null, 2), { mode: 384 });
+    mkdirSync4(dirname3(settingsPath()), { recursive: true });
+    writeFileSync4(settingsPath(), JSON.stringify(s, null, 2), { mode: 384 });
   } catch {
   }
   return s;
@@ -12094,14 +12313,14 @@ var name = "dsh-session-hopper";
 var inject = ["connection", "webServer"];
 var PIN_RE = /^[a-zA-Z0-9]{8}$/;
 function homeDir() {
-  return process.env.DSH_HOME ?? join5(homedir3(), ".dsh");
+  return process.env.DSH_HOME ?? join6(homedir3(), ".dsh");
 }
 function pinPath(kind) {
-  return join5(homeDir(), "dsh-relay", kind === "public" ? "token" : "token-lan");
+  return join6(homeDir(), "dsh-relay", kind === "public" ? "token" : "token-lan");
 }
 function readPin(kind) {
   try {
-    const v = readFileSync6(pinPath(kind), "utf8").trim();
+    const v = readFileSync7(pinPath(kind), "utf8").trim();
     if (PIN_RE.test(v)) return v;
   } catch {
   }
@@ -12109,8 +12328,8 @@ function readPin(kind) {
 }
 function writePin(kind, value) {
   try {
-    mkdirSync4(dirname4(pinPath(kind)), { recursive: true });
-    writeFileSync4(pinPath(kind), value, { mode: 384 });
+    mkdirSync5(dirname4(pinPath(kind)), { recursive: true });
+    writeFileSync5(pinPath(kind), value, { mode: 384 });
   } catch {
   }
   return value;
@@ -12143,7 +12362,7 @@ function apply(ctx, config = {}, internals = {}) {
   const dshHost = internals.dshHost ?? ctx.webServer?.host ?? "127.0.0.1";
   const pluginVersion = (() => {
     try {
-      return JSON.parse(readFileSync6(new URL("../package.json", import.meta.url), "utf8")).version;
+      return JSON.parse(readFileSync7(new URL("../package.json", import.meta.url), "utf8")).version;
     } catch {
       return "";
     }
@@ -12222,7 +12441,7 @@ function apply(ctx, config = {}, internals = {}) {
     log: logger
   });
   let sessionHost = null;
-  const preferences = createPreferences(join5(home, "dsh-relay", "session-permissions.json"), relayUrl);
+  const preferences = createPreferences(join6(home, "dsh-relay", "session-permissions.json"), relayUrl);
   if (nativeEnabled && typeof ctx.webServer?.registerUpgrade === "function") {
     ctx.inject?.(["connection:authentication"], (scope) => {
       const roster = () => service.sessionPeers();
@@ -12251,7 +12470,12 @@ function apply(ctx, config = {}, internals = {}) {
     });
   }
   const updater = createUpdateRunner(ctx, { name, currentVersion: pluginVersion, release: config.updateRelease, restart: internals.restart ?? managedRestart(ctx, home) });
-  const sessions = createSessionAccess({ service, host: () => sessionHost, preferences, updater });
+  const archiveSchedule = createIdleSchedule({ home, profileDir, call: (payload) => sessions.call(payload) });
+  const sessions = createSessionAccess({ service, host: () => sessionHost, preferences, updater, archivePulse: archiveSchedule.pulse });
+  ctx.inject?.(["std:timer"], (scope) => {
+    const detach = archiveSchedule.attach(scope);
+    scope.effect(() => detach, "dsh-session-hopper: cancel idle session reminders");
+  });
   const maintenance = setInterval(() => {
     void sessions.tick();
   }, 15e3);
@@ -12292,6 +12516,9 @@ function apply(ctx, config = {}, internals = {}) {
     switch (endpoint) {
       case "relay.session":
         try {
+          if (payload?.op === "idleSchedule") return ok({ ok: true, value: archiveSchedule.info() });
+          if (payload?.op === "idleScheduleSet") return ok({ ok: true, value: archiveSchedule.configure(payload) });
+          if (payload?.op === "idleCheck") return ok({ ok: true, value: await archiveSchedule.run() });
           return ok({ ok: true, value: await sessions.call(payload) });
         } catch (error) {
           return ok({ ok: false, code: sessionError2(error) });
@@ -12376,6 +12603,7 @@ function apply(ctx, config = {}, internals = {}) {
         if (payload?.confirm !== true) return fail3("\u6062\u590D\u51FA\u5382\u9700\u8981\u786E\u8BA4 | reset requires confirmation");
         service.stopRelay();
         service.enrollCancel();
+        archiveSchedule.reset();
         preferences.reset();
         sessions.clear();
         resetSettings();
@@ -12405,6 +12633,7 @@ function apply(ctx, config = {}, internals = {}) {
   });
   ctx.effect(() => async () => {
     disposed = true;
+    archiveSchedule.dispose();
     clearInterval(maintenance);
     sessions.clear();
     try {

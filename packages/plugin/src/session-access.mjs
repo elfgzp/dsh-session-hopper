@@ -27,8 +27,13 @@ function command(p) {
   else if (p.op !== 'catalog') cmd.workspaceId = id(p.workspaceId);
   if (['read','send','cancel','organize'].includes(p.op)) cmd.sessionId = id(p.sessionId);
   if (p.op==='organize') {
-    if (!['archive','restore','pin','unpin','rename','fork','read','unread'].includes(p.action)) fail('INVALID');
+    if (!['archive','archiveIfIdle','restore','pin','unpin','rename','fork','read','unread'].includes(p.action)) fail('INVALID');
     cmd.action=p.action;
+    // Separate action so an older host cannot silently discard the condition.
+    if (p.action==='archiveIfIdle') {
+      if (!Number.isSafeInteger(p.expectedUpdatedAt) || p.expectedUpdatedAt<=0) fail('INVALID');
+      cmd.expectedUpdatedAt=p.expectedUpdatedAt;
+    }
     if (p.action==='read') {
       if (!Number.isSafeInteger(p.throughTurn) || p.throughTurn<0) fail('INVALID');
       cmd.throughTurn=p.throughTurn;
@@ -71,7 +76,7 @@ function sessionPage(rows, after) {
   return {items,next};
 }
 
-export function createSessionAccess({service,host,preferences,updater}) {
+export function createSessionAccess({service,host,preferences,updater,archivePulse}) {
   const grants = new Map();
   let local = null;
   const inbox=createInbox({preferences,updater,roster});
@@ -138,7 +143,7 @@ export function createSessionAccess({service,host,preferences,updater}) {
       local:p.id===r.self, online:live.has(p.id) || p.online===true,
       instance:live.get(p.id) ?? '', capable:live.has(p.id) && (p.id!==r.self || !!h?.available()),
     }));
-    return {self:r.self,instance:r.instance,peers,workspaces,registryComplete};
+    return {self:r.self,instance:r.instance,peers,workspaces,registryComplete,...(archivePulse?.() ?? {})};
   }
 
   // Remember only a digest and the small write acknowledgement, never a transcript.
@@ -158,7 +163,7 @@ export function createSessionAccess({service,host,preferences,updater}) {
       };
       const spaces = await h.workspaces();
       check(g,h);
-      if (op==='catalog') return {workspaces:spaces,all:true};
+      if (op==='catalog') return {workspaces:spaces,all:true,...(archivePulse?.() ?? {})};
       if (op==='list' && cmd.all) {
         const registered=new Set(spaces.map(w=>w.id));
         const rows=await h.list(options);
@@ -190,6 +195,7 @@ export function createSessionAccess({service,host,preferences,updater}) {
         case 'send': return h.send({workspaceId,sessionId,text,authorized,onDispatch});
         case 'cancel': return h.cancel({workspaceId,sessionId,authorized,onDispatch});
         case 'organize': return h.organize({workspaceId,sessionId,action:cmd.action,title:cmd.title,
+          ...(cmd.action==='archiveIfIdle' ? {expectedUpdatedAt:cmd.expectedUpdatedAt} : {}),
           throughTurn:cmd.throughTurn,authorized,onDispatch});
         default: fail('INVALID');
       }

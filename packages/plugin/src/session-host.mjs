@@ -135,8 +135,10 @@ export function createSessionHost(ctx, getReading=()=>ctx.sessionStatus) {
     for (const ws of workspaces) {
       for (const id of members(ws)) membership.set(id, ws.id);
     }
-    const archived = new Set(registry.archivedSessionIds);
-    const pins = new Map((registry.pinnedSessionIds ?? []).map((id,i)=>[id,i]));
+    const {archivedSessionIds,pinnedSessionIds}=registry;
+    const archived = new Set(archivedSessionIds);
+    const pins = new Map((pinnedSessionIds ?? []).map((id,i)=>[id,i]));
+    const knownState=Array.isArray(archivedSessionIds) && Array.isArray(pinnedSessionIds);
     const manageable = details && ['archiveSession','unarchiveSession','pinSession','unpinSession']
       .every(method=>typeof registry[method]==='function');
     const results = [];
@@ -146,13 +148,17 @@ export function createSessionHost(ctx, getReading=()=>ctx.sessionStatus) {
       const hidden=archived.has(id);
       if (membership.has(id) && (filter==='all' || hidden===(filter==='archived')) && visible(item, created)) {
         const info=metadata(item, membership.get(id));
-        if (manageable) Object.assign(info,{manageable:true,archived:hidden,pinned:pins.has(id),pinRank:pins.get(id)});
+        // The requester applies its age threshold. Only the owner can establish
+        // eligibility, both for the preview and at the point of confirmation.
+        const idleArchive=knownState && !hidden && !pins.has(id) && item.blank===false && item.running===false &&
+          Number.isSafeInteger(info.updatedAt) && info.updatedAt>0;
+        if (manageable) Object.assign(info,{manageable:true,archived:hidden,pinned:pins.has(id),pinRank:pins.get(id),idleArchive});
         if (manageable && !hidden && reading) {
           const record=reading.get(id);
           info.completedTurn=record?.completedTurn??0;
           info.unread=record?.manualUnread===true || info.completedTurn>(record?.readTurn??0);
         }
-        results.push({ info, busy: item.running === true });
+        results.push({ info, busy: item.running === true, idleArchive });
       }
     }
     return results;
@@ -176,14 +182,22 @@ export function createSessionHost(ctx, getReading=()=>ctx.sessionStatus) {
     workspaces: () => run((_, registry) => registry.list().map(ws => ({ id: ws.id, name: ws.title }))),
     list: ({workspaceId, filter, metadata} = {}) => run(async (controller, registry, signal) =>
       (await catalog(controller, registry, signal, workspaceId, filter, metadata)).map(entry => entry.info)),
-    organize: (request={}) => withSession(request, async (controller,_signal,{info,busy},registry)=>{
+    organize: (request={}) => withSession(request, async (controller,_signal,{info,busy,idleArchive},registry)=>{
       const {action,title}=request;
       const sessionId=info.id;
-      if (action==='archive' && busy) throw new HostError('BUSY');
+      if ((action==='archive' || action==='archiveIfIdle') && busy) throw new HostError('BUSY');
+      if (action==='archiveIfIdle') {
+        const expected=request.expectedUpdatedAt;
+        if (!Number.isSafeInteger(expected) || expected<=0) throw new HostError('INVALID');
+        if (!idleArchive || info.updatedAt!==expected ||
+            registry.pinnedSessionIds?.includes(sessionId)!==false ||
+            registry.archivedSessionIds?.includes(sessionId)!==false) throw new HostError('REQUEST_CONFLICT');
+      }
       const runWrite=fn=>{request.onDispatch?.();return fn()};
       try {
         switch(action) {
           // The registry performs a final activity check. Do not stop running work.
+          case 'archiveIfIdle':
           case 'archive': await runWrite(()=>registry.archiveSession(sessionId)); break;
           case 'restore': await runWrite(()=>registry.unarchiveSession(sessionId)); break;
           case 'pin': await runWrite(()=>registry.pinSession(sessionId)); break;

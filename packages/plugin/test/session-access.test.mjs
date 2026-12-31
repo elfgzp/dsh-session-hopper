@@ -258,6 +258,51 @@ test('only a paired native peer can organize rows and replayed writes are dedupl
  await assert.rejects(nodes.laptop.call(payload),denied);
 });
 
+test('guarded archive binds the preview timestamp to the native request and its replay receipt',async()=>{
+  const peer={id:'dest',instance:'d',mutual:true,native:true};
+  const source={id:'source',instance:'s',mutual:true,native:true};
+  const writes=[];
+  const host={available:()=>true,workspaces:async()=>[{id:'allowed'}],
+    organize:async args=>{writes.push(args);return {ok:true}}};
+  const server=createSessionAccess({service:{sessionPeers:()=>({self:peer.id,instance:peer.instance,peers:[source]})},host:()=>host});
+  const client=createSessionAccess({service:{
+    sessionPeers:()=>({self:source.id,instance:source.instance,peers:[peer]}),
+    requestSession:async({body})=>server.receive({from:source.id,instance:source.instance,body}),
+  },host:()=>host});
+  const cmd={op:'organize',action:'archiveIfIdle',target:peer.id,instance:peer.instance,...base,
+    sessionId:'one',requestId:randomUUID(),expectedUpdatedAt:123};
+  for (const expectedUpdatedAt of [undefined,null,0,-1,0.5,'123',Number.MAX_SAFE_INTEGER+1])
+    await assert.rejects(client.call({...cmd,expectedUpdatedAt}),{code:'INVALID'});
+  assert.deepEqual(await client.call(cmd),{ok:true});
+  await client.call(cmd);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].action,'archiveIfIdle');
+  assert.equal(writes[0].expectedUpdatedAt,123);
+  await assert.rejects(client.call({...cmd,expectedUpdatedAt:124}),{code:'REQUEST_CONFLICT'});
+  source.native=false;
+  await assert.rejects(client.call({...cmd,requestId:randomUUID()}),denied);
+  assert.equal(writes.length,1);
+});
+
+test('archive reminder metadata is read fresh from the owner and restricted to device and catalog replies',async()=>{
+  const peer={id:'source',instance:'s',mutual:true,native:true};
+  const service={
+    sessionPeers:()=>({self:'dest',instance:'d',peers:[peer]}),
+    peers:()=>({self:'dest',peers:[{id:'dest'},peer]}),
+  };
+  let pulse;
+  const host={available:()=>true,workspaces:async()=>[],list:async()=>[]};
+  const api=createSessionAccess({service,host:()=>host,archivePulse:()=>pulse});
+  const remote=body=>api.receive({from:peer.id,instance:peer.instance,body});
+  assert.equal(Object.hasOwn(await api.call({op:'devices'}),'idlePulse'),false);
+  pulse={idlePulse:{at:123,months:1}};
+  assert.deepEqual((await api.call({op:'devices'})).idlePulse,pulse.idlePulse);
+  assert.deepEqual((await remote({op:'catalog',idlePulse:{at:1,months:6}})).value.idlePulse,pulse.idlePulse);
+  assert.deepEqual((await remote({op:'list',all:true,page:true})).value,{items:[],next:null});
+  peer.mutual=false;
+  assert.deepEqual(await remote({op:'catalog'}),{ok:false,code:'DENIED'});
+});
+
 test('owner settings work offline, ignore unpaired releases and require explicit confirmation for install',async()=>{
   const calls=[];
   let live;

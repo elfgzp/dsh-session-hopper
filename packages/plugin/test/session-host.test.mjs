@@ -216,6 +216,59 @@ test('rc.1 summary title is a string or null for both cached and sequenced data'
   assert.equal((await host.read(target)).title,'Cached title');
 });
 
+function archiveFixture() {
+  const f=fixture();
+  const {registry,calls}=f;
+  registry.pinnedSessionIds=[];
+  for (const op of ['pinSession','unpinSession','unarchiveSession'])registry[op]=()=>{};
+  registry.archiveSession=async id=>{calls.push(['archive',id]);registry.archivedSessionIds.push(id)};
+  const archive=(extra={})=>f.host.organize({...target,action:'archiveIfIdle',expectedUpdatedAt:123,...extra});
+  return {...f,archive};
+}
+
+test('idle review advertises eligibility only in detailed native rows, without reading messages',async()=>{
+  const {host,registry,calls,items}=archiveFixture();
+  await host.create({workspaceId:'ws'});
+  calls.length=0;
+  const rows=()=>host.list({metadata:true,workspaceId:'ws',filter:'all'});
+  assert.deepEqual((await rows()).map(r=>[r.id,r.idleArchive]),[['created',false],['live',false],['cold',true]]);
+  assert.ok((await host.list()).every(r=>!Object.hasOwn(r,'idleArchive')));
+  const cold=async()=>(await rows()).find(r=>r.id==='cold');
+  registry.pinnedSessionIds.push('cold');
+  assert.equal((await cold()).idleArchive,false);
+  registry.pinnedSessionIds=[];
+  registry.archivedSessionIds.push('cold');
+  assert.equal((await cold()).idleArchive,false);
+  registry.archivedSessionIds=[];
+  items.find(r=>r.sessionId==='cold').updatedAt=0;
+  assert.equal((await cold()).idleArchive,false);
+  assert.deepEqual(calls,[]);
+});
+
+test('idle archive rechecks the target at confirmation and never stops active work',async()=>{
+  for(const [change,code] of [
+    [f=>f.items[1].updatedAt++,'REQUEST_CONFLICT'],
+    [f=>f.items[1].running=true,'BUSY'],
+    [f=>f.registry.pinnedSessionIds.push('cold'),'REQUEST_CONFLICT'],
+    [f=>f.registry.archivedSessionIds.push('cold'),'SESSION_NOT_FOUND'],
+    [f=>f.workspaces[0].sessionIds=[],'SESSION_NOT_FOUND'],
+    [f=>f.items[1].blank=true,'SESSION_NOT_FOUND'],
+    [f=>delete f.registry.pinnedSessionIds,'REQUEST_CONFLICT'],
+  ]){
+    const f=archiveFixture();
+    assert.ok((await f.host.list({metadata:true})).find(r=>r.id==='cold').idleArchive);
+    change(f);
+    await assert.rejects(f.archive({onDispatch:()=>f.calls.push('dispatch')}),error(code));
+    assert.deepEqual(f.calls,[]);
+  }
+  const {archive,registry,calls}=archiveFixture();
+  await assert.rejects(archive({expectedUpdatedAt:undefined}),error('INVALID'));
+  await assert.rejects(archive({authorized:()=>false}),error('DENIED'));
+  assert.deepEqual(await archive(),{ok:true});
+  assert.deepEqual(calls,[['archive','cold']]);
+  assert.deepEqual(registry.archivedSessionIds,['cold']);
+});
+
 test('native row actions keep the workspace slot, reject busy sessions and never stop work',async()=>{
  const {host,registry,controller,calls}=fixture();
  registry.pinnedSessionIds=[];

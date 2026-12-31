@@ -2,6 +2,7 @@
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { RELAY_RPC_CHANNEL, RELAY_ENDPOINTS, redactStatus, relayLocationEntries, relayPeerDisplayName } from './api.js';
 
+import { IdleSettings } from './idle-settings.jsx';
 import { DeviceSettings } from './device-settings.jsx';
 import { createNotices, NoticeArea } from './notices.jsx';
 import { PluginUpdate, RemoteVersion } from './plugin-update.jsx';
@@ -822,6 +823,7 @@ function RelaySettingsTab({ rpcCall, t, sessionCall }) {
     h('div', { style: S.body },
       h('div', { style: { ...S.muted, marginTop: -6, marginBottom: 4 } }, t('appSub')),
       sessionCall && h(PluginUpdate,{call:sessionCall,text:localeEn?(_,en)=>en:zh=>zh}),
+      sessionCall && h(IdleSettings,{call:sessionCall,text:localeEn?(_,en)=>en:zh=>zh}),
       mode === 'relay' && phase === 'reconnecting' && rs.attempts ? h('div', { style: { ...S.warn, marginBottom: 6 } }, tf('retryInfo', { n: rs.attempts, s: rs.nextRetryAt ? Math.max(0, Math.ceil((rs.nextRetryAt - Date.now()) / 1000)) : '—' })) : null,
       error ? h('div', { style: { ...S.err, marginBottom: 6 } }, t('errPrefix') + errText(error)) : null,
       Array.isArray(st?.sessionDevices) ? h('button', {

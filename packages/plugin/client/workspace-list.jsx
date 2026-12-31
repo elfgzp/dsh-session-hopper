@@ -1,6 +1,7 @@
 import * as React from 'react';
 import {createPortal} from 'react-dom';
 import {deviceColors} from './device-colors.js';
+import {useIdleReview} from './idle-review.jsx';
 import {useBatchArchive} from './batch-archive.jsx';
 import {workspaceGroups} from './workspace-groups.js';
 import {nativeArchiveFilter, sortRows} from './session-order.js';
@@ -546,11 +547,12 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   const tabs=!state.inView && (state.panes.some(p=>p.local && p.key===state.focused) ||
     (!state.focused && !!state.pinnedKeys?.length)) &&
     <LocalTabs desk={desk} state={state} text={text} colors={colors} snap={snap} onSettings={()=>onOpen('',true)}/>;
+  const idleReview=useIdleReview({index,snap,scope,active,text,colors});
   // Collect visible rows before evaluating the batch action.
   const header = () => <WorkspaceMenu button={button} area={area} busy={busy} text={text}
     mode={active ? mode : 'native'} order={order?.mode || order} filter={filter}
     group={choose} sort={setOrder} archive={setFilter}
-    batch={active ? batch.action() : null} manage={()=>onOpen('',true)} settingsIcon={<SettingsIcon/>}/>;
+    review={active ? idleReview.open : null} batch={active ? batch.action() : null} manage={()=>onOpen('',true)} settingsIcon={<SettingsIcon/>}/>;
   if (!active) return <>{header()}{tabs}</>;
   const list=<>
     {snap.error && <button className="rmMore" onClick={()=>index.refresh()}>{text('重新连接','Reconnect')}</button>}
@@ -620,9 +622,10 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
       </section>;
     })}
   </>;
-  return <>{header()}{tabs}
+  return <>{header()}{tabs}{idleReview.modal}
     {createPortal(<div data-relay-index={mode}>
     <style>{css}</style>
+    {idleReview.notice}
     {batch.toolbar()}
     {status && <div role="alert">{status}</div>}
     {list}
@@ -638,6 +641,12 @@ const css=pickerCss+`
 [data-relay-index] button{background:transparent;color:inherit;border:none;cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap;min-height:29px;font:inherit;text-align:left;padding:4px 7px;border-radius:7px}
 [data-relay-index] button:hover{background:var(--hover)}
 [data-relay-index] button:disabled{opacity:.5;cursor:default}
+[data-relay-index] .riNotice{background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:8px;color:var(--accent);display:flex;align-items:center;margin:4px 3px 7px;font-size:12px}
+[data-relay-index] .riNotice button{min-height:34px}
+[data-relay-index] .riNotice button:first-child{flex:1}
+[data-relay-index] .riNotice button:last-child{font-size:16px;color:var(--muted);min-width:31px;justify-content:center}
+[data-relay-index] .riNotice span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+[data-relay-index] .riNotice strong{margin-left:auto;font-weight:500}
 [data-relay-index] .rmBatch{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px;padding:2px 4px;color:var(--accent)}
 [data-relay-index] .rmBatch[data-selecting]{position:sticky;top:0;z-index:3;background:var(--dsw-alias-bg-layer-1,Canvas)}
 [data-relay-index]:has(.rmCheck){position:relative}

@@ -1,3 +1,4 @@
+import { scanIdle, archiveSelection } from '../src/idle-archive.mjs';
 import { createRegistryFilter } from './api.js';
 
 // Only session metadata belongs in this index. Every route is scoped to the
@@ -43,7 +44,7 @@ export function createMachineIndex(call) {
       // Carry the negotiated scope alongside its cursor for subsequent pages.
       const catalog = append ? item : local ? state.devices : await call({ op: 'catalog', ...route });
       if (!current()) return;
-      const { workspaces } = catalog;
+      const { workspaces, idlePulse } = catalog;
       const all = !local && catalog.all === true;
       if (!local && !all && (workspaces.length !== 1 || !workspaces[0].id)) {
         cursors.delete(peer.id);
@@ -53,7 +54,7 @@ export function createMachineIndex(call) {
       const names = new Map(workspaces.filter(w => w?.id).map(w => [w.id, w.name || w.id]));
       if (all && !names.size) {
         cursors.delete(peer.id);
-        replace({ ...group(peer), all, loading: false });
+        replace({ ...group(peer), all, idlePulse, loading: false });
         return;
       }
       const request = local ? { op: 'localList' } : all
@@ -87,7 +88,7 @@ export function createMachineIndex(call) {
           seen.size + 1 < MAX_PAGES && rows.size < MAX_ROWS ? page.next : null;
       } while (!append && next && rows.size < depth);
       cursors.set(peer.id, seen);
-      replace({ peer, workspaces, ...(all ? { all } : {}), rows: [...rows.values()].sort(latest), next, loading: false, error: null });
+      replace({ peer, workspaces, idlePulse, ...(all ? { all } : {}), rows: [...rows.values()].sort(latest), next, loading: false, error: null });
     } catch (e) {
       if (!current()) return;
       cursors.delete(peer.id);
@@ -200,5 +201,11 @@ export function createMachineIndex(call) {
     return failed;
   }
   return { get: () => state, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    scanIdle:options=>scanIdle(call,options),
+    async confirmIdle(report,selected,active,progress){
+      const result=await archiveSelection(call,report,selected,active,progress);
+      if(active())await refresh();
+      return result;
+    },
     refresh, more, clear, prune, setFilter, organize, archiveMany };
 }
