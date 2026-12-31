@@ -3776,40 +3776,48 @@ function createSessionDesk(call, navigate) {
     update({ visible: [other, key] });
     await resume(other);
   }
-  function restorePins(entries, { devices, rows }) {
+  function restorePins(entries, { devices, rows, groups = [], filter }, order = []) {
     if (!devices || state.devices && (devices.self !== state.devices.self || devices.instance !== state.devices.instance)) return;
-    const panes = [...state.panes], pins = /* @__PURE__ */ new Set();
-    for (const entry of entries) {
-      const row = rows.find((r) => !r.archived && r.id === entry.sessionId && r.peer.id === entry.target && r.workspaceId === entry.workspaceId);
-      const d = row?.peer;
+    const panes = [...state.panes], pins = /* @__PURE__ */ new Set(), restored = [];
+    const matches = (p, item) => !p.retired && p.target === item.target && p.workspaceId === item.workspaceId && p.sessionId === item.sessionId;
+    for (const entry of [...order, ...entries]) {
+      if (panes.some((p) => matches(p, entry))) continue;
+      const row = rows.find((r) => r.id === entry.sessionId && r.peer.id === entry.target && r.workspaceId === entry.workspaceId);
+      const group2 = groups.find((g) => g.peer.id === entry.target);
+      const d = devices.peers.find((p) => p.id === entry.target);
+      if (row?.archived || group2?.error || group2?.loading || entry.resumeId && entry.resumeId !== d?.resumeId) continue;
+      if (row ? row.peer.instance !== d?.instance : !order.includes(entry) || !(group2?.next || filter === "archived") || !group2?.workspaces.some((w) => w.id === entry.workspaceId)) continue;
       if (!d?.online || !d.capable || !d.instance || !d.local && (d.mutual === false || d.pairing && !d.mutual)) continue;
-      let tab = panes.find((p) => !p.retired && p.target === d.id && p.instance === d.instance && p.workspaceId === row.workspaceId && p.sessionId === row.id);
-      if (!tab) {
-        if (d.native && !d.local && panes.filter((p) => p.native && !p.retired && !p.local).length >= 6) continue;
-        tab = {
-          key: String(++sequence),
-          target: d.id,
-          instance: d.instance,
-          resumeId: d.resumeId,
-          workspaceId: row.workspaceId,
-          sessionId: row.id,
-          title: row.title,
-          name: d.name,
-          native: !!(d.native || d.local),
-          local: !!d.local,
-          messages: [],
-          draft: "",
-          blocked: "HIDDEN"
-        };
-        panes.push(tab);
-      }
-      pins.add(tab.key);
+      if (d.native && !d.local && panes.filter((p) => p.native && !p.retired && !p.local).length >= 6) continue;
+      panes.push({
+        key: String(++sequence),
+        target: d.id,
+        instance: d.instance,
+        resumeId: d.resumeId,
+        workspaceId: entry.workspaceId,
+        sessionId: entry.sessionId,
+        title: row?.title,
+        name: d.name,
+        native: !!(d.native || d.local),
+        local: !!d.local,
+        messages: [],
+        draft: "",
+        blocked: "HIDDEN"
+      });
     }
-    if (!pins.size) return;
+    for (const entry of entries) {
+      const tab = panes.find((p) => matches(p, entry));
+      if (tab && (order.some((p) => matches(p, entry)) || rows.some((r) => !r.archived && r.peer.id === tab.target && r.peer.instance === tab.instance && r.workspaceId === tab.workspaceId && r.id === tab.sessionId))) pins.add(tab.key);
+    }
+    for (const entry of order) {
+      const tab = panes.find((p) => matches(p, entry));
+      if (tab && !restored.includes(tab)) restored.push(tab);
+    }
+    for (const tab of panes) if (!restored.includes(tab)) restored.push(tab);
     for (const key of state.pinnedKeys) pins.add(key);
     const pinnedKeys = [...pins];
-    if (pinnedKeys.length === state.pinnedKeys.length && pinnedKeys.every((k, i) => state.pinnedKeys[i] === k)) return;
-    update({ devices: state.devices ?? devices, panes, pinnedKeys });
+    if (restored.length === state.panes.length && restored.every((p, i) => p === state.panes[i]) && pinnedKeys.length === state.pinnedKeys.length && pinnedKeys.every((k, i) => state.pinnedKeys[i] === k)) return;
+    update({ devices: state.devices ?? devices, panes: restored, pinnedKeys });
   }
   function togglePin(key) {
     if (!pane(key)) return;
@@ -3981,6 +3989,7 @@ function createSessionDesk(call, navigate) {
     }
     update({
       inView: true,
+      restoring: !!position,
       preview,
       preferences,
       empty: !!entry?.empty || !!indexed,
@@ -4027,7 +4036,11 @@ function createSessionDesk(call, navigate) {
       return;
     }
     if (position && !target && !entry && !preview && !state.panes.length) {
-      return restore(position, ticket);
+      try {
+        return await restore(position, ticket);
+      } finally {
+        if (ticket === clock) update({ restoring: false });
+      }
     }
     if (entry?.tab) {
       const current = pane(entry.tab);
@@ -4120,7 +4133,7 @@ function createSessionDesk(call, navigate) {
     selection++;
     listing++;
     reads.clear();
-    update({ inView: false, preview: false, preferences: false, ...emptyPages(), workspaces: [], panes: state.panes.map((p) => ({
+    update({ inView: false, restoring: false, preview: false, preferences: false, ...emptyPages(), workspaces: [], panes: state.panes.map((p) => ({
       ...p,
       title: p.native ? p.title : "",
       workspace: "",
@@ -4387,7 +4400,7 @@ function DeviceTree({ desk, state, text, onShow, colors }) {
   }))));
 }
 function tabTitle(p, text) {
-  return reconnecting(p) ? text("\u6B63\u5728\u91CD\u8FDE\u2026", "Reconnecting\u2026") : p.blocked && p.blocked !== "HIDDEN" ? text("\u6682\u505C\u8BBF\u95EE", "Access paused") : p.deviceSettings ? text("DSH \u8BBE\u7F6E", "DSH settings") : p.title || text("\u65B0\u4F1A\u8BDD", "New session");
+  return reconnecting(p) ? text("\u6B63\u5728\u91CD\u8FDE\u2026", "Reconnecting\u2026") : p.blocked && p.blocked !== "HIDDEN" ? text("\u6682\u505C\u8BBF\u95EE", "Access paused") : p.deviceSettings ? text("DSH \u8BBE\u7F6E", "DSH settings") : p.title || (p.sessionId ? text("\u672A\u547D\u540D\u4F1A\u8BDD", "Untitled") : text("\u65B0\u4F1A\u8BDD", "New session"));
 }
 function ChatTabs({ desk, state, text, colors, switching, onPick, available }) {
   const close = (key, which) => desk.close(key, which, () => window.confirm(text(
@@ -5083,8 +5096,145 @@ function savePins(scope, panes, storage) {
   } catch {
   }
 }
+var identity = (p) => JSON.stringify([p.target, p.workspaceId, p.sessionId]);
+var fingerprint = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+function tabRoutes(items) {
+  const unique = /* @__PURE__ */ new Map();
+  for (const p of items) {
+    const entry = route(p);
+    if (!entry || p.retired || p.deviceSettings || p.companion || ["DENIED", "SESSION_NOT_FOUND", "WORKSPACE_NOT_FOUND"].includes(p.blocked)) continue;
+    if (fingerprint(p.resumeId)) entry.resumeId = p.resumeId;
+    if (p.selected === true) entry.selected = true;
+    unique.set(identity(entry), entry);
+    if (unique.size >= 100) break;
+  }
+  return [...unique.values()];
+}
+function loadTabs(scope, storage) {
+  if (!scope) return [];
+  try {
+    const raw = (storage || window.localStorage).getItem(scope + ".tabs");
+    if (!raw || raw.length > 96 * 1024) return [];
+    const items = JSON.parse(raw);
+    return Array.isArray(items) ? tabRoutes(items) : [];
+  } catch {
+    return [];
+  }
+}
+function saveTabs(scope, tabs, storage) {
+  if (!scope) return;
+  try {
+    const store = storage || window.localStorage;
+    if (tabs.length) store.setItem(scope + ".tabs", JSON.stringify(tabRoutes(tabs)));
+    else store.removeItem(scope + ".tabs");
+  } catch {
+  }
+}
+function trackTabs(desk, scope, self, storage) {
+  let saved = loadTabs(scope, storage), pins = loadPins(scope, storage);
+  let position = loadPosition(scope, storage);
+  let first = true, opening = false, merging = false, previousLive = /* @__PURE__ */ new Set();
+  let lastPins = "[]", previousTabs;
+  function storePosition(next) {
+    if (JSON.stringify(position) === JSON.stringify(next)) return;
+    position = next;
+    savePosition(scope, next, storage);
+  }
+  function persist() {
+    const s = desk.get();
+    if (opening && (s.inView === false || s.inView && !s.restoring || s.error || s.problem)) opening = false;
+    if (!scope || merging || s.devices?.self !== self) return;
+    if (opening && !s.panes.length) return;
+    if (!s.panes.length && !previousLive.size) return;
+    const current = s.panes.find((p) => p.key === s.focused);
+    const local = !s.inView && current?.local;
+    const live = tabRoutes(s.panes);
+    const byId = new Map(live.map((p) => [identity(p), p]));
+    const closed = (p) => previousLive.has(identity(p)) && !byId.has(identity(p));
+    const cleared = !s.panes.length && s.empty;
+    if (local || cleared || position?.entries.some(closed)) storePosition(null);
+    if (s.inView && !s.preferences && !s.switchLayout && !s.preview && !s.problem && !s.rechecking) {
+      const visible = capture(s);
+      if (visible && visible.entries.every((p) => byId.has(identity(p)))) storePosition(visible);
+    }
+    if (local && byId.has(identity(current))) byId.get(identity(current)).selected = true;
+    const signature = JSON.stringify(live);
+    if (signature !== previousTabs) {
+      const next = [];
+      for (const p of saved) {
+        const id = identity(p);
+        if (byId.has(id)) {
+          next.push(byId.get(id));
+          byId.delete(id);
+        } else if (!previousLive.has(id) && !cleared) next.push(p);
+      }
+      saved = next.concat([...byId.values()]);
+      previousTabs = signature;
+      saveTabs(scope, saved, storage);
+    }
+    const pinned = pinRoutes(s.pinnedKeys.map((key) => s.panes.find((p) => p.key === key)));
+    const pinSignature = JSON.stringify(pinned);
+    if (lastPins !== pinSignature || cleared) {
+      lastPins = pinSignature;
+      const remaining = new Set(pinned.map(identity));
+      pins = cleared ? [] : pinRoutes([...pins.filter((p) => remaining.has(identity(p)) || !previousLive.has(identity(p)) && !live.some((t) => identity(t) === identity(p))), ...pinned]);
+      savePins(scope, pins, storage);
+    }
+    previousLive = new Set(live.map(identity));
+  }
+  function prune(ids) {
+    pruneBookmarks(scope, ids, storage);
+    saved = saved.filter((p) => ids.has(p.target));
+    pins = pins.filter((p) => ids.has(p.target));
+    if (position?.entries.some((p) => !ids.has(p.target))) position = loadPosition(scope, storage);
+  }
+  function restore(snap, cancelled, open, openLocal) {
+    if (!scope || snap.loading || snap.error || snap.devices?.self !== self || !snap.devices.instance) return;
+    const s = desk.get();
+    if (opening && !s.panes.length && !s.error && !s.problem) return;
+    opening = false;
+    const replaced = new Set(saved.filter((p) => {
+      const d = snap.devices.peers.find((d2) => d2.id === p.target);
+      return p.resumeId && d?.online && d.capable && p.resumeId !== d.resumeId;
+    }).map((p) => p.target));
+    if (replaced.size) {
+      saved = saved.filter((p) => !replaced.has(p.target));
+      pins = pins.filter((p) => !replaced.has(p.target));
+      saveTabs(scope, saved, storage);
+      savePins(scope, pins, storage);
+      if (position?.entries.some((p) => replaced.has(p.target))) {
+        storePosition(null);
+      }
+    }
+    if (first) {
+      first = false;
+      if (!cancelled && !s.inView && !s.panes.length) {
+        const primary = position?.entries[position.focus];
+        const resume = resolvePosition(position, snap, self) || primary && position.entries.length === 2 && resolvePosition({ entries: [primary], focus: 0 }, snap, self);
+        if (resume) {
+          opening = true;
+          open(resume);
+          return;
+        }
+        const local = saved.find((p) => p.target === self && p.selected);
+        if (!position && local && snap.rows.some((r) => r.peer.local && r.peer.id === self && !r.archived && r.workspaceId === local.workspaceId && r.id === local.sessionId)) openLocal(local.sessionId);
+      }
+    }
+    if (!saved.length && !pins.length) return;
+    merging = true;
+    try {
+      desk.restorePins(pins, snap, saved);
+    } finally {
+      merging = false;
+    }
+    persist();
+  }
+  return { scope, restore, prune, stop: desk.subscribe(persist) };
+}
 function pruneBookmarks(scope, ids, storage) {
   const keep = (entry) => ids.has(entry.target);
+  const tabs = loadTabs(scope, storage);
+  if (!tabs.every(keep)) saveTabs(scope, tabs.filter(keep), storage);
   const pins = loadPins(scope, storage);
   if (!pins.every(keep)) savePins(scope, pins.filter(keep), storage);
   const position = loadPosition(scope, storage);
@@ -5151,6 +5301,7 @@ function createWorkspaceNavigation() {
       if (!doc?.addEventListener) return;
       const userAction = (event) => {
         const target = event.target;
+        if (event.isTrusted === false && !target?.closest?.("[data-sidebar-list-area]")) return;
         navigation.interaction++;
         navigation.cancelled = true;
         if (target?.closest?.("[data-relay-index]")) return;
@@ -5411,7 +5562,6 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
   React12.useEffect(() => navigation.bindScope(scope), [navigation, scope]);
   const native = React12.useSyncExternalStore(navigation.subscribe, navigation.get);
   const mode = native ? "native" : viewMode.scope === scope ? viewMode.mode : preferredMode(scope);
-  const startup = React12.useRef({ scope, position: null, initialized: false });
   const [status, setStatus] = React12.useState("");
   const [folded, fold] = React12.useState({});
   const [depth, setDepth] = React12.useState({});
@@ -5438,84 +5588,34 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       desk.sidebar(false);
     };
   }, [active, desk]);
-  const pins = React12.useRef(null);
   React12.useEffect(() => {
-    if (!scope) return;
-    const saved = pins.current = { entries: loadPins(scope) };
-    const current = () => {
-      const s = desk.get();
-      return s.pinnedKeys.map((key) => s.panes.find((p) => p.key === key));
-    };
-    const identity = (panes) => JSON.stringify(panes.map((p) => [p.target, p.workspaceId, p.sessionId]));
-    let previous = identity(current());
-    return desk.subscribe(() => {
-      if (desk.get().devices?.self !== self) return;
-      const tabs2 = current(), next = identity(tabs2);
-      if (previous === next) return;
-      previous = next;
-      if (saved.restoring) return;
-      saved.entries = [];
-      savePins(scope, tabs2);
-    });
-  }, [scope, self, desk]);
-  React12.useEffect(() => {
-    if (!scope || !active) return;
-    if (!startup.current.initialized && startup.current.scope === scope) {
-      startup.current = { scope, initialized: true, position: navigation.cancelled ? null : loadPosition(scope) };
+    if (navigation.history?.scope !== scope) {
+      navigation.history?.stop();
+      navigation.history = scope ? trackTabs(desk, scope, self) : null;
     }
-    let previous = null;
-    const save = () => {
-      const s = desk.get();
-      if (!s.inView && s.panes.some((p) => p.key === s.focused && p.local)) {
-        if (previous !== false) savePosition(scope, null);
-        previous = false;
-        return;
+    const history = navigation.history;
+    if (!history) return;
+    if (registry?.current.known && registry.self === self) {
+      const ids = /* @__PURE__ */ new Set([self, ...registry.remotes.map((p) => p.id)]);
+      if (!ids.has("")) history.prune(ids);
+    }
+  }, [scope, self, registry, navigation, desk]);
+  React12.useEffect(() => {
+    const history = navigation.history;
+    if (!history || !active || document.hidden) return;
+    history.restore(
+      snap,
+      navigation.cancelled,
+      (resume) => {
+        navigation.cancelled = true;
+        onOpen("", false, null, resume);
+      },
+      (id) => {
+        navigation.cancelled = true;
+        onLocal(id);
       }
-      if (!s.inView || s.preview || s.preferences || s.devices?.self !== self) return;
-      const position = capture(s);
-      const encoded = JSON.stringify(position);
-      if (encoded === previous || !position && (!previous || s.panes.length)) return;
-      previous = encoded;
-      startup.current.position = null;
-      savePosition(scope, position);
-    };
-    save();
-    return desk.subscribe(save);
-  }, [active, desk, scope, self, navigation]);
-  React12.useEffect(() => {
-    if (!scope || !registry?.current.known || registry.self !== self) return;
-    const ids = /* @__PURE__ */ new Set([self, ...registry.remotes.map((p) => p.id)]);
-    if (ids.has("")) return;
-    pruneBookmarks(scope, ids);
-    const saved = pins.current;
-    if (saved) saved.entries = saved.entries.filter((p) => ids.has(p.target));
-    const start = startup.current;
-    if (start.scope === scope && start.position) start.position = loadPosition(scope);
-  }, [registry, scope, self]);
-  React12.useEffect(() => {
-    const saved = pins.current;
-    if (!active || !scope || !saved?.entries.length || startup.current.position || snap.loading || snap.error || snap.devices?.self !== self || state.inView && !state.panes.length) return;
-    saved.restoring = true;
-    try {
-      desk.restorePins(saved.entries, snap);
-    } finally {
-      saved.restoring = false;
-    }
-  }, [scope, self, active, snap, desk, state.inView, state.panes.length]);
-  React12.useEffect(() => {
-    const start = startup.current;
-    if (!active || !scope || start.scope !== scope || !start.position) return;
-    if (navigation.cancelled || state.inView || state.panes.length) {
-      start.position = null;
-      return;
-    }
-    const resume = resolvePosition(start.position, snap, self);
-    if (resume && !document.hidden) {
-      start.position = null;
-      navigation.cancelled = true;
-      onOpen("", false, null, resume);
-    }
-  }, [active, scope, snap, self, state.inView, state.panes.length, onOpen, navigation]);
+    );
+  }, [active, scope, snap, navigation, desk, state.inView, state.panes.length, state.error, state.restoring, onOpen, onLocal]);
   React12.useEffect(() => {
     if (!active || !desk.warmup) return;
     const pool = desk.warmup;
@@ -5604,7 +5704,6 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
   function choose(value) {
     if (value === "native") {
       desk.warmup?.clear();
-      startup.current = { scope, initialized: true, position: null };
     }
     setMode({ scope, mode: value });
     rememberMode(scope, value);
@@ -5616,7 +5715,6 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
   const alert = text("\u4F1A\u8BDD\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u5217\u8868\u3002", "Session unavailable. Refresh the list.");
   const open = async (row, split = false) => {
     navigation.cancelled = true;
-    startup.current.position = null;
     if (row.archived) {
       setStatus(text("\u8BF7\u5148\u53D6\u6D88\u5F52\u6863\uFF0C\u518D\u6253\u5F00\u4F1A\u8BDD\u3002", "Unarchive the session to open it."));
       return;
@@ -5626,7 +5724,6 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
       if (row.peer.local && !(split && state.inView)) {
         if (row.id) onLocal(row.id);
         else await onLocalNew(row.workspaceId, row.fallback);
-        savePosition(scope, null);
       } else {
         const source = snap.devices && { self: snap.devices.self, instance: snap.devices.instance };
         const peer = row.peer;
@@ -5650,7 +5747,6 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
   };
   const openSettings = (peer) => {
     navigation.cancelled = true;
-    startup.current.position = null;
     setStatus("");
     try {
       if (peer.local) return onLocalSettings();
@@ -5737,7 +5833,7 @@ function WorkspaceList({ desk, index, t, busy, onOpen, onLocal, onLocalNew, onLo
   const canPair = (peer) => !peer.local && peer.online && peer.pairing === true && peer.mutual !== true;
   const connect = (peer) => canPair(peer) && /* @__PURE__ */ React12.createElement("button", { type: "button", className: "rmConnect", "data-rm-connect": peer.id, onClick: () => onOpen(peer.id, true) }, text("\u8FDE\u63A5", "Connect"));
   const hint = text("\u5C1A\u672A\u8FDE\u63A5\uFF0C\u8BF7\u5728\u8BBE\u5907\u7BA1\u7406\u4E2D\u8F93\u5165\u8BBE\u5907\u7801\u3002", "Enter the device code under Device management to connect.");
-  const tabs = !state.inView && (state.panes.some((p) => p.local && p.key === state.focused) || !state.focused && !!state.pinnedKeys?.length) && /* @__PURE__ */ React12.createElement(LocalTabs, { desk, state, text, colors, snap, onSettings: () => onOpen("", true) });
+  const tabs = !state.inView && (state.panes.some((p) => p.local && p.key === state.focused) || !state.focused && !!state.panes.length) && /* @__PURE__ */ React12.createElement(LocalTabs, { desk, state, text, colors, snap, onSettings: () => onOpen("", true) });
   const idleReview = useIdleReview({ index, snap, scope, active, text, colors });
   const header = () => /* @__PURE__ */ React12.createElement(
     WorkspaceMenu,
@@ -5958,7 +6054,7 @@ function startPreload({ win = globalThis.window, desk, index, call, disabled = (
     for (const group2 of snapshot) {
       if (pool.pending() >= Math.min(2, limit) || pool.size() >= limit) return;
       const p = group2.peer;
-      if (group2.loading || group2.error || !group2.workspaces?.some((w) => w.id) || !eligible2(p) || desk.get().panes.some((v) => v.native && !v.retired && v.target === p.id)) continue;
+      if (group2.loading || group2.error || !group2.workspaces?.some((w) => w.id) || !eligible2(p) || desk.get().panes.some((v) => v.native && !v.retired && v.blocked !== "HIDDEN" && v.target === p.id)) continue;
       const key = JSON.stringify([p.id, p.instance, p.resumeId]);
       if (seen.has(key)) continue;
       seen.add(key);

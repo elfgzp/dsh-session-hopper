@@ -9,7 +9,7 @@ import {SortableSession, useSessionSort} from './session-sort.jsx';
 import {WorkspaceMenu} from './workspace-menu.jsx';
 import {SessionActions} from './session-actions.jsx';
 import {ChatTabs,Computer,deskCss,pickerCss} from './session-desk.jsx';
-import {bookmarkKey, capture, loadPins, savePins, loadPosition, resolvePosition, savePosition, pruneBookmarks} from './session-bookmarks.js';
+import {bookmarkKey, trackTabs} from './session-bookmarks.js';
 
 const preference = 'dsh-relay.session-list.mode';
 function preferredMode(scope) {
@@ -57,6 +57,9 @@ export function createWorkspaceNavigation() {
       if (!doc?.addEventListener) return;
       const userAction = event => {
         const target = event.target;
+        // The mobile shell folds its sidebars with programmatic button
+        // clicks at boot. These must not cancel the user's saved focus.
+        if(event.isTrusted===false && !target?.closest?.('[data-sidebar-list-area]'))return;
         navigation.interaction++;
         navigation.cancelled = true;
         if (target?.closest?.('[data-relay-index]')) return;
@@ -239,7 +242,6 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   React.useEffect(()=>navigation.bindScope(scope),[navigation,scope]);
   const native = React.useSyncExternalStore(navigation.subscribe,navigation.get);
   const mode = native ? 'native' : viewMode.scope === scope ? viewMode.mode : preferredMode(scope);
-  const startup = React.useRef({scope, position: null, initialized:false});
   const [status,setStatus] = React.useState('');
   const [folded,fold] = React.useState({});
   const [depth, setDepth] = React.useState({});
@@ -263,83 +265,26 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
     view.addEventListener('change',sync);
     return ()=>{view.removeEventListener('change',sync);desk.sidebar(false);};
   },[active,desk]);
-  // Load pins after the visible-position restore has had a chance to run.
-  // A hidden pin must never make the desk look occupied during that restore.
-  const pins=React.useRef(null);
+  // Keep the writer attached to the desk across mobile drawer remounts.
   React.useEffect(()=>{
-    if(!scope)return;
-    const saved=pins.current={entries:loadPins(scope)};
-    const current=()=> {
-      const s=desk.get();
-      return s.pinnedKeys.map(key=>s.panes.find(p=>p.key===key));
-    };
-    const identity=panes=>JSON.stringify(panes.map(p=>[p.target,p.workspaceId,p.sessionId]));
-    let previous=identity(current());
-    return desk.subscribe(()=>{
-      if(desk.get().devices?.self!==self)return;
-      const tabs=current(), next=identity(tabs);
-      if(previous===next)return;
-      previous=next;
-      if(saved.restoring)return;
-      saved.entries=[];
-      savePins(scope,tabs);
-    });
-  },[scope,self,desk]);
-  // Never persist the desk itself. Unmounting the main panel also calls hide(),
-  // so only an explicit last-tab close should remove a previous position.
-  React.useEffect(()=>{
-    if (!scope || !active) return;
-    if (!startup.current.initialized && startup.current.scope === scope) {
-      startup.current = {scope, initialized:true, position:navigation.cancelled ? null : loadPosition(scope)};
+    if(navigation.history?.scope!==scope){
+      navigation.history?.stop();
+      navigation.history=scope ? trackTabs(desk,scope,self) : null;
     }
-    let previous = null;
-    const save = () => {
-      const s = desk.get();
-      if(!s.inView && s.panes.some(p=>p.key===s.focused && p.local)){
-        if(previous!==false)savePosition(scope,null);
-        previous=false;
-        return;
-      }
-      if (!s.inView || s.preview || s.preferences || s.devices?.self !== self) return;
-      const position = capture(s);
-      const encoded = JSON.stringify(position);
-      if (encoded === previous || (!position && (!previous || s.panes.length))) return;
-      previous = encoded;
-      startup.current.position = null;
-      savePosition(scope,position);
-    };
-    save();
-    return desk.subscribe(save);
-  },[active,desk,scope,self,navigation]);
-  React.useEffect(()=>{
-    if (!scope || !registry?.current.known || registry.self !== self) return;
-    const ids = new Set([self, ...registry.remotes.map(p=>p.id)]);
-    if (ids.has('')) return;
-    pruneBookmarks(scope,ids);
-    const saved=pins.current;
-    if (saved) saved.entries=saved.entries.filter(p=>ids.has(p.target));
-    const start=startup.current;
-    if (start.scope===scope && start.position) start.position=loadPosition(scope);
-  },[registry,scope,self]);
-  React.useEffect(()=>{
-    const saved=pins.current;
-    if(!active || !scope || !saved?.entries.length || startup.current.position ||
-       snap.loading || snap.error || snap.devices?.self!==self || (state.inView && !state.panes.length))return;
-    saved.restoring=true;
-    try {desk.restorePins(saved.entries,snap)}
-    finally {saved.restoring=false}
-  },[scope,self,active,snap,desk,state.inView,state.panes.length]);
-  React.useEffect(()=>{
-    const start = startup.current;
-    if (!active || !scope || start.scope !== scope || !start.position) return;
-    if (navigation.cancelled || state.inView || state.panes.length) { start.position = null; return; }
-    const resume = resolvePosition(start.position,snap,self);
-    if (resume && !document.hidden) {
-      start.position = null;
-      navigation.cancelled = true;
-      onOpen('',false,null,resume);
+    const history=navigation.history;
+    if(!history)return;
+    if(registry?.current.known && registry.self===self){
+      const ids=new Set([self,...registry.remotes.map(p=>p.id)]);
+      if(!ids.has(''))history.prune(ids);
     }
-  },[active,scope,snap,self,state.inView,state.panes.length,onOpen,navigation]);
+  },[scope,self,registry,navigation,desk]);
+  React.useEffect(()=>{
+    const history=navigation.history;
+    if(!history || !active || document.hidden)return;
+    history.restore(snap,navigation.cancelled,
+      resume=>{navigation.cancelled=true;onOpen('',false,null,resume)},
+      id=>{navigation.cancelled=true;onLocal(id)});
+  },[active,scope,snap,navigation,desk,state.inView,state.panes.length,state.error,state.restoring,onOpen,onLocal]);
 
   // A deliberate hover or press on the new chat button gives the remote DSH
   // time to boot. Don't start one on every device while rendering the list.
@@ -430,7 +375,6 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   function choose(value) {
     if (value === 'native') {
       desk.warmup?.clear();
-      startup.current = {scope, initialized:true, position:null};
     }
     setMode({scope,mode:value});
     rememberMode(scope,value);
@@ -442,7 +386,6 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   const alert = text('会话暂不可用，请刷新列表。','Session unavailable. Refresh the list.');
   const open = async (row,split=false) => {
     navigation.cancelled = true;
-    startup.current.position = null;
     if (row.archived) {
       setStatus(text('请先取消归档，再打开会话。','Unarchive the session to open it.'));
       return;
@@ -452,7 +395,6 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
       if (row.peer.local && !(split && state.inView)) {
         if (row.id) onLocal(row.id);
         else await onLocalNew(row.workspaceId,row.fallback);
-        savePosition(scope,null);
       } else {
         const source=snap.devices && {self:snap.devices.self,instance:snap.devices.instance};
         const peer=row.peer;
@@ -476,7 +418,6 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
   };
   const openSettings=peer=>{
     navigation.cancelled=true;
-    startup.current.position=null;
     setStatus('');
     try {
       if(peer.local)return onLocalSettings();
@@ -556,7 +497,7 @@ export function WorkspaceList({desk,index,t,busy,onOpen,onLocal,onLocalNew,onLoc
       {text('连接','Connect')}</button>;
   const hint = text('尚未连接，请在设备管理中输入设备码。','Enter the device code under Device management to connect.');
   const tabs=!state.inView && (state.panes.some(p=>p.local && p.key===state.focused) ||
-    (!state.focused && !!state.pinnedKeys?.length)) &&
+    (!state.focused && !!state.panes.length)) &&
     <LocalTabs desk={desk} state={state} text={text} colors={colors} snap={snap} onSettings={()=>onOpen('',true)}/>;
   const idleReview=useIdleReview({index,snap,scope,active,text,colors});
   // Collect visible rows before evaluating the batch action.

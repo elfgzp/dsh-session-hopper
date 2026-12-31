@@ -119,6 +119,14 @@ test('an early tap has priority over the second download until the foreground is
   await f.advance(2000);assert.equal(pool.size(),2);
   f.preload.stop();
 });
+test('restored background tabs have no live frame and do not suppress a startup page',async()=>{
+  const f=fixture();
+  f.panes.push({target:'2',native:true,blocked:'HIDDEN'});
+  f.enter();await f.advance(350);
+  assert.equal(f.frames.size,1);
+  assert.ok([...f.frames][0].src.includes(id(2)));
+  f.preload.stop();
+});
 test('a controller without the no-creation prelude never starts an automatic page',async()=>{
   const f=fixture();
   delete f.devices.nativeStandby;

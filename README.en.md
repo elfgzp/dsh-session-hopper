@@ -65,6 +65,8 @@ The relay and both DSH hosts must support native views. After enabling a new Web
 
 In the workspace sidebar, group conversations by computer and click the gear next to a name. [DSH settings](docs/device-settings.md) opens on **Models** for that computer without starting a chat. A remote computer must be online and paired, with native views enabled on both ends.
 
+Reopen the same DSH address in the same browser to [restore the open tabs](docs/browser-tabs.md), their order, the pinned tabs, and the active conversation. Tab history stays in that browser. Save important drafts before reloading.
+
 Going offline preserves pinned tabs and the last open conversations. Removing a computer from the pairing group ends mutual access. To remove it from the device list, delete the client in the relay admin console. Other computers clear its tabs and bookmarks when they receive the complete device list.
 
 Local and remote chats share a [tab strip](docs/session-list.md). Click a chat to open it or return to its existing tab. Use **Split Right** to put two chats side by side. Right-click a tab and choose **Pin Tab** to keep it on the left. Bulk close actions keep pinned tabs open. Choose **Unpin Tab** to return a tab to its original position. Closing the last tab leaves an empty workspace.

@@ -90,7 +90,7 @@ dsh plugin --profile web add https://github.com/elfgzp/dsh-session-hopper/releas
   <img src="docs/assets/workspace-sessions/mobile-switch.png" width="32%" alt="手机从顶部切换会话">
 </p>
 
-手机上展开侧栏选设备，用顶部会话菜单切换。以上截图使用测试数据和手机尺寸的浏览器视口。重新打开列表会尝试恢复最近两条会话的位置，刷新前请先保存草稿。
+手机上展开侧栏选设备，用顶部会话菜单切换。以上截图使用测试数据和手机尺寸的浏览器视口。在同一浏览器重新打开同一 DSH 地址，[上次打开的会话标签](docs/browser-tabs.md)会按原顺序回到顶部，固定项仍在左侧，并尝试回到上次选中的会话。刷新前请先保存重要草稿。
 
 进入 DSH 后，串门会在后台分批加载已配对设备的原生页面。要打开哪条会话，等你点击时再决定。查看[首次打开实测和流量开销](docs/startup-preload.md)。
 

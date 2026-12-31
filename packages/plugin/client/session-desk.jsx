@@ -443,33 +443,47 @@ export function createSessionDesk(call, navigate) {
     update({visible:[other,key]});
     await resume(other);
   }
-  function restorePins(entries,{devices,rows}) {
+  function restorePins(entries,{devices,rows,groups=[],filter},order=[]) {
     if(!devices || (state.devices && (devices.self!==state.devices.self ||
         devices.instance!==state.devices.instance)))return;
-    const panes=[...state.panes], pins=new Set();
-    for(const entry of entries){
-      const row=rows.find(r=>!r.archived && r.id===entry.sessionId &&
+    const panes=[...state.panes], pins=new Set(), restored=[];
+    const matches=(p,item)=>!p.retired && p.target===item.target &&
+      p.workspaceId===item.workspaceId && p.sessionId===item.sessionId;
+    for(const entry of [...order,...entries]){
+      if(panes.some(p=>matches(p,entry)))continue;
+      const row=rows.find(r=>r.id===entry.sessionId &&
         r.peer.id===entry.target && r.workspaceId===entry.workspaceId);
-      const d=row?.peer;
+      const group=groups.find(g=>g.peer.id===entry.target);
+      const d=devices.peers.find(p=>p.id===entry.target);
+      if(row?.archived || group?.error || group?.loading || (entry.resumeId && entry.resumeId!==d?.resumeId))continue;
+      if(row ? row.peer.instance!==d?.instance :
+         !order.includes(entry) || !(group?.next || filter==='archived') ||
+         !group?.workspaces.some(w=>w.id===entry.workspaceId))continue;
       if(!d?.online || !d.capable || !d.instance ||
         (!d.local && (d.mutual===false || (d.pairing && !d.mutual))))continue;
-      let tab=panes.find(p=>!p.retired && p.target===d.id && p.instance===d.instance &&
-        p.workspaceId===row.workspaceId && p.sessionId===row.id);
-      if(!tab){
-        // As with a local detour, defer all reads and native frames until activation.
-        if(d.native && !d.local && panes.filter(p=>p.native && !p.retired && !p.local).length>=6)continue;
-        tab={key:String(++sequence),target:d.id,instance:d.instance,resumeId:d.resumeId,workspaceId:row.workspaceId,
-          sessionId:row.id,title:row.title,name:d.name,native:!!(d.native || d.local),local:!!d.local,
-          messages:[],draft:'',blocked:'HIDDEN'};
-        panes.push(tab);
-      }
-      pins.add(tab.key);
+      // No background read, session creation or native frame. A paged-out
+      // tab has a generic title until the user opens its verified route.
+      if(d.native && !d.local && panes.filter(p=>p.native && !p.retired && !p.local).length>=6)continue;
+      panes.push({key:String(++sequence),target:d.id,instance:d.instance,resumeId:d.resumeId,workspaceId:entry.workspaceId,
+        sessionId:entry.sessionId,title:row?.title,name:d.name,native:!!(d.native || d.local),local:!!d.local,
+        messages:[],draft:'',blocked:'HIDDEN'});
     }
-    if(!pins.size)return;
+    for(const entry of entries){
+      const tab=panes.find(p=>matches(p,entry));
+      if(tab && (order.some(p=>matches(p,entry)) || rows.some(r=>!r.archived &&
+         r.peer.id===tab.target && r.peer.instance===tab.instance &&
+         r.workspaceId===tab.workspaceId && r.id===tab.sessionId)))pins.add(tab.key);
+    }
+    for(const entry of order){
+      const tab=panes.find(p=>matches(p,entry));
+      if(tab && !restored.includes(tab))restored.push(tab);
+    }
+    for(const tab of panes)if(!restored.includes(tab))restored.push(tab);
     for(const key of state.pinnedKeys)pins.add(key);
     const pinnedKeys=[...pins];
-    if(pinnedKeys.length===state.pinnedKeys.length && pinnedKeys.every((k,i)=>state.pinnedKeys[i]===k))return;
-    update({devices:state.devices??devices,panes,pinnedKeys});
+    if(restored.length===state.panes.length && restored.every((p,i)=>p===state.panes[i]) &&
+        pinnedKeys.length===state.pinnedKeys.length && pinnedKeys.every((k,i)=>state.pinnedKeys[i]===k))return;
+    update({devices:state.devices??devices,panes:restored,pinnedKeys});
   }
   function togglePin(key) {
     if (!pane(key)) return;
@@ -613,7 +627,7 @@ export function createSessionDesk(call, navigate) {
     // Sidebar rows have an empty target argument. Pause the previous editor
     // before the first await, retaining only its layout for a successful split.
     if(indexed){selection++;listing++}
-    update({ inView: true, preview, preferences, empty:!!entry?.empty || !!indexed,
+    update({ inView: true, restoring:!!position, preview, preferences, empty:!!entry?.empty || !!indexed,
       switchLayout:indexed ? state.switchLayout ?? {visible:state.visible,focused:state.focused} : null,
       ...(indexed ? {visible:[],focused:undefined,selection:null,error:null,atLimit:false,
         ...emptyPages(),workspaces:[],loading:false,indexed:false} : {}) });
@@ -645,7 +659,8 @@ export function createSessionDesk(call, navigate) {
       return;
     }
     if (position && !target && !entry && !preview && !state.panes.length) {
-      return restore(position, ticket);
+      try { return await restore(position, ticket); }
+      finally { if(ticket===clock)update({restoring:false}); }
     }
     if(entry?.tab){
       const current=pane(entry.tab);
@@ -734,7 +749,7 @@ export function createSessionDesk(call, navigate) {
     active = false;
     clock++; scan++; selection++; listing++;
     reads.clear();
-    update({ inView: false, preview: false, preferences: false, ...emptyPages(), workspaces: [], panes: state.panes.map(p => ({
+    update({ inView: false, restoring:false, preview: false, preferences: false, ...emptyPages(), workspaces: [], panes: state.panes.map(p => ({
       ...p, title: p.native ? p.title : '', workspace: '', messages: [], busy: false, blocked: p.blocked || 'HIDDEN', loading: false,
     })), rechecking:false });
   }
@@ -925,7 +940,8 @@ function DeviceTree({desk,state,text,onShow,colors}) {
 function tabTitle(p,text) {
   return reconnecting(p) ? text('正在重连…','Reconnecting…') :
     p.blocked && p.blocked!=='HIDDEN' ? text('暂停访问','Access paused') :
-    p.deviceSettings ? text('DSH 设置','DSH settings') : p.title || text('新会话','New session');
+    p.deviceSettings ? text('DSH 设置','DSH settings') : p.title ||
+      (p.sessionId ? text('未命名会话','Untitled') : text('新会话','New session'));
 }
 
 export function ChatTabs({desk,state,text,colors,switching,onPick,available}) {

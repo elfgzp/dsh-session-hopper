@@ -21,11 +21,20 @@ function navigationFixture() {
   });
   const navigation=module.exports.createWorkspaceNavigation();
   const dispose=navigation.attach(doc);
-  const emit=(type,selectors,key)=>listeners.get(type)?.({
-    type,target:{closest:selector=>selectors.includes(selector)?{}:null},key,
+  const emit=(type,selectors,key,isTrusted=true)=>listeners.get(type)?.({
+    type,target:{closest:selector=>selectors.includes(selector)?{}:null},key,isTrusted,
   });
   return {navigation,dispose,emit,listeners,saved};
 }
+
+test('scripted mobile sidebar collapse cannot cancel initial tab restoration',()=>{
+  const {navigation,emit,dispose}=navigationFixture();
+  emit('click',['[data-sidebar-right-toggle]'],undefined,false);
+  assert.equal(navigation.cancelled,false);
+  emit('click',['[data-sidebar-right-toggle]']);
+  assert.equal(navigation.cancelled,true);
+  dispose();
+});
 
 test('remember an explicit native choice only for the matching device, including late status',()=>{
   for (const late of [true,false]) {

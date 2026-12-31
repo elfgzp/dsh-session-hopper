@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import {bookmarkKey, trackTabs, loadTabs, loadPosition, pruneBookmarks} from '../client/session-bookmarks.js';
 
 // Exercise the client state machine without a real Host or a DOM.
 const { outputFiles } = await build({
@@ -867,6 +868,126 @@ test('a local pin survives a title update and is separate from the same ID on an
   assert.deepEqual(orderedTabs(desk.get()).map(p=>[p.target,p.pinned]),[['a',true],['b',false]]);
   desk.close(desk.get().focused,'all');
   assert.deepEqual(desk.get().panes.map(p=>p.title),['Updated']);
+});
+
+function browserTabs(){
+  const data=new Map();
+  const storage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+  const scope=bookmarkKey('https://relay.example','a');
+  const browser=()=>{
+    const {desk,devices,row,calls}=fixture();
+    const {peers}=devices;
+    for(const p of peers.slice(1))Object.assign(p,{native:true,mutual:true,resumeId:p.id.repeat(64)});
+    const rows=peers.map(peer=>({...row,peer}));
+    const groups=rows.map(r=>({peer:r.peer,rows:[r],workspaces:devices.workspaces}));
+    const snap={devices,rows,groups,filter:'active'};
+    const history=trackTabs(desk,scope,'a',storage);
+    const restore=async(cancelled=false)=>{
+      let open,local;
+      const run=()=>history.restore(snap,cancelled,
+        resume=>{open=desk.open('',{resume})},
+        id=>{local=id;desk.rememberLocal(devices,{sessionId:id,workspaceId:'work',title:'Fresh'})});
+      run();await open;run();
+      return local;
+    };
+    const remote=i=>desk.open('',{entry:rows[i]});
+    const home=()=>{desk.hide();desk.rememberLocal(devices,{sessionId:row.id,workspaceId:'work',title:'Sensitive'})};
+    const names=()=>orderedTabs(desk.get()).map(p=>p.target);
+    return {desk,peers,rows,groups,snap,calls,history,restore,remote,home,names};
+  };
+  return {data,storage,scope,browser};
+}
+
+test('reopen keeps every tab in order, focuses the selected device and reads only that session',async()=>{
+  const {browser,data,scope,storage}=browserTabs();
+  const a=browser();await a.restore();
+  await a.remote(1);a.home();await a.remote(2);
+  a.desk.togglePin(a.desk.get().panes[1].key);
+  a.desk.hide();
+  assert.doesNotMatch([...data.values()].join(''),/Sensitive|Title|draft|messages|instance|a1|b1|c1/);
+  assert.equal(loadTabs(scope,storage).length,3);
+  const b=browser();await b.restore();
+  assert.deepEqual(b.names(),['a','b','c']);
+  assert.deepEqual(b.desk.get().panes.map(p=>p.target),['b','a','c']);
+  assert.deepEqual(b.desk.get().visible,[b.desk.get().panes[2].key]);
+  assert.deepEqual(b.calls.filter(c=>c.op==='read').map(c=>c.target),['c']);
+  assert.equal(b.desk.get().panes[0].blocked,'HIDDEN');
+  b.desk.close(b.desk.get().panes[0].key);
+  await b.restore(true);
+  assert.deepEqual(b.names(),['a','c']);
+  const c=browser();await c.restore();
+  assert.deepEqual(c.names(),['a','c']);
+  c.desk.togglePin(c.desk.get().pinnedKeys[0]);
+  c.desk.close(c.desk.get().focused,'all');
+  assert.equal(loadPosition(scope,storage),null);
+  assert.equal(loadTabs(scope,storage).length,0);
+  const d=browser();await d.restore();assert.deepEqual(d.names(),[]);
+});
+
+test('a local selection keeps other tabs across browser restart without opening remote bodies',async()=>{
+  const {browser,scope,storage}=browserTabs();
+  const a=browser();await a.restore();await a.remote(2);a.home();
+  assert.equal(loadPosition(scope,storage),null);
+  const b=browser();
+  assert.equal(await b.restore(),'same');
+  assert.deepEqual(b.names(),['c','a']);
+  assert.equal(b.calls.length,0);
+  b.desk.close(b.desk.get().panes[0].key);
+  const c=browser();await c.restore();
+  assert.deepEqual(c.names(),['a']);
+});
+
+test('re-pairing, explicit navigation and deleted registrations cannot reopen stale tabs',async()=>{
+  const {browser,scope,storage}=browserTabs();
+  const a=browser();await a.restore();await a.remote(1);await a.remote(2);
+  const b=browser();
+  b.peers[2].resumeId='e'.repeat(64);
+  await b.restore();
+  assert.deepEqual(b.names(),['b']);
+  assert.equal(b.calls.length,0);
+  const c=browser();await c.restore(true);
+  assert.deepEqual(c.names(),['b']);
+  assert.equal(c.calls.length,0);
+  pruneBookmarks(scope,new Set(['a']),storage);
+  assert.deepEqual(loadTabs(scope,storage),[]);
+});
+
+test('closing the last chat behind device settings cannot leave the old position behind',async()=>{
+  const {browser,storage,scope}=browserTabs();
+  const a=browser();await a.restore();await a.remote(1);
+  const key=a.desk.get().focused;
+  a.desk.preferences(true);
+  a.desk.close(key);
+  assert.equal(loadPosition(scope,storage),null);
+  const b=browser();await b.restore();assert.deepEqual(b.names(),[]);
+});
+
+test('a paged out tab and an offline pin survive a partial restore, then ordinary closure persists',async()=>{
+  const {browser}=browserTabs();
+  const a=browser();await a.restore();await a.remote(1);
+  a.desk.togglePin(a.desk.get().focused);
+  await a.remote(2);a.home();
+  const b=browser();b.peers[1].online=false;b.groups[1].error='OFFLINE';
+  b.groups[2].next='older';b.rows.splice(2,1);
+  await b.restore();
+  assert.deepEqual(b.names(),['c','a']);
+  assert.equal(b.calls.length,0);
+  const c=browser();await c.restore();
+  assert.deepEqual(c.names(),['b','c','a']);
+  assert.equal(c.desk.get().pinnedKeys.length,1);
+  c.desk.close(c.desk.get().pinnedKeys[0]);
+  const d=browser();await d.restore();
+  assert.deepEqual(d.names(),['c','a']);
+});
+
+test('an interrupted resume cannot block restoring all hidden tabs on the next index',async()=>{
+  const {browser}=browserTabs();
+  const a=browser();await a.restore();await a.remote(1);await a.remote(2);
+  const b=browser();
+  b.history.restore(b.snap,false,()=>b.desk.hide(),()=>assert.fail());
+  await b.restore(true);
+  assert.deepEqual(b.names(),['b','c']);
+  assert.equal(b.calls.length,0);
 });
 
 test('restored pins use fresh indexed rows without loading background editors or changing focus',async()=>{

@@ -32,7 +32,7 @@ export function startPreload({win=globalThis.window,desk,index,call,disabled=()=
       if(pool.pending()>=Math.min(2,limit) || pool.size()>=limit)return;
       const p=group.peer;
       if(group.loading || group.error || !group.workspaces?.some(w=>w.id) || !eligible(p) ||
-          desk.get().panes.some(v=>v.native && !v.retired && v.target===p.id))continue;
+          desk.get().panes.some(v=>v.native && !v.retired && v.blocked!=='HIDDEN' && v.target===p.id))continue;
       const key=JSON.stringify([p.id,p.instance,p.resumeId]);
       if(seen.has(key))continue;
       seen.add(key);
