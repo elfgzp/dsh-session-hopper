@@ -30,7 +30,9 @@ function modelProjection(group) {
   const defaultMaxTokens = routes.every(r => r.defaultMaxTokens) ? Math.min(...routes.map(r => r.defaultMaxTokens)) : null;
   return {
     id: group.id, provider: POOL_PROVIDER, inputModalities: ['text'],
-    name: `${group.name} · ${routes.map(r => r.id).slice(0, 3).join(' / ')}${routes.length > 3 ? '…' : ''}`,
+    name: `${group.name} · ${[...new Set(routes.map(route => route.id))].join(' / ')}`,
+    description: `${[...new Set(routes.map(route => route.provider))].join(' / ')} (${first.model})`,
+    ...(group.verified ? { badge: { text: { en: 'Account verified', zh: '账号已核实' }, tone: 'neutral' } } : {}),
     ...(contextWindow ? { context: { contextWindow } } : {}),
     ...(defaultMaxTokens ? { defaultMaxTokens } : {}),
     ...(efforts.length ? { reasoning: {

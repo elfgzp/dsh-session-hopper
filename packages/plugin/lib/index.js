@@ -8561,7 +8561,9 @@ function modelProjection(group) {
     id: group.id,
     provider: POOL_PROVIDER,
     inputModalities: ["text"],
-    name: `${group.name} \xB7 ${routes.map((r) => r.id).slice(0, 3).join(" / ")}${routes.length > 3 ? "\u2026" : ""}`,
+    name: `${group.name} \xB7 ${[...new Set(routes.map((route) => route.id))].join(" / ")}`,
+    description: `${[...new Set(routes.map((route) => route.provider))].join(" / ")} (${first.model})`,
+    ...group.verified ? { badge: { text: { en: "Account verified", zh: "\u8D26\u53F7\u5DF2\u6838\u5B9E" }, tone: "neutral" } } : {},
     ...contextWindow ? { context: { contextWindow } } : {},
     ...defaultMaxTokens ? { defaultMaxTokens } : {},
     ...efforts.length ? { reasoning: {

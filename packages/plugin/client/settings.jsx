@@ -7,12 +7,27 @@ import { createNotices, NoticeArea } from './notices.jsx';
 import { WorkspaceList } from './workspace-list.jsx';
 import { createMachineIndex } from './machine-index.js';
 import {installNativeChild} from './native-child.js';
+import {registerSharedModelPicker} from './shared-model-picker.jsx';
 import { createSessionDesk, SessionDesk } from './session-desk.jsx';
 
 const name = 'dsh-session-hopper';
 const inject = ['connection', 'slots', 'locale', 'layout', 'uiWorkspace'];
 
 const zh = {
+  sharedModels: '共享模型',
+  sharedLocal: '本机',
+  sharedSourceUnknown: '来源未标注',
+  sharedVerified: '账号已核实',
+  sharedAccountUnknown: '账号未核实',
+  sharedRecent: '上次使用',
+  sharedSearch: '搜索模型、设备或来源',
+  sharedCount: '{n} 个模型名称',
+  sharedSingle: '1 个模型名称',
+  sharedClose: '关闭',
+  sharedNoMatches: '没有匹配的共享模型',
+  sharedVariants: '{n} 个可用项',
+  sharedCurrent: '当前所选',
+  sharedSelectError: '无法切换到此共享模型，请重新选择。',
   localeTag: 'zh',
   appTitle: 'DSH 串门',
   appSub: '用自建 HTTPS 中继连接多台设备，或在同一局域网扫码访问本机。',
@@ -92,6 +107,20 @@ const zh = {
 };
 
 const en = {
+  sharedModels: 'Shared models',
+  sharedLocal: 'This device',
+  sharedSourceUnknown: 'Source unavailable',
+  sharedVerified: 'Account verified',
+  sharedAccountUnknown: 'Account unverified',
+  sharedRecent: 'Last used',
+  sharedSearch: 'Search models, devices or sources',
+  sharedCount: '{n} model names',
+  sharedSingle: '1 model name',
+  sharedClose: 'Close',
+  sharedNoMatches: 'No matching shared models',
+  sharedVariants: '{n} choices',
+  sharedCurrent: 'Current selection',
+  sharedSelectError: 'Could not switch to this shared model. Choose again.',
   localeTag: 'en',
   appTitle: 'DSH Session Hopper',
   appSub: 'Connect your devices through a self-hosted HTTPS relay or scan the QR code on the same local network.',
@@ -849,7 +878,7 @@ export function apply(ctx) {
     }
     return result.value;
   };
-  if (installNativeChild(ctx,call)) return;
+  const nativeChild = installNativeChild(ctx,call);
   let t = (key) => zh[key] ?? key;
   try {
     if (typeof ctx.locale?.register === 'function' && typeof ctx.locale?.bind === 'function') {
@@ -860,6 +889,11 @@ export function apply(ctx) {
       if (typeof bound === 'function') t = bound;
     }
   } catch { /* 回退中文 */ }
+  registerSharedModelPicker(ctx, {
+    t, useSelf: () => useLocationEntries()?.self,
+    readSelf: nativeChild ? async () => (await call({op:'devices'})).self : undefined,
+  });
+  if (nativeChild) return;
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register(
       { name: 'settings.section', id: 'dsh-relay', order: 2, label: () => t('appTitle'), inject: () => ({ rpcCall, t }) },

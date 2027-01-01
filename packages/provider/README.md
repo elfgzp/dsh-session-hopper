@@ -2,6 +2,10 @@
 
 共享模型使用串门的宿主构建一起交付。见[仓库骨架验收](../../docs/shared-provider-workspace-check.md)和[实现验收](../../docs/shared-provider-validation.md)。
 
+## 在会话中选择共享模型
+
+打开模型菜单中的「共享模型」，按名称浏览或搜索。点击同名组可展开设备、来源和账号状态，再选定具体可用项。当前选择不可用时，输入栏会提供快捷入口。分组仅影响这个选择器的展示，现有模型 ID、账号去重和请求路由保持不变。见[选择器验收](../../docs/shared-model-picker-validation.md)。
+
 ## 仓库与交付
 
 - `packages/provider` 负责 DSH 适配器、模型目录、去重、路由和流式推理。作为独立工作区包开发与测试。

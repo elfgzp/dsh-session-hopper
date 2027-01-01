@@ -99,6 +99,8 @@ test('opt-in relay pool streams through the owning machine, deduplicates account
   });
   const merged = results.find(row => row.name.includes('alpha / backup'));
   assert.ok(merged);
+  assert.equal(merged.description, 'local-alpha / local-backup (fixture-model)');
+  assert.equal(merged.badge?.text?.en, 'Account verified');
   assert.ok(results.some(row => row.name.endsWith('other')));
   assert.equal(outside.client.modelPeers(), null);
   assert.equal(outside.fixture.adapter, undefined);
