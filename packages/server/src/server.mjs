@@ -42,6 +42,7 @@ const defaults = {
   tlsKey: (process.env.RELAY_TLS_KEY ?? '').trim(),
   poolHint: Number(process.env.RELAY_POOL_HINT ?? 8), // 建议插件维持的池大小（hello 里带给插件）
   bindWaitMs: Number(process.env.RELAY_BIND_WAIT_MS ?? 5000),
+  modelPoolClients: process.env.RELAY_MODEL_POOL_CLIENTS ?? '',
 };
 
 /** token 常量时间比较（长度不同直接否，长度本身不构成泄露）。 */
@@ -146,14 +147,18 @@ function createSessionRouter(options) {
   const mutual = (a, b) => a.pairing && b.pairing && pairing.paired(a.host, b.host);
   const nativePair = (a, b) => current(a) && current(b) && a.native && b.native && mutual(a, b);
 
+  const modelMember = link => current(link) && link.model && options.modelMember(link.host);
+  const modelPair = (a, b) => a !== b && modelMember(a) && modelMember(b);
+
   // Pin both live controls. A new connection with the same id cannot inherit a stream.
-  function nativeRoute(host, headers) {
+  function nativeRoute(host, headers, purpose = 'native') {
     const source = links.get(host.id);
     const target = links.get(headers['x-relay-target']);
-    if (!nativePair(source, target) || source.host !== host ||
+    const pair = purpose === 'model' ? modelPair : nativePair;
+    if (!pair(source, target) || source.host !== host ||
         source.instance !== headers['x-relay-instance'] ||
         target.instance !== headers['x-relay-target-instance']) return null;
-    return { source, target, valid: () => nativePair(source, target) };
+    return { source, target, purpose, valid: () => pair(source, target) };
   }
 
   function disableNative(host) {
@@ -172,6 +177,7 @@ function createSessionRouter(options) {
         type: 'session-peers', self: link.id, instance: link.instance,
         ...(link.maintenance ? { registration: link.host.registration } : {}),
         ...(link.pairing ? { pairing: 1 } : {}),
+        ...(modelMember(link) ? { modelPool: 1, modelRegistration: link.host.registration } : {}),
         peers: online.filter(p => p !== link).map(p => ({
           id: p.id, instance: p.instance,
           ...(link.maintenance && p.maintenance
@@ -179,6 +185,7 @@ function createSessionRouter(options) {
           ...(link.pairing && p.pairing ? { pairing: true } : {}),
           ...(mutual(link, p) ? { mutual: true } : {}),
           ...(nativePair(link, p) ? { native: true } : {}),
+          ...(modelPair(link, p) ? { model: true, modelRegistration: p.host.registration } : {}),
         })),
       });
       // Never let a congested link continue using a stale policy snapshot.
@@ -246,7 +253,8 @@ function createSessionRouter(options) {
         && /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version);
       links.set(host.id, { host, ws, id: host.id, instance: fresh(), maintenance,
         native: nativeAllowed && maintenance && msg.pairing === 1 && msg.native === 1,
-        pairing: maintenance && msg.pairing === 1, version: maintenance ? version : '' });
+        pairing: maintenance && msg.pairing === 1, version: maintenance ? version : '',
+        model: nativeAllowed && msg.model === 1 });
       publish();
       return;
     }
@@ -354,7 +362,11 @@ export function createRelayServer(overrides = {}) {
   const nativeControls = new WeakSet();
   const nativeData = new WeakMap();
   const nativeChannels = new Set();
+  const modelNames = new Set(String(cfg.modelPoolClients).split(',').map(id => id.trim()).filter(Boolean));
+  const modelRegistrations = new Set(registry.filter(c => modelNames.has(c.id)).map(c => c.registration));
   const sessionRouter = createSessionRouter({
+    modelMember: host => sessions.get(host.id) === host &&
+      (modelNames.has('*') || modelRegistrations.has(host.registration)),
     registry: () => registry, pairs: () => sessionPairs, save: savePairs,
     revalidateNative() {
       for (const channel of nativeChannels) if (!channel.valid()) channel.abort();
@@ -1241,8 +1253,9 @@ export function createRelayServer(overrides = {}) {
         }
         onDataSocket(s, ws);
       });
-    } else if (url === '/__relay/native') {
-      const route = sessionCapable && !usedGrace && sessionRouter.nativeRoute(s, req.headers);
+    } else if (url === '/__relay/native' || url === '/__relay/model') {
+      const purpose = url === '/__relay/model' ? 'model' : 'native';
+      const route = sessionCapable && !usedGrace && sessionRouter.nativeRoute(s, req.headers, purpose);
       if (!route) return replyRaw(socket, 'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       if (!nativeCapacity(route)) return replyRaw(socket, 'HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
       nativeWss.handleUpgrade(req, socket, head, ws => pipeNative(ws, route));
@@ -1269,6 +1282,7 @@ export function createRelayServer(overrides = {}) {
   // ---------- 数据面 ----------
   async function bindDataConn(s, channel = null) {
     const take = () => {
+      if (channel?.purpose === 'model' && s.idleData.size <= 1) return null;
       for (const ws of s.idleData) {
         if (ws.readyState !== WebSocket.OPEN) continue;
         if (channel && nativeData.get(ws)?.ctl !== channel.target.ws) continue;
@@ -1292,15 +1306,18 @@ export function createRelayServer(overrides = {}) {
 
   // Pending binds count too. Allow several concurrent panes, each with its
   // own browser HTTP pool, without exhausting all other devices' capacity.
-  function nativeCapacity({ source, target }) {
+  function nativeCapacity({ source, target, purpose }) {
     if (nativeChannels.size >= 512) return false;
-    let outbound = 0, inbound = 0, pair = 0;
+    let outbound = 0, inbound = 0, pair = 0, modelIn = 0, modelOut = 0;
     for (const c of nativeChannels) {
+      if (c.purpose === 'model' && c.target === target) modelIn++;
+      if (c.purpose === 'model' && c.source === source) modelOut++;
       if (c.source === source) outbound++;
       if (c.target === target) inbound++;
       if (c.source === source && c.target === target) pair++;
     }
-    return outbound < 96 && inbound < 96 && pair < 24;
+    return outbound < 96 && inbound < 96 && pair < 24 &&
+      (purpose !== 'model' || (modelIn < 4 && modelOut < 8));
   }
 
   // The bind and ready records are the only text frames. Neither the phone
@@ -1342,7 +1359,7 @@ export function createRelayServer(overrides = {}) {
       data.on('message', (bytes, binary) => forward(data, client, bytes, binary));
       data.send(JSON.stringify({
         bind: ++target.host.connIdSeq,
-        native: { from: source.id, instance: source.instance, toInstance: target.instance },
+        [channel.purpose]: { from: source.id, instance: source.instance, toInstance: target.instance },
       }));
       client.send(JSON.stringify({ ready: 1 }));
     } catch { abort(); }

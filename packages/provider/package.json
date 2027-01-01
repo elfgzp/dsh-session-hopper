@@ -9,5 +9,8 @@
     "type": "git",
     "url": "git+https://github.com/elfgzp/dsh-session-hopper.git",
     "directory": "packages/provider"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=15000 \"test/*.test.mjs\""
   }
 }

@@ -79,6 +79,7 @@ export function createRelayService({
   onRelayReady = () => {},
   onSessionRequest,
   native,
+  models,
   /** dsh web 浏览器会话启动 token（实时取，issue 平台契约：GET / 首次需 ?token= 换 cookie） */
   launchToken = () => '',
   log = console,
@@ -324,6 +325,7 @@ export function createRelayService({
         identity: collectIdentity(cfg.redactNetwork),
         onSessionRequest,
         native,
+        models,
         onRotate: (token) => {
           // 服务端轮换密钥：持久化新密钥（start() 读 getRelayConfig 时即用新值）
           try { saveRelayConfig?.({ url: cfg.url, token }); } catch (err) { logWarn(`dsh-session-hopper: persist rotated token failed: ${err?.message ?? err}`); }
@@ -386,6 +388,7 @@ export function createRelayService({
      */
     openNative(peer) { return client.openNative(peer); },
     sessionPeers() { return client?.sessionPeers?.() ?? null; },
+    openModel(peer) { return client?.openModel(peer); },
 
     async pairDevice(request) {
       if (!client?.running || !client.pairDevice) throw Object.assign(new Error('OFFLINE'), {code:'OFFLINE'});

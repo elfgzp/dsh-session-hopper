@@ -1373,14 +1373,14 @@ var require_receiver = __commonJS({
        * @return {(Error|RangeError)} The error
        * @private
        */
-      createError(ErrorCtor, message, prefix, statusCode, errorCode) {
+      createError(ErrorCtor, message, prefix, statusCode, errorCode2) {
         this._loop = false;
         this._errored = true;
         const err = new ErrorCtor(
           prefix ? `Invalid WebSocket frame: ${message}` : message
         );
         Error.captureStackTrace(err, this.createError);
-        err.code = errorCode;
+        err.code = errorCode2;
         err[kStatusCode] = statusCode;
         return err;
       }
@@ -2273,7 +2273,7 @@ var require_websocket = __commonJS({
     var http = __require("http");
     var net2 = __require("net");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash4 } = __require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash5 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -2954,7 +2954,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash4("sha1").update(key + GUID).digest("base64");
+        const digest = createHash5("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3323,7 +3323,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash4 } = __require("crypto");
+    var { createHash: createHash5 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3630,7 +3630,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash4("sha1").update(key + GUID).digest("base64");
+        const digest = createHash5("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -4553,7 +4553,7 @@ var require_reed_solomon_encoder = __commonJS({
       this.degree = degree;
       this.genPoly = Polynomial.generateECPolynomial(this.degree);
     };
-    ReedSolomonEncoder.prototype.encode = function encode(data) {
+    ReedSolomonEncoder.prototype.encode = function encode2(data) {
       if (!this.genPoly) {
         throw new Error("Encoder not initialized");
       }
@@ -4597,14 +4597,14 @@ var require_regex = __commonJS({
     var TEST_KANJI = new RegExp("^" + kanji + "$");
     var TEST_NUMERIC = new RegExp("^" + numeric + "$");
     var TEST_ALPHANUMERIC = new RegExp("^[A-Z0-9 $%*+\\-./:]+$");
-    exports.testKanji = function testKanji(str) {
-      return TEST_KANJI.test(str);
+    exports.testKanji = function testKanji(str2) {
+      return TEST_KANJI.test(str2);
     };
-    exports.testNumeric = function testNumeric(str) {
-      return TEST_NUMERIC.test(str);
+    exports.testNumeric = function testNumeric(str2) {
+      return TEST_NUMERIC.test(str2);
     };
-    exports.testAlphanumeric = function testAlphanumeric(str) {
-      return TEST_ALPHANUMERIC.test(str);
+    exports.testAlphanumeric = function testAlphanumeric(str2) {
+      return TEST_ALPHANUMERIC.test(str2);
     };
   }
 });
@@ -5098,13 +5098,13 @@ var require_segments = __commonJS({
     var Regex = require_regex();
     var Utils = require_utils();
     var dijkstra = require_dijkstra();
-    function getStringByteLength(str) {
-      return unescape(encodeURIComponent(str)).length;
+    function getStringByteLength(str2) {
+      return unescape(encodeURIComponent(str2)).length;
     }
-    function getSegments(regex, mode, str) {
+    function getSegments(regex, mode, str2) {
       const segments = [];
       let result;
-      while ((result = regex.exec(str)) !== null) {
+      while ((result = regex.exec(str2)) !== null) {
         segments.push({
           data: result[0],
           index: result.index,
@@ -7930,13 +7930,13 @@ var require_svg_tag = __commonJS({
     var Utils = require_utils2();
     function getColorAttrib(color, attrib) {
       const alpha = color.a / 255;
-      const str = attrib + '="' + color.hex + '"';
-      return alpha < 1 ? str + " " + attrib + '-opacity="' + alpha.toFixed(2).slice(1) + '"' : str;
+      const str2 = attrib + '="' + color.hex + '"';
+      return alpha < 1 ? str2 + " " + attrib + '-opacity="' + alpha.toFixed(2).slice(1) + '"' : str2;
     }
     function svgCmd(cmd, x, y) {
-      let str = cmd + x;
-      if (typeof y !== "undefined") str += " " + y;
-      return str;
+      let str2 = cmd + x;
+      if (typeof y !== "undefined") str2 += " " + y;
+      return str2;
     }
     function qrToPath(data, size, margin) {
       let path = "";
@@ -8256,6 +8256,621 @@ import { join as join3, dirname as dirname4 } from "node:path";
 import { homedir as homedir3 } from "node:os";
 import { randomInt as randomInt2 } from "node:crypto";
 
+// ../provider/src/catalog.mjs
+import { createHash } from "node:crypto";
+var POOL_PROVIDER = "hopper-shared";
+var MAX_MODELS = 512;
+var label = (value) => typeof value === "string" && value.length > 0 && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value);
+var identity = (value) => typeof value === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(value);
+var number = (value) => Number.isSafeInteger(value) && value > 0 ? value : void 0;
+var opaqueId = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+function cleanCatalog(entries) {
+  if (!Array.isArray(entries)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  return entries.slice(0, MAX_MODELS).flatMap((item) => {
+    if (!label(item?.provider) || item.provider === POOL_PROVIDER || !label(item.model)) return [];
+    const route = JSON.stringify([item.provider, item.model]);
+    if (seen.has(route)) return [];
+    seen.add(route);
+    const efforts = Array.isArray(item.reasoning?.efforts) ? item.reasoning.efforts.slice(0, 25).filter((e) => identity(e?.id)).map((e) => ({ id: e.id, name: label(e.name) ? e.name : e.id })) : [];
+    const defaultEffort = efforts.some((e) => e.id === item.reasoning?.defaultEffort) ? item.reasoning.defaultEffort : void 0;
+    return [{
+      provider: item.provider,
+      model: item.model,
+      name: label(item.name) ? item.name : item.model,
+      source: identity(item.source) ? item.source : void 0,
+      account: identity(item.account) ? item.account : void 0,
+      contextWindow: number(item.contextWindow),
+      defaultMaxTokens: number(item.defaultMaxTokens),
+      ...efforts.length ? { reasoning: { efforts, defaultEffort } } : {}
+    }];
+  });
+}
+function groupModels(peers, namespace = "") {
+  const groups = /* @__PURE__ */ new Map();
+  for (const peer of [...peers].sort((a, b) => a.id.localeCompare(b.id))) {
+    for (const model of cleanCatalog(peer.catalog)) {
+      const verified = model.source && model.account;
+      const id2 = verified ? opaqueId(namespace, "account", model.source, model.model, model.account) : opaqueId(namespace, "route", peer.registration ?? peer.id, model.provider, model.model);
+      const group = groups.get(id2) ?? { id: id2, name: model.name, routes: [], verified: !!verified };
+      group.routes.push({ id: peer.id, instance: peer.instance, ...model });
+      groups.set(id2, group);
+    }
+  }
+  return groups;
+}
+
+// ../provider/src/wire.mjs
+var LIMIT = 4 * 1024 * 1024;
+var IDLE_MS = 12e4;
+var CONCURRENT = 4;
+var OPEN = 1;
+function poolError(code, safeToRetry = false) {
+  return Object.assign(new Error(code), { code, safeToRetry });
+}
+var str = (value) => typeof value === "string";
+var fields = (obj, keys, valid) => Object.fromEntries(keys.flatMap(
+  (k) => valid(obj?.[k]) ? [[k, obj[k]]] : []
+));
+var textFields = (obj, keys) => fields(obj, keys, str);
+function cleanBlock(block) {
+  if (["text", "reasoning"].includes(block?.type) && str(block.text)) {
+    return { type: block.type, text: block.text };
+  }
+  if (block?.type === "tool-call" && [block.id, block.name, block.arguments].every(str)) {
+    return { type: "tool-call", ...textFields(block, ["id", "name", "arguments"]) };
+  }
+  throw poolError("HOPPER_UNSUPPORTED_INPUT");
+}
+function requestOptions(options) {
+  if (!Array.isArray(options?.messages)) throw poolError("HOPPER_BAD_REQUEST");
+  const messages = options.messages.flatMap((msg, i) => {
+    if (msg?.role === "developer") return [];
+    if (!["user", "system", "assistant", "tool"].includes(msg?.role) || !Array.isArray(msg.content)) {
+      throw poolError("HOPPER_UNSUPPORTED_INPUT");
+    }
+    const message = { role: msg.role, id: `hopper-message-${i}`, content: msg.content.map(cleanBlock) };
+    if (msg.role === "tool") {
+      if (!str(msg.toolCallId)) throw poolError("HOPPER_BAD_REQUEST");
+      message.toolCallId = msg.toolCallId;
+      message.isError = msg.isError === true;
+      message.source = { kind: "tool", callId: msg.toolCallId };
+    } else if (msg.role === "assistant") {
+      message.source = { kind: "model", provider: "hopper-history", model: "history" };
+    } else {
+      message.source = { kind: msg.role === "system" ? "system-prompt" : "user" };
+    }
+    return [message];
+  });
+  const tools = Array.isArray(options.tools) ? options.tools.map((tool) => {
+    if (!str(tool?.name) || !str(tool.description) || !tool.parameters || typeof tool.parameters !== "object" || Array.isArray(tool.parameters)) throw poolError("HOPPER_BAD_REQUEST");
+    return { name: tool.name, description: tool.description, parameters: tool.parameters };
+  }) : void 0;
+  return {
+    messages,
+    tools,
+    ...textFields(options, ["system", "reasoningEffort"]),
+    ...fields(options, ["maxTokens"], (n) => Number.isSafeInteger(n) && n > 0),
+    ...fields(options, ["temperature"], Number.isFinite),
+    ...Array.isArray(options.stop) && options.stop.every(str) ? { stop: options.stop } : {}
+  };
+}
+var int = (value) => Number.isSafeInteger(value) && value >= 0;
+var FINISH = /* @__PURE__ */ new Set(["stop", "tool-calls", "max-tokens", "error", "aborted"]);
+var SAFE_CODES = /* @__PURE__ */ new Set(["RATE_LIMITED", "QUOTA_EXCEEDED", "ABORTED", "TOO_MANY_REQUESTS", "HTTP_429"]);
+function cleanChunk(chunk) {
+  if (chunk?.type === "usage") {
+    return { type: "usage", usage: fields(chunk.usage, [
+      "inputTokens",
+      "outputTokens",
+      "totalTokens",
+      "cacheReadTokens",
+      "cacheWriteTokens",
+      "reasoningTokens"
+    ], int) };
+  }
+  if (chunk?.type === "finish" && FINISH.has(chunk.reason?.kind)) {
+    const kind = chunk.reason.kind;
+    if (["error", "aborted"].includes(kind)) {
+      const f = chunk.reason.failure;
+      return { type: "finish", reason: { kind, failure: {
+        message: kind === "aborted" ? "Shared model call cancelled" : "Shared model provider failed",
+        code: SAFE_CODES.has(f?.code) ? f.code : "HOPPER_UPSTREAM",
+        ...fields(f, ["status", "providerRetryAfterMs"], int)
+      } } };
+    }
+    return { type: "finish", reason: { kind } };
+  }
+  if (int(chunk?.index)) {
+    const { type, index } = chunk;
+    if (type === "block-start" && ["text", "reasoning", "tool-call"].includes(chunk.blockType)) {
+      return { type, index, blockType: chunk.blockType };
+    }
+    if (type === "block-end") return { type, index, block: cleanBlock(chunk.block) };
+    if (["text-delta", "reasoning-delta"].includes(type) && str(chunk.text)) return { type, index, text: chunk.text };
+    if (type === "tool-call-delta" && str(chunk.id) && str(chunk.argumentsDelta)) {
+      return { type, index, ...textFields(chunk, ["id", "name", "argumentsDelta"]) };
+    }
+  }
+  throw poolError("HOPPER_BAD_STREAM");
+}
+function encode(value) {
+  const frame = Buffer.from(JSON.stringify(value));
+  if (frame.length > LIMIT) throw poolError("HOPPER_PAYLOAD_TOO_LARGE");
+  return frame;
+}
+function send(ws, frame) {
+  return new Promise((resolve, reject) => {
+    if (ws.readyState !== OPEN) return reject(poolError("HOPPER_DISCONNECTED"));
+    ws.send(frame, { binary: true }, (error) => error ? reject(poolError("HOPPER_DISCONNECTED")) : resolve());
+  });
+}
+async function* exchange(open, request2, signal) {
+  const frame = encode(request2);
+  signal?.throwIfAborted();
+  let ws;
+  try {
+    ws = open();
+  } catch {
+    throw poolError("HOPPER_OFFLINE", true);
+  }
+  let stopped = false, sent = false, ready = false, queued = 0, timer, wake;
+  const queue = [];
+  const notify = () => {
+    const resume = wake;
+    wake = void 0;
+    resume?.();
+  };
+  function close() {
+    stopped = true;
+    clearTimeout(timer);
+    notify();
+  }
+  function resetTimer() {
+    clearTimeout(timer);
+    timer = setTimeout(abort, IDLE_MS);
+    timer.unref?.();
+  }
+  function abort() {
+    close();
+    ws.terminate();
+  }
+  function message(data, binary) {
+    if (stopped) return;
+    resetTimer();
+    if (!ready) {
+      if (binary || String(data) !== '{"ready":1}') return abort();
+      ready = true;
+      if (signal?.aborted) return abort();
+      sent = true;
+      void send(ws, frame).catch(abort);
+      return;
+    }
+    if (!binary || !Buffer.isBuffer(data) || data.length > LIMIT || queued + data.length > 2 * LIMIT || queue.length >= 512) return abort();
+    queued += data.length;
+    queue.push(data);
+    if (queued > LIMIT || queue.length >= 128) ws.pause();
+    notify();
+  }
+  ws.on("message", message);
+  ws.once("close", close);
+  ws.on("error", close);
+  signal?.addEventListener("abort", abort, { once: true });
+  resetTimer();
+  try {
+    if (signal?.aborted) abort();
+    while (true) {
+      signal?.throwIfAborted();
+      const data = queue.shift();
+      if (data) {
+        queued -= data.length;
+        if (!stopped && queued < LIMIT / 2 && queue.length < 64 && ws.isPaused) ws.resume();
+        try {
+          yield JSON.parse(data);
+        } catch (error) {
+          if (error instanceof SyntaxError) throw poolError("HOPPER_BAD_STREAM");
+          throw error;
+        }
+      } else if (stopped) throw poolError("HOPPER_DISCONNECTED", !sent);
+      else await new Promise((resolve) => {
+        wake = resolve;
+      });
+    }
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    ws.off("message", message);
+    abort();
+  }
+}
+function serveModelSocket(ws, identity2, valid, dispatch, active) {
+  if (!valid(identity2) || active.size >= CONCURRENT || ws.readyState !== OPEN) return false;
+  const stop = new AbortController();
+  let received = false, timer;
+  function resetTimer() {
+    clearTimeout(timer);
+    timer = setTimeout(abort, IDLE_MS);
+    timer.unref?.();
+  }
+  function cleanup() {
+    clearTimeout(timer);
+    active.delete(ws);
+    stop.abort();
+  }
+  function abort() {
+    cleanup();
+    ws.terminate();
+  }
+  active.set(ws, { identity: identity2, abort });
+  ws.once("close", cleanup);
+  ws.on("error", abort);
+  resetTimer();
+  ws.on("message", async (data, binary) => {
+    if (received || !binary || !Buffer.isBuffer(data) || data.length > LIMIT || !valid(identity2)) return abort();
+    received = true;
+    try {
+      const request2 = JSON.parse(data);
+      for await (const chunk of dispatch(request2, stop.signal)) {
+        if (!valid(identity2) || stop.signal.aborted) break;
+        resetTimer();
+        await send(ws, encode(chunk));
+      }
+      if (ws.readyState === OPEN) ws.close();
+    } catch {
+      abort();
+    }
+  });
+  return true;
+}
+
+// ../provider/src/index.mjs
+var CATALOG_INTERVAL = 3e4;
+var CATALOG_TIMEOUT = 1e4;
+var EXPIRED = 2 * CATALOG_INTERVAL + CATALOG_TIMEOUT;
+var ROUTES = /* @__PURE__ */ new Set([POOL_PROVIDER, "replay"]);
+var failure = (code, aborted = false) => ({
+  type: "finish",
+  reason: {
+    kind: aborted ? "aborted" : "error",
+    failure: { code, message: aborted ? "Shared model call cancelled" : `Shared model request failed (${code})` }
+  }
+});
+var safeCodes = /* @__PURE__ */ new Set([
+  "HOPPER_OFFLINE",
+  "HOPPER_STALE_ROUTE",
+  "HOPPER_BAD_REQUEST",
+  "HOPPER_DISCONNECTED",
+  "HOPPER_UNSUPPORTED_INPUT",
+  "HOPPER_PAYLOAD_TOO_LARGE",
+  "HOPPER_UPSTREAM",
+  "HOPPER_BAD_STREAM",
+  "HOPPER_MODEL_UNKNOWN",
+  "HOPPER_RATE_LIMITED"
+]);
+var errorCode = (error) => safeCodes.has(error?.code) ? error.code : "HOPPER_UPSTREAM";
+var supported = (scope) => ["listProviders", "listModels", "resolveModelInfo", "prepareCall", "registerAdapter"].every((k) => typeof scope.llm?.[k] === "function");
+function modelProjection(group) {
+  const routes = group.routes;
+  const first = routes[0];
+  const efforts = first.reasoning?.efforts.filter((e) => routes.every(
+    (r) => r.reasoning?.efforts.some((x) => x.id === e.id)
+  )) ?? [];
+  const defaultEffort = first.reasoning?.defaultEffort;
+  const contextWindow = routes.every((r) => r.contextWindow) ? Math.min(...routes.map((r) => r.contextWindow)) : null;
+  const defaultMaxTokens = routes.every((r) => r.defaultMaxTokens) ? Math.min(...routes.map((r) => r.defaultMaxTokens)) : null;
+  return {
+    id: group.id,
+    provider: POOL_PROVIDER,
+    inputModalities: ["text"],
+    name: `${group.name} \xB7 ${routes.map((r) => r.id).slice(0, 3).join(" / ")}${routes.length > 3 ? "\u2026" : ""}`,
+    ...contextWindow ? { context: { contextWindow } } : {},
+    ...defaultMaxTokens ? { defaultMaxTokens } : {},
+    ...efforts.length ? { reasoning: {
+      efforts,
+      ...efforts.some((e) => e.id === defaultEffort) ? { defaultEffort } : {}
+    } } : {}
+  };
+}
+function createSharedModelBridge({ open, now = Date.now }) {
+  let roster = null, host = null;
+  function attach(scope, { resolveIdentity = () => null, intervalMs = CATALOG_INTERVAL } = {}) {
+    if (!supported(scope) || host) return () => {
+    };
+    const { llm } = scope;
+    let running = true, generation3 = 0, job = null, scheduled = null, disposeAdapter = null;
+    let local = [], localAt = 0, localJob = null, localRevision = 0;
+    let groups = /* @__PURE__ */ new Map(), projected = [], signature = "";
+    const cached = /* @__PURE__ */ new Map(), active = /* @__PURE__ */ new Map(), calls = /* @__PURE__ */ new Set(), cooldown = /* @__PURE__ */ new Map();
+    const lifetime = new AbortController();
+    const valid = ({ from, instance, toInstance } = {}) => running && !!roster && roster.instance === toInstance && roster.peers.some((p) => p.id === from && p.instance === instance);
+    function lastCatalog(route) {
+      return local.find((m) => m.provider === route?.provider && m.model === route.model && m.source === route.source && m.account === route.account);
+    }
+    async function identityFor(provider, model, signal) {
+      try {
+        return await resolveIdentity(provider, model, signal);
+      } catch {
+        return null;
+      }
+    }
+    async function getLocal() {
+      if (localJob) return localJob;
+      if (localAt && now() - localAt < intervalMs) return local;
+      const currentRevision = localRevision;
+      localJob = (async () => {
+        const entries = [];
+        for (const { id: id2 } of await llm.listProviders()) {
+          if (ROUTES.has(id2) || entries.length >= MAX_MODELS || lifetime.signal.aborted) continue;
+          try {
+            const models = await llm.listModels(id2);
+            const items = await Promise.all(models.slice(0, Math.min(128, MAX_MODELS - entries.length)).map(async (m) => {
+              try {
+                const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(CATALOG_TIMEOUT)]);
+                const info = await llm.resolveModelInfo(id2, m.id, signal);
+                signal.throwIfAborted();
+                if (Array.isArray(info.inputModalities) && !info.inputModalities.includes("text")) return null;
+                const identity2 = await identityFor(id2, m.id, signal);
+                return {
+                  provider: id2,
+                  model: m.id,
+                  name: m.name,
+                  source: identity2?.source,
+                  account: identity2?.account,
+                  contextWindow: info.context?.contextWindow,
+                  defaultMaxTokens: info.defaultMaxTokens,
+                  reasoning: info.reasoning
+                };
+              } catch {
+                return null;
+              }
+            }));
+            entries.push(...items.filter(Boolean));
+          } catch {
+          }
+        }
+        if (running && localRevision === currentRevision) {
+          local = cleanCatalog(entries);
+          localAt = now();
+        }
+        return local;
+      })();
+      try {
+        return await localJob;
+      } finally {
+        localJob = null;
+      }
+    }
+    async function* dispatch(request2, signal) {
+      if (!running || !roster || signal.aborted) return;
+      if (request2?.op === "catalog") {
+        yield { catalog: await getLocal() };
+        return;
+      }
+      if (request2?.op !== "stream") {
+        yield { error: "HOPPER_BAD_REQUEST" };
+        return;
+      }
+      await getLocal();
+      const route = lastCatalog(request2.route);
+      if (!route || ROUTES.has(route.provider)) {
+        yield { error: "HOPPER_STALE_ROUTE", retryable: true };
+        return;
+      }
+      let prepared, params;
+      try {
+        params = requestOptions(request2.options);
+        const { messages, tools, system, ...controls } = params;
+        prepared = await llm.prepareCall({ ...controls, provider: route.provider, model: route.model }, signal);
+        const identity2 = await identityFor(route.provider, route.model, signal);
+        if (route.source && identity2?.source !== route.source || route.account && identity2?.account !== route.account) {
+          yield { error: "HOPPER_STALE_ROUTE", retryable: true };
+          return;
+        }
+        signal.throwIfAborted();
+      } catch (error) {
+        if (!signal.aborted) yield { error: errorCode(error) };
+        return;
+      }
+      try {
+        for await (const value of prepared.stream({ ...params, ...prepared.config, signal })) {
+          signal.throwIfAborted();
+          yield { chunk: cleanChunk(value) };
+          if (value?.type === "finish") return;
+        }
+      } catch (error) {
+        if (!signal.aborted) yield { error: errorCode(error) };
+        return;
+      }
+      yield { error: "HOPPER_BAD_STREAM" };
+    }
+    function rebuild() {
+      const r = roster;
+      const snapshots = r ? [
+        { id: r.self, instance: r.instance, registration: r.registration, catalog: local },
+        ...r.peers.flatMap((p) => {
+          const snapshot = cached.get(p.id);
+          return snapshot?.instance === p.instance && now() < snapshot.expires ? [{ ...p, catalog: snapshot.catalog }] : [];
+        })
+      ] : [];
+      groups = groupModels(snapshots);
+      const next = [...groups.values()].map(modelProjection);
+      const nextSignature = JSON.stringify(next);
+      const updated = nextSignature !== signature;
+      projected = next;
+      signature = nextSignature;
+      if (!next.length && disposeAdapter) {
+        const dispose = disposeAdapter;
+        disposeAdapter = null;
+        dispose();
+      } else if (next.length && !disposeAdapter) {
+        disposeAdapter = llm.registerAdapter([POOL_PROVIDER], adapter);
+      } else if (disposeAdapter && updated) {
+        scope.emit?.("llm/models-updated", POOL_PROVIDER);
+      }
+    }
+    async function refresh() {
+      if (!roster || !running || job) return;
+      const view = roster;
+      const rev = generation3;
+      job = (async () => {
+        const controller = AbortSignal.any([lifetime.signal, AbortSignal.timeout(CATALOG_TIMEOUT)]);
+        await Promise.allSettled([getLocal(), ...view.peers.map(async (peer) => {
+          for await (const response of exchange(() => open(peer), { op: "catalog" }, controller)) {
+            if (!Array.isArray(response?.catalog)) break;
+            if (generation3 === rev && running) cached.set(peer.id, {
+              instance: peer.instance,
+              expires: now() + EXPIRED,
+              catalog: cleanCatalog(response.catalog)
+            });
+            break;
+          }
+        })]);
+        if (running) rebuild();
+      })();
+      try {
+        await job;
+      } finally {
+        job = null;
+        if (running && roster && rev !== generation3) schedule();
+      }
+    }
+    function schedule() {
+      if (!running || !roster || scheduled) return;
+      scheduled = setTimeout(() => {
+        scheduled = null;
+        void refresh().catch(() => {
+        });
+      }, 50);
+      scheduled.unref?.();
+    }
+    function changed(previous) {
+      generation3++;
+      for (const { identity: identity2, abort } of active.values()) if (!valid(identity2)) abort();
+      for (const call of calls) if (!roster || call.instance !== roster.instance) call.stop.abort();
+      if (previous?.instance !== roster?.instance) {
+        cached.clear();
+        cooldown.clear();
+      } else {
+        for (const id2 of cached.keys()) {
+          if (!roster?.peers.some((p) => p.id === id2 && p.instance === cached.get(id2)?.instance)) cached.delete(id2);
+        }
+      }
+      rebuild();
+      schedule();
+    }
+    async function* stream(options) {
+      const view = roster;
+      const group = groups.get(options.model);
+      if (!view || !group) {
+        yield failure("HOPPER_MODEL_UNKNOWN");
+        return;
+      }
+      const stop = new AbortController();
+      const call = { stop, instance: view.instance };
+      calls.add(call);
+      const signal = AbortSignal.any([stop.signal, lifetime.signal, ...options.signal ? [options.signal] : []]);
+      const routes = [...group.routes].sort((a, b) => Number(b.id === view.self) - Number(a.id === view.self));
+      let code = "HOPPER_OFFLINE";
+      try {
+        const input = requestOptions(options);
+        for (const route of routes) {
+          signal.throwIfAborted();
+          if ((cooldown.get(group.id) ?? 0) > now()) {
+            code = "HOPPER_RATE_LIMITED";
+            break;
+          }
+          if (input.reasoningEffort && !route.reasoning?.efforts.some((e) => e.id === input.reasoningEffort)) continue;
+          const request2 = { op: "stream", route: {
+            provider: route.provider,
+            model: route.model,
+            source: route.source,
+            account: route.account
+          }, options: input };
+          let retry = false, output = false;
+          try {
+            const stream2 = route.id === view.self ? dispatch(request2, signal) : exchange(() => open(route), request2, signal);
+            for await (const response of stream2) {
+              if (response?.error) {
+                code = safeCodes.has(response.error) ? response.error : "HOPPER_BAD_STREAM";
+                retry = response.error === "HOPPER_STALE_ROUTE" && response.retryable === true && !output;
+                break;
+              }
+              const chunk = cleanChunk(response?.chunk);
+              output = true;
+              if (chunk.type === "finish" && chunk.reason.failure?.status === 429) {
+                const delay = Math.min(3e5, chunk.reason.failure.providerRetryAfterMs || 15e3);
+                cooldown.set(group.id, now() + delay);
+              }
+              yield chunk;
+              if (chunk.type === "finish") return;
+            }
+          } catch (error) {
+            if (signal.aborted) throw error;
+            retry = !output && error.safeToRetry === true;
+            code = errorCode(error);
+          }
+          if (!retry) break;
+        }
+        yield failure(code);
+      } catch (error) {
+        yield failure(signal.aborted ? "ABORTED" : errorCode(error), signal.aborted);
+      } finally {
+        calls.delete(call);
+      }
+    }
+    const adapter = {
+      providerInfo: () => ({ id: POOL_PROVIDER, name: "\u4E32\u95E8\u5171\u4EAB\u6A21\u578B" }),
+      providerRetryPolicy: () => void 0,
+      imageRequestPricing: () => void 0,
+      imageRequestTarget: () => {
+        throw poolError("HOPPER_UNSUPPORTED_INPUT");
+      },
+      listModels: async () => projected,
+      async resolveModel(provider, model) {
+        return projected.find((m) => m.provider === provider && m.id === model) ?? { provider, id: model, name: model, inputModalities: ["text"] };
+      },
+      async prepareCall(provider, model) {
+        return { model: await adapter.resolveModel(provider, model), stream };
+      },
+      stream
+    };
+    const interval = setInterval(schedule, intervalMs);
+    interval.unref?.();
+    const invalidate = (provider) => {
+      if (provider === POOL_PROVIDER) return;
+      localRevision++;
+      localAt = 0;
+      schedule();
+    };
+    const offAdapters = scope.on?.("llm/adapters-updated", invalidate);
+    const offModels = scope.on?.("llm/models-updated", invalidate);
+    host = { accept: (ws, identity2) => serveModelSocket(ws, identity2, valid, dispatch, active), changed };
+    changed(null);
+    return () => {
+      running = false;
+      host = null;
+      clearInterval(interval);
+      clearTimeout(scheduled);
+      lifetime.abort();
+      for (const { abort } of active.values()) abort();
+      offAdapters?.();
+      offModels?.();
+      disposeAdapter?.();
+      cached.clear();
+      groups.clear();
+    };
+  }
+  return {
+    attach,
+    changed(next) {
+      if (JSON.stringify(roster) === JSON.stringify(next)) return;
+      const previous = roster;
+      roster = next;
+      host?.changed(previous);
+    },
+    accept: (ws, identity2) => host?.accept(ws, identity2) ?? false
+  };
+}
+
 // src/native-target.mjs
 import { createConnection, isIP, Socket } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -8274,12 +8889,12 @@ function createNativeTarget(ctx, { roster, preferences, host, port }) {
   const members2 = /* @__PURE__ */ new Map(), links = /* @__PURE__ */ new Set(), byPort = /* @__PURE__ */ new Map(), owned = /* @__PURE__ */ new WeakSet();
   const retiring = /* @__PURE__ */ new Set();
   let closed = false;
-  function grant(identity) {
+  function grant(identity2) {
     try {
-      if (closed || !identity || !generation(identity.instance) || !generation(identity.toInstance)) return;
+      if (closed || !identity2 || !generation(identity2.instance) || !generation(identity2.toInstance)) return;
       const r = roster();
-      if (!r || !r.self || r.self === identity.from || r.instance !== identity.toInstance) return;
-      const p = r.peers.find((x) => x.id === identity.from && x.instance === identity.instance);
+      if (!r || !r.self || r.self === identity2.from || r.instance !== identity2.toInstance) return;
+      const p = r.peers.find((x) => x.id === identity2.from && x.instance === identity2.instance);
       if (!p || p.native !== true || p.mutual !== true || !preferences.permits(r, p)) return;
       return JSON.stringify([r.self, r.instance, r.registration, p.id, p.instance, p.registration]);
     } catch {
@@ -8311,14 +8926,14 @@ function createNativeTarget(ctx, { roster, preferences, host, port }) {
       return link.member.peer;
     }
   });
-  function accept(ws, identity) {
+  function accept(ws, identity2) {
     const deny = () => {
       ws.terminate();
       return false;
     };
-    const scope = grant(identity);
+    const scope = grant(identity2);
     if (!scope || ws.readyState !== 1 || links.size >= MAX_LINKS) return deny();
-    const { from, instance, toInstance } = identity;
+    const { from, instance, toInstance } = identity2;
     let member = members2.get(from);
     if (member && !valid(member)) member = void 0;
     if (!member) {
@@ -8565,11 +9180,11 @@ function installNativeRoutes(web, { roster, open, owns }) {
         other.destroy();
         return stop();
       }
-      const fields = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
+      const fields2 = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
       for (const k of ["sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-extensions"]) {
-        if (res.headers[k]) fields.push(k + ": " + res.headers[k]);
+        if (res.headers[k]) fields2.push(k + ": " + res.headers[k]);
       }
-      socket.write(fields.join("\r\n") + "\r\n\r\n");
+      socket.write(fields2.join("\r\n") + "\r\n\r\n");
       if (first.length) socket.write(first);
       if (head.length) other.write(head);
       other.once("error", stop);
@@ -8631,7 +9246,7 @@ import { networkInterfaces as networkInterfaces2, hostname as osHostname, platfo
 import { readFileSync as readFileSync2, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 
 // src/enrollment.mjs
 import { request as httpsRequest } from "node:https";
@@ -8692,7 +9307,7 @@ function enrollmentTransport(base, caFile, fetchImpl) {
 // src/proxy.mjs
 import { createServer } from "node:http";
 import { request as httpRequest } from "node:http";
-import { createHash, timingSafeEqual, randomInt } from "node:crypto";
+import { createHash as createHash2, timingSafeEqual, randomInt } from "node:crypto";
 var UPSTREAM = { host: "127.0.0.1", port: 3080 };
 var PRIVATE_RE = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1(?:0\d|1\d|2[0-7]))\.)/;
 function hostClass(host) {
@@ -8749,7 +9364,7 @@ function isHtmlRequest(req) {
 var AUTH_COOKIE = "dsh_relay_auth";
 var COOKIE_MAX_AGE = 30 * 24 * 3600;
 function cookieValue(pin, sessionKey) {
-  return sessionKey ? createHash("sha256").update(`${pin}:${sessionKey}`).digest("hex") : pin;
+  return sessionKey ? createHash2("sha256").update(`${pin}:${sessionKey}`).digest("hex") : pin;
 }
 function safeEqual(a, b) {
   const ba = Buffer.from(String(a ?? ""), "utf8");
@@ -9345,19 +9960,20 @@ function sessionResult(value) {
 var RelayClient = class {
   constructor({ serverUrl, token, proxyPort: proxyPort2, onChange = () => {
   }, log = () => {
-  }, identity = null, onRotate = null, onRevoked = null, caFile = "", onSessionRequest = null, native = null, hooks = {} }) {
+  }, identity: identity2 = null, onRotate = null, onRevoked = null, caFile = "", onSessionRequest = null, native = null, models = null, hooks = {} }) {
     this.base = normalizeServerUrl(serverUrl);
     this.token = String(token ?? "");
     this.proxyPort = proxyPort2;
     this.onChange = onChange;
     this.log = log;
-    this.identity = identity;
-    this._maintenanceVersion = validVersion(identity?.version) ? identity.version : null;
+    this.identity = identity2;
+    this._maintenanceVersion = validVersion(identity2?.version) ? identity2.version : null;
     this.onRotate = onRotate;
     this.onRevoked = onRevoked;
     const secure = this.base.startsWith("wss://") || hooks.allowInsecureSessionTest === true && this.base.startsWith("ws://") && new URL(this.base).hostname === "127.0.0.1";
     this.onSessionRequest = secure && typeof onSessionRequest === "function" ? onSessionRequest : null;
     this.native = this.onSessionRequest && this.base.startsWith("wss://") ? native : null;
+    this.models = secure && this.onSessionRequest ? models : null;
     this._sessionCalls = /* @__PURE__ */ new Map();
     this._pairCalls = /* @__PURE__ */ new Map();
     this._sessionActive = 0;
@@ -9464,6 +10080,37 @@ var RelayClient = class {
       ...this.wsOptions.ca ? { ca: this.wsOptions.ca, rejectUnauthorized: true } : {}
     });
   }
+  openModel(peer) {
+    const r = this.modelPeers();
+    if (!r?.peers.some((p) => p.id === peer.id && p.instance === peer.instance)) {
+      throw sessionError("HOPPER_OFFLINE");
+    }
+    return new this.WS(this.base + "/__relay/model", {
+      headers: {
+        "x-relay-token": this.token,
+        "x-relay-instance": r.instance,
+        "x-relay-target": peer.id,
+        "x-relay-target-instance": peer.instance
+      },
+      handshakeTimeout: 1e4,
+      perMessageDeflate: false,
+      maxPayload: 4 * 1024 * 1024,
+      ...this.wsOptions.ca ? { ca: this.wsOptions.ca, rejectUnauthorized: true } : {}
+    });
+  }
+  modelPeers() {
+    const r = this._sessionView;
+    return r?.modelRegistration && this.ctl?.readyState === wrapper_default.OPEN ? {
+      self: r.self,
+      instance: r.instance,
+      registration: r.modelRegistration,
+      peers: r.peers.filter((p) => p.modelRegistration).map((p) => ({
+        id: p.id,
+        instance: p.instance,
+        registration: p.modelRegistration
+      }))
+    } : null;
+  }
   /** Only live session-capable peers, bound to this control generation. */
   sessionPeers() {
     return this._sessionView && this.ctl?.readyState === wrapper_default.OPEN ? structuredClone(this._sessionView) : null;
@@ -9479,8 +10126,8 @@ var RelayClient = class {
     } catch {
       return fail3("INVALID");
     }
-    const fields = req?.op === "connect" ? ["op", "code", "target"] : req?.op === "unpair" ? ["op", "target", "registration"] : ["op"];
-    if (!["generate", "status", "connect", "cancel", "unpair"].includes(req?.op) || Object.keys(req).some((k) => !fields.includes(k))) return fail3("INVALID");
+    const fields2 = req?.op === "connect" ? ["op", "code", "target"] : req?.op === "unpair" ? ["op", "target", "registration"] : ["op"];
+    if (!["generate", "status", "connect", "cancel", "unpair"].includes(req?.op) || Object.keys(req).some((k) => !fields2.includes(k))) return fail3("INVALID");
     if (this._pairCalls.size >= 8 || ws.bufferedAmount > 2 * 1024 * 1024) return fail3("BUSY");
     const nonce = randomBytes(16).toString("hex");
     return new Promise((resolve) => {
@@ -9556,6 +10203,7 @@ var RelayClient = class {
     this.server = null;
     this._sessionView = null;
     this.native?.recheck();
+    this.models?.changed(null);
     for (const nonce of this._sessionCalls.keys()) this._finishSession(nonce, "SESSION_DISCONNECTED");
     for (const nonce of this._pairCalls.keys()) this._finishPair(nonce, { ok: false, code: "OFFLINE" });
   }
@@ -9591,10 +10239,23 @@ var RelayClient = class {
       if (msg.self !== this.server?.client || !instanceId(msg.instance) || !Array.isArray(msg.peers)) return;
       const maintenance = this._maintenanceVersion && instanceId(msg.registration);
       const pairing = maintenance && msg.pairing === 1;
-      const peers = msg.peers.filter((p) => typeof p?.id === "string" && p.id !== msg.self && instanceId(p.instance)).map(({ id: id2, instance, registration, maintenance: supported, version, mutual, native, pairing: ready }) => ({
+      const modelRegistration = this.models && msg.modelPool === 1 && instanceId(msg.modelRegistration) ? msg.modelRegistration : null;
+      const peers = msg.peers.filter((p) => typeof p?.id === "string" && p.id !== msg.self && instanceId(p.instance)).map(({
         id: id2,
         instance,
-        ...maintenance && supported === true && instanceId(registration) && validVersion(version) ? {
+        registration,
+        maintenance: supported2,
+        version,
+        mutual,
+        native,
+        pairing: ready,
+        model,
+        modelRegistration: peerRegistration
+      }) => ({
+        id: id2,
+        instance,
+        ...modelRegistration && model === true && instanceId(peerRegistration) ? { modelRegistration: peerRegistration } : {},
+        ...maintenance && supported2 === true && instanceId(registration) && validVersion(version) ? {
           registration,
           maintenance: true,
           version,
@@ -9605,10 +10266,12 @@ var RelayClient = class {
         self: msg.self,
         instance: msg.instance,
         peers,
+        ...modelRegistration ? { modelRegistration } : {},
         ...maintenance ? { registration: msg.registration } : {},
         ...pairing ? { pairing: true } : {}
       };
       this.native?.recheck();
+      this.models?.changed(this.modelPeers());
       for (const [nonce, call] of this._sessionCalls) {
         if (!this._knowsSessionPeer(call.id, call.instance)) this._finishSession(nonce, "SESSION_OFFLINE");
       }
@@ -9703,6 +10366,7 @@ var RelayClient = class {
               type: "session-enable",
               version: 1,
               ...this.native?.enabled() ? { native: 1 } : {},
+              ...this.models ? { model: 1 } : {},
               ...this._maintenanceVersion ? { maintenance: 1, pairing: 1, pluginVersion: this._maintenanceVersion } : {}
             }));
           } catch {
@@ -9823,7 +10487,7 @@ var RelayClient = class {
     this.dataInflight++;
     let ws;
     try {
-      ws = new this.WS(`${this.base}/__relay/data`, { headers: { "x-relay-token": this.token, ...this.native?.enabled() ? { "x-relay-native": "1" } : {} }, ...this.wsOptions.ca ? { ca: this.wsOptions.ca, rejectUnauthorized: true } : {} });
+      ws = new this.WS(`${this.base}/__relay/data`, { headers: { "x-relay-token": this.token, ...this.native?.enabled() || this.models ? { "x-relay-native": "1" } : {} }, ...this.wsOptions.ca ? { ca: this.wsOptions.ca, rejectUnauthorized: true } : {} });
     } catch {
       this.dataInflight--;
       this.dataAttempt++;
@@ -9856,6 +10520,15 @@ var RelayClient = class {
         if (typeof msg.bind === "number" && !ws._consumed) {
           ws._consumed = true;
           this._connectData();
+          if ("model" in msg) {
+            ws.off("message", bind);
+            try {
+              if (!this.models?.accept(ws, msg.model)) ws.terminate();
+            } catch {
+              ws.terminate();
+            }
+            return;
+          }
           if ("native" in msg) {
             ws.off("message", bind);
             try {
@@ -10002,6 +10675,7 @@ function createRelayService({
   },
   onSessionRequest,
   native,
+  models,
   /** dsh web 浏览器会话启动 token（实时取，issue 平台契约：GET / 首次需 ?token= 换 cookie） */
   launchToken = () => "",
   log = console
@@ -10112,7 +10786,7 @@ function createRelayService({
       return;
     }
     enroll.requestId = body.requestId;
-    enroll.fingerprint = createHash2("sha256").update(body.requestId, "utf8").digest("hex");
+    enroll.fingerprint = createHash3("sha256").update(body.requestId, "utf8").digest("hex");
     enroll.deadline = Date.now() + ENROLL_TIMEOUT_MS;
     enrollSetState("pending", "\u7533\u8BF7\u5DF2\u63D0\u4EA4\uFF0C\u7B49\u5F85\u7BA1\u7406\u5458\u5728\u670D\u52A1\u7AEF\u7BA1\u7406\u53F0\u6279\u51C6\u2026\uFF0810 \u5206\u949F\u5185\u6709\u6548\uFF09");
     enrollPoll();
@@ -10252,6 +10926,7 @@ function createRelayService({
         identity: collectIdentity(cfg.redactNetwork),
         onSessionRequest,
         native,
+        models,
         onRotate: (token) => {
           try {
             saveRelayConfig?.({ url: cfg.url, token });
@@ -10318,6 +10993,9 @@ function createRelayService({
     },
     sessionPeers() {
       return client?.sessionPeers?.() ?? null;
+    },
+    openModel(peer) {
+      return client?.openModel(peer);
     },
     async pairDevice(request2) {
       if (!client?.running || !client.pairDevice) throw Object.assign(new Error("OFFLINE"), { code: "OFFLINE" });
@@ -10708,7 +11386,7 @@ function createInbox({ preferences, updater, roster }) {
 }
 
 // src/session-access.mjs
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 var writes = /* @__PURE__ */ new Set(["create", "send", "cancel"]);
 var actions = /* @__PURE__ */ new Set(["catalog", "list", "create", "read", "send", "cancel"]);
 var fail2 = (code) => {
@@ -10893,7 +11571,7 @@ function createSessionAccess({ service, host, preferences, updater }) {
     }
     let value;
     if (writes.has(cmd.op)) {
-      const digest = createHash3("sha256").update(JSON.stringify(cmd)).digest("hex");
+      const digest = createHash4("sha256").update(JSON.stringify(cmd)).digest("hex");
       const now = Date.now();
       for (const [key, v] of g.recent) if (v.until < now) g.recent.delete(key);
       let receipt = g.recent.get(cmd.requestId);
@@ -11452,8 +12130,9 @@ function apply(ctx, config = {}, internals = {}) {
       target?.recheck();
       routes?.recheck();
     },
-    accept: (ws, identity) => target?.accept(ws, identity)
+    accept: (ws, identity2) => target?.accept(ws, identity2)
   };
+  const models = createSharedModelBridge({ open: (peer) => service.openModel(peer) });
   const service = internals.service ?? createRelayService({
     dshPort,
     dshHost,
@@ -11462,6 +12141,7 @@ function apply(ctx, config = {}, internals = {}) {
     hooks: internals.hooks ?? {},
     onSessionRequest: (packet) => sessions.receive(packet),
     native,
+    models,
     getLanIpOverride: () => lanIpOverride(),
     getLanEnabled: () => lanEnabled(),
     getLanAuthEnabled: () => lanAuthEnabled(),
@@ -11543,6 +12223,12 @@ function apply(ctx, config = {}, internals = {}) {
       }, "dsh-session-hopper: withdraw native views");
     });
   }
+  ctx.inject?.(["llm"], (scope) => {
+    const dispose = models.attach(scope, {
+      resolveIdentity: (provider, model, signal) => scope.get?.("hopperModelIdentity")?.resolve?.(provider, model, signal)
+    });
+    scope.effect(() => dispose, "dsh-session-hopper: clear shared models");
+  });
   const updater = createUpdateRunner(ctx, { name, currentVersion: pluginVersion, release: config.updateRelease, restart: internals.restart });
   const sessions = createSessionAccess({ service, host: () => sessionHost, preferences, updater });
   const maintenance = setInterval(() => {

@@ -28,11 +28,8 @@ jobs:
       - name: Build artifacts (host bundle + client bundle) and verify freshness
         run: pnpm build
 
-      - name: Test server
-        run: pnpm --filter dsh-session-hopper-server test
-
-      - name: Test plugin
-        run: pnpm --filter dsh-session-hopper test
+      - name: Test workspace packages
+        run: pnpm test
 
       - name: Worst-case startup path (reconnect storm guard)
         run: pnpm test:worst

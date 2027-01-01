@@ -11,6 +11,7 @@ import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomInt } from 'node:crypto';
 
+import { createSharedModelBridge } from '../../provider/src/index.mjs';
 import { createNativeTarget } from './native-target.mjs';
 import { installNativeRoutes, nativeBrowser } from './native-source.mjs';
 import { createRelayService } from './service.mjs';
@@ -102,6 +103,7 @@ export function apply(ctx, config = {}, internals = {}) {
     recheck: () => { target?.recheck(); routes?.recheck(); },
     accept: (ws,identity) => target?.accept(ws,identity),
   };
+  const models = createSharedModelBridge({ open: peer => service.openModel(peer) });
   const service = internals.service ?? createRelayService({
     dshPort,
     dshHost,
@@ -110,6 +112,7 @@ export function apply(ctx, config = {}, internals = {}) {
     hooks: internals.hooks ?? {},
     onSessionRequest: packet => sessions.receive(packet),
     native,
+    models,
     getLanIpOverride: () => lanIpOverride(),
     getLanEnabled: () => lanEnabled(),
     getLanAuthEnabled: () => lanAuthEnabled(),
@@ -183,6 +186,13 @@ export function apply(ctx, config = {}, internals = {}) {
       }, 'dsh-session-hopper: withdraw native views');
     });
   }
+  ctx.inject?.(['llm'], scope => {
+    const dispose = models.attach(scope, {
+      resolveIdentity: (provider, model, signal) =>
+        scope.get?.('hopperModelIdentity')?.resolve?.(provider, model, signal),
+    });
+    scope.effect(() => dispose, 'dsh-session-hopper: clear shared models');
+  });
   const updater = createUpdateRunner(ctx, {name, currentVersion:pluginVersion, release:config.updateRelease, restart:internals.restart});
   const sessions = createSessionAccess({service, host: () => sessionHost, preferences, updater});
   const maintenance = setInterval(() => { void sessions.tick(); }, 15000);

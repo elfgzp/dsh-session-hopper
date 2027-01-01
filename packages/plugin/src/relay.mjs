@@ -115,7 +115,7 @@ function sessionResult(value) {
  * @param {object} [opts.hooks]     测试注入：{ WebSocket, connectTcp }
  */
 export class RelayClient {
-  constructor({ serverUrl, token, proxyPort, onChange = () => {}, log = () => {}, identity = null, onRotate = null, onRevoked = null, caFile = '', onSessionRequest = null, native = null, hooks = {} }) {
+  constructor({ serverUrl, token, proxyPort, onChange = () => {}, log = () => {}, identity = null, onRotate = null, onRevoked = null, caFile = '', onSessionRequest = null, native = null, models = null, hooks = {} }) {
     this.base = normalizeServerUrl(serverUrl);
     this.token = String(token ?? '');
     this.proxyPort = proxyPort;
@@ -129,6 +129,7 @@ export class RelayClient {
       && this.base.startsWith('ws://') && new URL(this.base).hostname === '127.0.0.1');
     this.onSessionRequest = secure && typeof onSessionRequest === 'function' ? onSessionRequest : null;
     this.native = this.onSessionRequest && this.base.startsWith('wss://') ? native : null;
+    this.models = secure && this.onSessionRequest ? models : null;
     this._sessionCalls = new Map();
     this._pairCalls = new Map();
     this._sessionActive = 0;
@@ -233,6 +234,29 @@ export class RelayClient {
     });
   }
 
+  openModel(peer) {
+    const r = this.modelPeers();
+    if (!r?.peers.some(p => p.id === peer.id && p.instance === peer.instance)) {
+      throw sessionError('HOPPER_OFFLINE');
+    }
+    return new this.WS(this.base+'/__relay/model', {
+      headers: {'x-relay-token':this.token, 'x-relay-instance':r.instance,
+        'x-relay-target':peer.id, 'x-relay-target-instance':peer.instance},
+      handshakeTimeout:10_000, perMessageDeflate:false, maxPayload:4*1024*1024,
+      ...(this.wsOptions.ca ? {ca:this.wsOptions.ca,rejectUnauthorized:true} : {}),
+    });
+  }
+
+  modelPeers() {
+    const r = this._sessionView;
+    return r?.modelRegistration && this.ctl?.readyState === WebSocket.OPEN ? {
+      self: r.self, instance: r.instance, registration: r.modelRegistration,
+      peers: r.peers.filter(p => p.modelRegistration).map(p => ({
+        id: p.id, instance: p.instance, registration: p.modelRegistration,
+      })),
+    } : null;
+  }
+
   /** Only live session-capable peers, bound to this control generation. */
   sessionPeers() {
     return this._sessionView && this.ctl?.readyState === WebSocket.OPEN
@@ -318,6 +342,7 @@ export class RelayClient {
     this.server = null;
     this._sessionView = null;
     this.native?.recheck();
+    this.models?.changed(null);
     for (const nonce of this._sessionCalls.keys()) this._finishSession(nonce, 'SESSION_DISCONNECTED');
     for (const nonce of this._pairCalls.keys()) this._finishPair(nonce, { ok: false, code: 'OFFLINE' });
   }
@@ -347,16 +372,22 @@ export class RelayClient {
       if (msg.self !== this.server?.client || !instanceId(msg.instance) || !Array.isArray(msg.peers)) return;
       const maintenance = this._maintenanceVersion && instanceId(msg.registration);
       const pairing = maintenance && msg.pairing === 1;
+      const modelRegistration = this.models && msg.modelPool === 1 && instanceId(msg.modelRegistration)
+        ? msg.modelRegistration : null;
       const peers = msg.peers.filter(p => typeof p?.id === 'string' && p.id !== msg.self && instanceId(p.instance))
-        .map(({ id, instance, registration, maintenance: supported, version, mutual, native, pairing: ready }) => ({
-          id, instance,
+        .map(({ id, instance, registration, maintenance: supported, version, mutual, native, pairing: ready,
+          model, modelRegistration: peerRegistration }) => ({
+          id, instance, ...(modelRegistration && model === true && instanceId(peerRegistration)
+            ? { modelRegistration: peerRegistration } : {}),
           ...(maintenance && supported === true && instanceId(registration) && validVersion(version)
             ? { registration, maintenance: true, version,
               ...(pairing && ready === true ? { pairing: true, ...(mutual === true ? { mutual: true, ...(native===true && this.native?.enabled() ? {native:true} : {}) } : {}) } : {}) } : {}),
         }));
       this._sessionView = { self: msg.self, instance: msg.instance, peers,
+        ...(modelRegistration ? { modelRegistration } : {}),
         ...(maintenance ? { registration: msg.registration } : {}), ...(pairing ? { pairing: true } : {}) };
       this.native?.recheck();
+      this.models?.changed(this.modelPeers());
       for (const [nonce, call] of this._sessionCalls) {
         if (!this._knowsSessionPeer(call.id, call.instance)) this._finishSession(nonce, 'SESSION_OFFLINE');
       }
@@ -441,6 +472,7 @@ export class RelayClient {
           try {
             ws.send(JSON.stringify({ type: 'session-enable', version: 1,
               ...(this.native?.enabled() ? { native: 1 } : {}),
+              ...(this.models ? { model: 1 } : {}),
               ...(this._maintenanceVersion ? { maintenance: 1, pairing: 1, pluginVersion: this._maintenanceVersion } : {}),
             }));
           } catch { /* disconnect */ }
@@ -555,7 +587,7 @@ export class RelayClient {
     this.dataInflight++;
     let ws;
     try {
-      ws = new this.WS(`${this.base}/__relay/data`, { headers: { 'x-relay-token': this.token, ...(this.native?.enabled() ? {'x-relay-native':'1'} : {}) }, ...(this.wsOptions.ca ? { ca: this.wsOptions.ca, rejectUnauthorized: true } : {}) });
+      ws = new this.WS(`${this.base}/__relay/data`, { headers: { 'x-relay-token': this.token, ...(this.native?.enabled() || this.models ? {'x-relay-native':'1'} : {}) }, ...(this.wsOptions.ca ? { ca: this.wsOptions.ca, rejectUnauthorized: true } : {}) });
     } catch {
       this.dataInflight--;
       this.dataAttempt++;
@@ -589,6 +621,13 @@ export class RelayClient {
         if (typeof msg.bind === 'number' && !ws._consumed) {
           ws._consumed = true; // 该连接已被占用，close 时不再补池（这里马上补新）
           this._connectData();
+          if ('model' in msg) {
+            ws.off('message', bind);
+            try {
+              if (!this.models?.accept(ws, msg.model)) ws.terminate();
+            } catch { ws.terminate(); }
+            return;
+          }
           if ('native' in msg) {
             ws.off('message',bind);
             try {
