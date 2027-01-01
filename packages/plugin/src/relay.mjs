@@ -5,6 +5,7 @@ import WebSocket from 'ws';
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { readRelayCa } from './enrollment.mjs';
+import { MAX_MERGE_BYTES, modelMergeRevision, validateModelMerges } from '../../server/src/model-merges.mjs';
 
 const PROTOCOL = 1;
 const POOL_SIZE = 8;
@@ -250,11 +251,21 @@ export class RelayClient {
   modelPeers() {
     const r = this._sessionView;
     return r?.modelRegistration && this.ctl?.readyState === WebSocket.OPEN ? {
-      self: r.self, instance: r.instance, registration: r.modelRegistration,
+      self: r.self, instance: r.instance, registration: r.modelRegistration, merges: r.modelMerges,
       peers: r.peers.filter(p => p.modelRegistration).map(p => ({
         id: p.id, instance: p.instance, registration: p.modelRegistration,
       })),
     } : null;
+  }
+
+  async updateModelMerges(request) {
+    const fail = code => ({ ok: false, code });
+    const ws = this.ctl;
+    if (ws?.readyState !== WebSocket.OPEN || !this._sessionView?.modelMerges) return fail('OFFLINE');
+    if (!this._sessionView.modelMerges.writable) return fail('FORBIDDEN');
+    let payload;
+    try { payload = sessionJSON(request, MAX_MERGE_BYTES + 4096); } catch { return fail('INVALID_RULES'); }
+    return this._controlRequest(ws, 'session-model-merge', 'session-model-merge-result', payload);
   }
 
   /** Only live session-capable peers, bound to this control generation. */
@@ -274,13 +285,18 @@ export class RelayClient {
       req?.op === 'unpair' ? ['op', 'target', 'registration'] : ['op'];
     if (!['generate', 'status', 'connect', 'cancel', 'unpair'].includes(req?.op)
         || Object.keys(req).some(k => !fields.includes(k))) return fail('INVALID');
+    return this._controlRequest(ws, 'session-pair', 'session-pair-result', req);
+  }
+
+  _controlRequest(ws, type, response, request) {
+    const fail = code => ({ ok: false, code });
     if (this._pairCalls.size >= 8 || ws.bufferedAmount > 2 * 1024 * 1024) return fail('BUSY');
     const nonce = randomBytes(16).toString('hex');
     return new Promise(resolve => {
       const timer = setTimeout(() => this._finishPair(nonce, fail('UNAVAILABLE')), this._sessionTimeout);
       timer.unref?.();
-      this._pairCalls.set(nonce, { resolve, timer });
-      try { ws.send(JSON.stringify({ type: 'session-pair', nonce, request: req })); }
+      this._pairCalls.set(nonce, { resolve, timer, response });
+      try { ws.send(JSON.stringify({ type, nonce, request })); }
       catch { this._finishPair(nonce, fail('OFFLINE')); }
     });
   }
@@ -383,16 +399,24 @@ export class RelayClient {
             ? { registration, maintenance: true, version,
               ...(pairing && ready === true ? { pairing: true, ...(mutual === true ? { mutual: true, ...(native===true && this.native?.enabled() ? {native:true} : {}) } : {}) } : {}) } : {}),
         }));
+      let modelMerges;
+      if (modelRegistration && msg.modelMerges) {
+        try {
+          const { rules, revision, writable } = msg.modelMerges;
+          validateModelMerges(rules);
+          if (modelMergeRevision(rules) === revision) modelMerges = { rules, revision, writable: writable === true };
+        } catch { /* Ignore an invalid or incompatible optional snapshot. */ }
+      }
       this._sessionView = { self: msg.self, instance: msg.instance, peers,
-        ...(modelRegistration ? { modelRegistration } : {}),
+        ...(modelRegistration ? { modelRegistration, modelMerges } : {}),
         ...(maintenance ? { registration: msg.registration } : {}), ...(pairing ? { pairing: true } : {}) };
       this.native?.recheck();
       this.models?.changed(this.modelPeers());
       for (const [nonce, call] of this._sessionCalls) {
         if (!this._knowsSessionPeer(call.id, call.instance)) this._finishSession(nonce, 'SESSION_OFFLINE');
       }
-    } else if (msg.type === 'session-pair-result') {
-      this._finishPair(msg.nonce, msg.result);
+    } else if (msg.type === 'session-pair-result' || msg.type === 'session-model-merge-result') {
+      if (this._pairCalls.get(msg.nonce)?.response === msg.type) this._finishPair(msg.nonce, msg.result);
     } else if (msg.type === 'session-invoke') {
       void this._serveSession(ws, msg);
     } else if (msg.type === 'session-return') {

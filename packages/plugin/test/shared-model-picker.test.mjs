@@ -57,3 +57,16 @@ test('keeps the exact stored model and effort, and ignores stale rows', () => {
   assert.deepEqual(pickModelSelection(catalog, local.id, existing), existing);
   assert.equal(pickModelSelection(catalog, remoteB.id), null);
 });
+
+test('a manual account projection is a single direct choice and shows the confirmation type', () => {
+  const item = make('manual-a', 'Acme 1 · here / node-a', 'alpha (upstream-id)', {
+    badge: { text: { en: 'Account confirmed manually' }, tone: 'neutral' },
+  });
+  const catalog = [{ id: 'hopper-shared', models: [item] }];
+  const [group] = groupPickerModels(catalog, { self: 'here' });
+  const [variant] = group.variants;
+  assert.equal(group.variants.length, 1);
+  assert.equal(variant.manual, true);
+  assert.equal(variant.verified, false);
+  assert.deepEqual(pickModelSelection(catalog, variant.id), { provider: 'hopper-shared', model: 'manual-a' });
+});

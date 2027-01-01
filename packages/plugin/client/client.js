@@ -40,7 +40,7 @@ __export(settings_exports, {
   name: () => name
 });
 module.exports = __toCommonJS(settings_exports);
-var import_react2 = require("react");
+var import_react3 = require("react");
 
 // client/api.js
 var RELAY_RPC_CHANNEL = "/dsh-relay";
@@ -2247,7 +2247,7 @@ function mount(ctx, call, parent, origin, doc) {
 }
 
 // client/shared-model-picker.jsx
-var import_react = require("react");
+var import_react2 = require("react");
 
 // client/shared-model-choices.js
 var POOL_PROVIDER = "hopper-shared";
@@ -2289,7 +2289,8 @@ function groupPickerModels(groups, { self, current, remembered = [], query = "" 
       id: model.id,
       devices,
       source,
-      verified: !!model.badge,
+      verified: model.badge?.text?.en === "Account verified",
+      manual: model.badge?.text?.en === "Account confirmed manually",
       local: !!self && devices.split(" / ").includes(self),
       selected: current?.provider === POOL_PROVIDER && current.model === model.id,
       recent: recent.get(label) === model.id
@@ -2312,6 +2313,169 @@ function pickModelSelection(groups, id, current) {
   if (!model) return null;
   const reasoningEffort = current?.provider === POOL_PROVIDER && current.model === id ? current.reasoningEffort : model.reasoning?.defaultEffort;
   return { provider: POOL_PROVIDER, model: id, ...reasoningEffort ? { reasoningEffort } : {} };
+}
+
+// client/model-account-panel.jsx
+var import_react = require("react");
+function ModelAccountPanel({ call, close, initialQuery, t, rowStyle: rowStyle2, detailStyle: detailStyle2 }) {
+  const [query, setQuery] = (0, import_react.useState)(initialQuery);
+  const [state, setState] = (0, import_react.useState)(null);
+  const [offset, setOffset] = (0, import_react.useState)(0);
+  const [revision, reload] = (0, import_react.useState)(0);
+  const [selected, setSelected] = (0, import_react.useState)({});
+  const [plan, setPlan] = (0, import_react.useState)(null);
+  const [undo, setUndo] = (0, import_react.useState)(null);
+  const [notice, setNotice] = (0, import_react.useState)(null);
+  const [error, setError] = (0, import_react.useState)(null);
+  const [busy, setBusy] = (0, import_react.useState)(false);
+  const routes = Object.values(selected);
+  const button = (label, onClick, disabled = false) => (0, import_react.createElement)("button", {
+    type: "button",
+    style: rowStyle2,
+    onClick,
+    disabled: disabled || busy
+  }, label);
+  (0, import_react.useEffect)(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await call({ op: "list", query, offset, limit: 20 }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!result?.ok) throw new Error(result?.code ?? "UNAVAILABLE");
+        setState(result.value);
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err.message);
+      }
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [call, query, offset, revision]);
+  async function run(input) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await call(input);
+      if (!result?.ok) throw new Error(result?.code ?? "UNAVAILABLE");
+      if (input.op === "preview") setPlan({ ...result.value, groups: input.groups });
+      else {
+        setPlan(null);
+        setUndo(null);
+        setSelected({});
+        setNotice(t(input.op === "undo" ? "sharedUndoDone" : "sharedMergeDone"));
+        reload((n) => n + 1);
+      }
+    } catch (err) {
+      setPlan(null);
+      setUndo(null);
+      setError(err.message);
+      reload((n) => n + 1);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (0, import_react.createElement)(
+    "section",
+    { "data-hopper-account-manager": "", style: { padding: 6 } },
+    button(t("sharedBack"), close),
+    (0, import_react.createElement)("strong", null, t("sharedManage")),
+    (0, import_react.createElement)("p", { style: detailStyle2 }, t("sharedMergeHelp")),
+    (0, import_react.createElement)("input", {
+      type: "search",
+      maxLength: 256,
+      value: query,
+      placeholder: t("sharedSearch"),
+      "aria-label": t("sharedSearch"),
+      style: { width: "100%", boxSizing: "border-box", minHeight: 34 },
+      onChange: (event) => {
+        setQuery(event.target.value);
+        setOffset(0);
+        setState(null);
+      }
+    }),
+    state ? (0, import_react.createElement)(
+      "div",
+      { role: "status", style: detailStyle2 },
+      t("sharedRouteCount").replace("{n}", state.total) + (state.writable ? "" : " \xB7 " + t("sharedReadOnly"))
+    ) : null,
+    state?.routes.map((row) => (0, import_react.createElement)(
+      "label",
+      { key: row.id, style: rowStyle2 },
+      (0, import_react.createElement)("input", {
+        type: "checkbox",
+        checked: Object.hasOwn(selected, row.id),
+        disabled: busy || !state.writable,
+        onChange: (event) => {
+          const checked = event.target.checked;
+          setSelected((previous) => {
+            const next = { ...previous };
+            if (checked) next[row.id] = row;
+            else delete next[row.id];
+            return next;
+          });
+          setPlan(null);
+          setUndo(null);
+        }
+      }),
+      (0, import_react.createElement)("span", null, row.name, (0, import_react.createElement)(
+        "span",
+        { style: detailStyle2 },
+        [row.device, row.provider, row.model, row.verified ? t("sharedVerified") : null].filter(Boolean).join(" \xB7 ")
+      ))
+    )),
+    offset > 0 ? button(t("sharedPrevious"), () => setOffset(Math.max(0, offset - 20))) : null,
+    state?.nextOffset != null ? button(t("sharedNext"), () => setOffset(state.nextOffset)) : null,
+    routes.length > 0 ? (0, import_react.createElement)(
+      "div",
+      { role: "status", style: detailStyle2 },
+      t("sharedSelectedCount").replace("{n}", routes.length)
+    ) : null,
+    routes.length > 0 ? button(t("sharedClear"), () => {
+      setSelected({});
+      setPlan(null);
+      setUndo(null);
+    }) : null,
+    !plan && state?.writable ? button(t("sharedMergePreview"), () => {
+      setUndo(null);
+      void run({ op: "preview", groups: [routes.map((row) => row.id)] });
+    }, routes.length < 2 || routes.length > 64) : null,
+    plan ? (0, import_react.createElement)(
+      "div",
+      { "data-hopper-merge-preview": "" },
+      (0, import_react.createElement)("p", { role: "status", style: detailStyle2 }, t("sharedMergeImpact").replace("{before}", plan.before).replace("{after}", plan.after)),
+      ...routes.map((row) => (0, import_react.createElement)("div", { key: row.id, style: detailStyle2 }, [row.device, row.provider, row.model].join(" \xB7 "))),
+      button(
+        t("sharedMergeApply"),
+        () => void run({ op: "apply", groups: plan.groups, preview: plan.preview }),
+        !plan.writable || plan.rules.length === 0
+      ),
+      button(t("sharedMergeCancel"), () => setPlan(null))
+    ) : null,
+    state?.rules.length ? (0, import_react.createElement)(
+      "details",
+      null,
+      (0, import_react.createElement)("summary", null, t("sharedRules").replace("{n}", state.rules.length)),
+      ...state.rules.map((rule) => (0, import_react.createElement)(
+        "div",
+        { key: rule.id, style: { paddingBlock: 4 } },
+        (0, import_react.createElement)("div", null, rule.model),
+        (0, import_react.createElement)("div", { style: detailStyle2 }, [...rule.providers, ...rule.devices, t("sharedRouteCount").replace("{n}", rule.routes)].join(" \xB7 ")),
+        state.writable ? button(t(undo === rule.id ? "sharedUndoConfirm" : "sharedUndo"), () => {
+          setPlan(null);
+          if (undo === rule.id) void run({ op: "undo", revision: state.revision, rules: [rule.id] });
+          else setUndo(rule.id);
+        }) : null
+      ))
+    ) : null,
+    notice ? (0, import_react.createElement)("p", { role: "status", style: detailStyle2 }, notice) : null,
+    error ? (0, import_react.createElement)(
+      "p",
+      { role: "alert", style: detailStyle2 },
+      t(error === "DIFFERENT_MODELS" ? "sharedDifferentModels" : error === "DIFFERENT_SOURCES" ? "sharedDifferentSources" : error === "DIFFERENT_ACCOUNTS" ? "sharedDifferentAccounts" : error === "STALE_PREVIEW" || error === "UNKNOWN_ROUTE" || error === "STALE_REVISION" ? "sharedStalePreview" : "sharedManageError")
+    ) : null
+  );
 }
 
 // client/shared-model-picker.jsx
@@ -2342,7 +2506,7 @@ var rowStyle = {
 };
 var detailStyle = { display: "block", color: tokens.muted, fontSize: 11, overflowWrap: "anywhere" };
 var copyStyle = { flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" };
-var useDirectory = (directory) => (0, import_react.useSyncExternalStore)(
+var useDirectory = (directory) => (0, import_react2.useSyncExternalStore)(
   (listener) => directory.store.subscribe(listener),
   () => directory.store.getSnapshot()
 );
@@ -2356,21 +2520,21 @@ function browserStorage() {
 function SharedModelEntry({ directory, locked, openPane, t }) {
   const state = useDirectory(directory);
   if (!hasSharedModels(state.groups)) return null;
-  return (0, import_react.createElement)("button", {
+  return (0, import_react2.createElement)("button", {
     type: "button",
     role: "menuitem",
     style: rowStyle,
     disabled: locked || state.pending != null,
     "data-model-menu-pane": KEY,
     onClick: () => openPane({ key: KEY, title: t("sharedModels") })
-  }, (0, import_react.createElement)("span", { style: copyStyle }, t("sharedModels")), (0, import_react.createElement)("span", { "aria-hidden": true }, "\u203A"));
+  }, (0, import_react2.createElement)("span", { style: copyStyle }, t("sharedModels")), (0, import_react2.createElement)("span", { "aria-hidden": true }, "\u203A"));
 }
 function variantDetails(variant, t, includeDevices) {
   return [
     variant.local ? t("sharedLocal") : null,
     includeDevices ? variant.devices : null,
     variant.source || t("sharedSourceUnknown"),
-    variant.verified ? t("sharedVerified") : t("sharedAccountUnknown"),
+    variant.manual ? t("sharedManual") : variant.verified ? t("sharedVerified") : t("sharedAccountUnknown"),
     variant.recent && !variant.selected ? t("sharedRecent") : null
   ].filter(Boolean).join(" \xB7 ");
 }
@@ -2389,28 +2553,29 @@ function keyboard(event) {
   event.preventDefault();
   controls[Math.max(0, Math.min(next, controls.length - 1))]?.focus();
 }
-function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf, readSelf }) {
+function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf, readSelf, manage }) {
   const state = useDirectory(directory);
   const selfFromStatus = useSelf();
-  const [selfFromHost, setSelfFromHost] = (0, import_react.useState)(null);
-  const [query, setQuery] = (0, import_react.useState)("");
-  const [expanded, setExpanded] = (0, import_react.useState)(null);
-  const [remembered, setRemembered] = (0, import_react.useState)(() => readModelChoices(browserStorage()));
-  const [pending, setPending] = (0, import_react.useState)(false);
-  const [error, setError] = (0, import_react.useState)(false);
-  const alive = (0, import_react.useRef)(false);
-  const inFlight = (0, import_react.useRef)(false);
-  const search = (0, import_react.useRef)(null);
-  const prefix = (0, import_react.useId)();
+  const [selfFromHost, setSelfFromHost] = (0, import_react2.useState)(null);
+  const [query, setQuery] = (0, import_react2.useState)("");
+  const [managing, setManaging] = (0, import_react2.useState)(false);
+  const [expanded, setExpanded] = (0, import_react2.useState)(null);
+  const [remembered, setRemembered] = (0, import_react2.useState)(() => readModelChoices(browserStorage()));
+  const [pending, setPending] = (0, import_react2.useState)(false);
+  const [error, setError] = (0, import_react2.useState)(false);
+  const alive = (0, import_react2.useRef)(false);
+  const inFlight = (0, import_react2.useRef)(false);
+  const search = (0, import_react2.useRef)(null);
+  const prefix = (0, import_react2.useId)();
   const self = selfFromStatus ?? selfFromHost;
-  const groups = (0, import_react.useMemo)(() => groupPickerModels(state.groups, {
+  const groups = (0, import_react2.useMemo)(() => groupPickerModels(state.groups, {
     self,
     current: state.current,
     remembered,
     query
   }), [state.groups, state.current, self, remembered, query]);
   const disabled = locked || pending || state.pending != null;
-  (0, import_react.useEffect)(() => {
+  (0, import_react2.useEffect)(() => {
     alive.current = true;
     if (typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine)").matches) {
       search.current?.focus({ preventScroll: true });
@@ -2419,7 +2584,7 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
       alive.current = false;
     };
   }, []);
-  (0, import_react.useEffect)(() => {
+  (0, import_react2.useEffect)(() => {
     if (!readSelf) return;
     let active = true;
     void readSelf().then((host) => {
@@ -2458,7 +2623,7 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
       if (alive.current) setPending(false);
     }
   }
-  const chooseRow = (group2, variant, headline, includeDevices = true) => (0, import_react.createElement)(
+  const chooseRow = (group2, variant, headline, includeDevices = true) => (0, import_react2.createElement)(
     "button",
     {
       key: variant.id,
@@ -2470,18 +2635,26 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
         void choose(group2, variant);
       }
     },
-    (0, import_react.createElement)("span", { style: copyStyle }, headline, (0, import_react.createElement)("span", { style: detailStyle }, variantDetails(variant, t, includeDevices))),
-    variant.selected ? (0, import_react.createElement)("span", { style: { color: tokens.selected }, "aria-hidden": true }, "\u2713") : null
+    (0, import_react2.createElement)("span", { style: copyStyle }, headline, (0, import_react2.createElement)("span", { style: detailStyle }, variantDetails(variant, t, includeDevices))),
+    variant.selected ? (0, import_react2.createElement)("span", { style: { color: tokens.selected }, "aria-hidden": true }, "\u2713") : null
   );
-  return (0, import_react.createElement)(
+  if (managing && manage) return (0, import_react2.createElement)(ModelAccountPanel, {
+    call: manage,
+    close: () => setManaging(false),
+    initialQuery: query,
+    t,
+    rowStyle,
+    detailStyle
+  });
+  return (0, import_react2.createElement)(
     "div",
     { "data-hopper-model-picker": "", onKeyDown: keyboard, style: { padding: "0 5px 5px" } },
-    (0, import_react.createElement)(
+    (0, import_react2.createElement)(
       "div",
       {
         style: { position: "sticky", top: 0, zIndex: 1, background: "var(--dsw-alias-bg-overlay, Canvas)", padding: "4px 4px 6px" }
       },
-      (0, import_react.createElement)("input", {
+      (0, import_react2.createElement)("input", {
         ref: search,
         type: "search",
         "aria-label": t("sharedSearch"),
@@ -2503,18 +2676,24 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
           font: "inherit"
         }
       }),
-      (0, import_react.createElement)("div", { role: "status", style: { ...detailStyle, paddingTop: 4 } }, groups.length ? groups.length === 1 ? t("sharedSingle") : t("sharedCount").replace("{n}", groups.length) : t("sharedNoMatches"))
+      (0, import_react2.createElement)("div", { role: "status", style: { ...detailStyle, paddingTop: 4 } }, groups.length ? groups.length === 1 ? t("sharedSingle") : t("sharedCount").replace("{n}", groups.length) : t("sharedNoMatches"))
     ),
-    error ? (0, import_react.createElement)("p", { role: "alert", style: detailStyle }, t("sharedSelectError")) : null,
+    manage ? (0, import_react2.createElement)("button", {
+      type: "button",
+      style: { ...rowStyle, fontSize: 12 },
+      disabled,
+      onClick: () => setManaging(true)
+    }, t("sharedManage")) : null,
+    error ? (0, import_react2.createElement)("p", { role: "alert", style: detailStyle }, t("sharedSelectError")) : null,
     ...groups.map((group2, index) => {
       if (group2.variants.length === 1) return chooseRow(group2, group2.variants[0], group2.label);
       const open = expanded === group2.label;
       const controls = `${prefix}-${index}`;
       const recommended = group2.variants[0];
-      return (0, import_react.createElement)(
+      return (0, import_react2.createElement)(
         "div",
         { key: group2.label, "data-shared-model-group": "" },
-        (0, import_react.createElement)(
+        (0, import_react2.createElement)(
           "button",
           {
             type: "button",
@@ -2524,20 +2703,20 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
             "aria-controls": controls,
             onClick: () => setExpanded(open ? null : group2.label)
           },
-          (0, import_react.createElement)(
+          (0, import_react2.createElement)(
             "span",
             { style: copyStyle },
             group2.label,
-            (0, import_react.createElement)(
+            (0, import_react2.createElement)(
               "span",
               { style: detailStyle },
               t("sharedVariants").replace("{n}", group2.variants.length),
               recommended.selected ? " \xB7 " + t("sharedCurrent") : null
             )
           ),
-          (0, import_react.createElement)("span", { "aria-hidden": true }, open ? "\u2304" : "\u203A")
+          (0, import_react2.createElement)("span", { "aria-hidden": true }, open ? "\u2304" : "\u203A")
         ),
-        (0, import_react.createElement)(
+        (0, import_react2.createElement)(
           "div",
           { id: controls, hidden: !open, style: { marginInlineStart: 9, borderInlineStart: `1px solid ${tokens.line}` } },
           open ? group2.variants.map((variant) => chooseRow(group2, variant, variant.devices || group2.label, false)) : null
@@ -2549,16 +2728,16 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
 function SharedModelShortcut(props) {
   const { directory, locked, t } = props;
   const state = useDirectory(directory);
-  const [open, setOpen] = (0, import_react.useState)(false);
-  const dialog = (0, import_react.useRef)(null);
-  const trigger = (0, import_react.useRef)(null);
-  const title = (0, import_react.useId)();
+  const [open, setOpen] = (0, import_react2.useState)(false);
+  const dialog = (0, import_react2.useRef)(null);
+  const trigger = (0, import_react2.useRef)(null);
+  const title = (0, import_react2.useId)();
   if (!open && (!hasSharedModels(state.groups) || state.current && state.routable !== false)) return null;
   const close = () => dialog.current?.close();
-  return (0, import_react.createElement)(
+  return (0, import_react2.createElement)(
     "div",
     null,
-    (0, import_react.createElement)("button", {
+    (0, import_react2.createElement)("button", {
       ref: trigger,
       type: "button",
       disabled: locked || state.pending != null,
@@ -2569,7 +2748,7 @@ function SharedModelShortcut(props) {
         setOpen(true);
       }
     }, t("sharedModels")),
-    (0, import_react.createElement)(
+    (0, import_react2.createElement)(
       "dialog",
       {
         ref: dialog,
@@ -2589,18 +2768,18 @@ function SharedModelShortcut(props) {
           background: "var(--dsw-alias-bg-overlay, Canvas)"
         }
       },
-      (0, import_react.createElement)(
+      (0, import_react2.createElement)(
         "header",
         { style: { display: "flex", alignItems: "center", paddingInline: 6 } },
-        (0, import_react.createElement)("h2", { id: title, style: { ...copyStyle, fontSize: 14, margin: 0 } }, t("sharedModels")),
-        (0, import_react.createElement)("button", { type: "button", onClick: close, style: { ...rowStyle, width: "auto" }, "aria-label": t("sharedClose") }, "\xD7")
+        (0, import_react2.createElement)("h2", { id: title, style: { ...copyStyle, fontSize: 14, margin: 0 } }, t("sharedModels")),
+        (0, import_react2.createElement)("button", { type: "button", onClick: close, style: { ...rowStyle, width: "auto" }, "aria-label": t("sharedClose") }, "\xD7")
       ),
-      open ? (0, import_react.createElement)(SharedModelPane, { ...props, dismiss: close, reportFailure: () => {
+      open ? (0, import_react2.createElement)(SharedModelPane, { ...props, dismiss: close, reportFailure: () => {
       } }) : null
     )
   );
 }
-function registerSharedModelPicker(ctx, { t, useSelf, readSelf }) {
+function registerSharedModelPicker(ctx, { t, useSelf, readSelf, manage }) {
   ctx.inject?.(["slots", "sessions", "modelDirectories"], (scope) => {
     const inject2 = (sessionId) => {
       const address2 = scope.sessions.subagentAddress(sessionId);
@@ -2608,15 +2787,15 @@ function registerSharedModelPicker(ctx, { t, useSelf, readSelf }) {
     };
     scope.slots.inject(COMPOSER_SLOT, () => scope.slots.register(
       { name: COMPOSER_SLOT, id: KEY, order: 49, inject: inject2 },
-      (props) => props.directory ? (0, import_react.createElement)(SharedModelShortcut, { ...props, t, useSelf, readSelf }) : null
+      (props) => props.directory ? (0, import_react2.createElement)(SharedModelShortcut, { ...props, t, useSelf, readSelf, manage }) : null
     ));
     scope.slots.inject(OPTIONS_SLOT, () => scope.slots.register(
       { name: OPTIONS_SLOT, id: KEY, order: 20, inject: inject2 },
-      (props) => props.directory ? (0, import_react.createElement)(SharedModelEntry, { ...props, t }) : null
+      (props) => props.directory ? (0, import_react2.createElement)(SharedModelEntry, { ...props, t }) : null
     ));
     scope.slots.inject(PANE_SLOT, () => scope.slots.register(
       { name: PANE_SLOT, key: KEY, inject: inject2 },
-      (props) => props.directory ? (0, import_react.createElement)(SharedModelPane, { ...props, t, useSelf, readSelf }) : null
+      (props) => props.directory ? (0, import_react2.createElement)(SharedModelPane, { ...props, t, useSelf, readSelf, manage }) : null
     ));
   });
 }
@@ -2629,6 +2808,30 @@ var zh = {
   sharedLocal: "\u672C\u673A",
   sharedSourceUnknown: "\u6765\u6E90\u672A\u6807\u6CE8",
   sharedVerified: "\u8D26\u53F7\u5DF2\u6838\u5B9E",
+  sharedManual: "\u8D26\u53F7\u5DF2\u4EBA\u5DE5\u786E\u8BA4",
+  sharedManage: "\u7BA1\u7406\u8D26\u53F7\u5408\u5E76",
+  sharedBack: "\u8FD4\u56DE\u5171\u4EAB\u6A21\u578B",
+  sharedMergeHelp: "\u52FE\u9009\u4F60\u786E\u8BA4\u540C\u6E90\u3001\u540C\u6A21\u578B\u3001\u540C\u8D26\u53F7\u7684\u8DEF\u7531\uFF0C\u9884\u89C8\u540E\u5E94\u7528\u5230\u6574\u4E2A\u6A21\u578B\u6C60\u3002",
+  sharedRouteCount: "{n} \u6761\u8DEF\u7531",
+  sharedReadOnly: "\u5F53\u524D\u8BBE\u5907\u53EA\u6709\u67E5\u770B\u6743\u9650",
+  sharedPrevious: "\u4E0A\u4E00\u9875",
+  sharedNext: "\u4E0B\u4E00\u9875",
+  sharedClear: "\u6E05\u7A7A\u52FE\u9009",
+  sharedSelectedCount: "\u5DF2\u52FE\u9009 {n} \u6761\u8DEF\u7531",
+  sharedMergePreview: "\u9884\u89C8\u6240\u9009\u5408\u5E76",
+  sharedMergeImpact: "\u53EF\u9009\u9879\u603B\u6570\u5C06\u7531 {before} \u9879\u53D8\u4E3A {after} \u9879\u3002",
+  sharedMergeApply: "\u786E\u8BA4\u540C\u8D26\u53F7\u5E76\u5E94\u7528",
+  sharedMergeCancel: "\u53D6\u6D88\u9884\u89C8",
+  sharedMergeDone: "\u5DF2\u5E94\u7528\u8D26\u53F7\u5408\u5E76",
+  sharedRules: "\u5DF2\u4FDD\u5B58\u7684\u5408\u5E76\u89C4\u5219\uFF08{n}\uFF09",
+  sharedUndo: "\u64A4\u9500\u6B64\u89C4\u5219",
+  sharedUndoConfirm: "\u786E\u8BA4\u64A4\u9500",
+  sharedUndoDone: "\u5DF2\u64A4\u9500\u6240\u9009\u89C4\u5219",
+  sharedDifferentModels: "\u52FE\u9009\u7684\u8DEF\u7531\u4F7F\u7528\u4E0D\u540C\u7684\u4E0A\u6E38\u6A21\u578B\u3002",
+  sharedDifferentSources: "\u52FE\u9009\u7684\u8DEF\u7531\u6765\u81EA\u4E0D\u540C\u4E0A\u6E38\u6765\u6E90\u3002",
+  sharedDifferentAccounts: "\u52FE\u9009\u7684\u8DEF\u7531\u6709\u4E0D\u540C\u7684\u5DF2\u6838\u5B9E\u8D26\u53F7\u3002",
+  sharedStalePreview: "\u76EE\u5F55\u6216\u89C4\u5219\u6709\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u5E76\u9884\u89C8\u3002",
+  sharedManageError: "\u64CD\u4F5C\u5931\u8D25\u3002\u8BF7\u68C0\u67E5\u4E2D\u7EE7\u8FDE\u63A5\u548C\u7BA1\u7406\u6743\u9650\u3002",
   sharedAccountUnknown: "\u8D26\u53F7\u672A\u6838\u5B9E",
   sharedRecent: "\u4E0A\u6B21\u4F7F\u7528",
   sharedSearch: "\u641C\u7D22\u6A21\u578B\u3001\u8BBE\u5907\u6216\u6765\u6E90",
@@ -2721,6 +2924,30 @@ var en = {
   sharedLocal: "This device",
   sharedSourceUnknown: "Source unavailable",
   sharedVerified: "Account verified",
+  sharedManual: "Account confirmed manually",
+  sharedManage: "Manage account merges",
+  sharedBack: "Back to shared models",
+  sharedMergeHelp: "Select routes you have checked for the same source, model and account. Preview before applying to the pool.",
+  sharedRouteCount: "{n} routes",
+  sharedReadOnly: "This device has read-only access",
+  sharedPrevious: "Previous page",
+  sharedNext: "Next page",
+  sharedClear: "Clear selected routes",
+  sharedSelectedCount: "{n} routes selected",
+  sharedMergePreview: "Preview merge",
+  sharedMergeImpact: "Choices will change from {before} to {after}.",
+  sharedMergeApply: "Confirm same account and apply",
+  sharedMergeCancel: "Cancel preview",
+  sharedMergeDone: "Account merge applied",
+  sharedRules: "Saved merge rules ({n})",
+  sharedUndo: "Undo this rule",
+  sharedUndoConfirm: "Confirm undo",
+  sharedUndoDone: "Rule removed",
+  sharedDifferentModels: "The selected routes use different upstream models.",
+  sharedDifferentSources: "The selected routes have different upstream sources.",
+  sharedDifferentAccounts: "The selected routes have different verified accounts.",
+  sharedStalePreview: "The catalog or rules changed. Select the routes again and preview.",
+  sharedManageError: "Could not complete the action. Check the relay connection and your permissions.",
   sharedAccountUnknown: "Account unverified",
   sharedRecent: "Last used",
   sharedSearch: "Search models, devices or sources",
@@ -2843,7 +3070,7 @@ var phoneStyles = {
 };
 var STATE_COLORS = { ready: "#16a34a", connecting: "#d97706", reconnecting: "#d97706", error: "#dc2626", "token-revoked": "#dc2626", idle: "#6b7280" };
 function MonitorIcon({ size = 14 }) {
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "svg",
     {
       width: size,
@@ -2857,9 +3084,9 @@ function MonitorIcon({ size = 14 }) {
       "aria-hidden": "true",
       focusable: "false"
     },
-    (0, import_react2.createElement)("rect", { x: 2.5, y: 4, width: 19, height: 12.5, rx: 2 }),
-    (0, import_react2.createElement)("path", { d: "M8 20.5h8" }),
-    (0, import_react2.createElement)("path", { d: "M12 16.5v4" })
+    (0, import_react3.createElement)("rect", { x: 2.5, y: 4, width: 19, height: 12.5, rx: 2 }),
+    (0, import_react3.createElement)("path", { d: "M8 20.5h8" }),
+    (0, import_react3.createElement)("path", { d: "M12 16.5v4" })
   );
 }
 var locationStore = {
@@ -2939,10 +3166,10 @@ function getLocationSnapshot() {
   return locationStore.snapshot;
 }
 function useLocationEntries() {
-  return (0, import_react2.useSyncExternalStore)(subscribeLocation, getLocationSnapshot).entries;
+  return (0, import_react3.useSyncExternalStore)(subscribeLocation, getLocationSnapshot).entries;
 }
 function useLocationMenuOpen() {
-  return (0, import_react2.useSyncExternalStore)(subscribeLocation, getLocationSnapshot).menuOpen;
+  return (0, import_react3.useSyncExternalStore)(subscribeLocation, getLocationSnapshot).menuOpen;
 }
 function composerHasDraft() {
   if (typeof document === "undefined") return false;
@@ -2975,7 +3202,7 @@ function watchSize(fn) {
   window.addEventListener("resize", fn);
   return () => window.removeEventListener("resize", fn);
 }
-var useCompact = () => (0, import_react2.useSyncExternalStore)(watchSize, compactLayout, () => false);
+var useCompact = () => (0, import_react3.useSyncExternalStore)(watchSize, compactLayout, () => false);
 var ellipsis = { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 var LOC = {
   chip: {
@@ -3041,10 +3268,10 @@ function RelayLocationChip({ t }) {
   const compact = useCompact();
   if (!entries || !entries.hasRelay) return null;
   const name2 = entries.current.name || entries.self || "";
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "span",
     { style: { display: "inline-flex", alignItems: "center", minWidth: 0, maxWidth: compact ? "min(48vw, 100%)" : void 0 }, "data-dsh-relay-location": "" },
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "button",
       {
         type: "button",
@@ -3058,8 +3285,8 @@ function RelayLocationChip({ t }) {
           setLocationMenu(next, next ? e.currentTarget ?? null : null);
         }
       },
-      (0, import_react2.createElement)(MonitorIcon, { size: 14 }),
-      (0, import_react2.createElement)("span", { style: { fontWeight: 600, ...compact ? ellipsis : {} } }, name2)
+      (0, import_react3.createElement)(MonitorIcon, { size: 14 }),
+      (0, import_react3.createElement)("span", { style: { fontWeight: 600, ...compact ? ellipsis : {} } }, name2)
     )
   );
 }
@@ -3067,8 +3294,8 @@ function RelayLocationPanel({ t, useDocumentPortal }) {
   const entries = useLocationEntries();
   const menuOpen = useLocationMenuOpen();
   const Portal = typeof useDocumentPortal === "function" ? useDocumentPortal() : null;
-  const [, resize] = (0, import_react2.useState)(0);
-  (0, import_react2.useEffect)(() => {
+  const [, resize] = (0, import_react3.useState)(0);
+  (0, import_react3.useEffect)(() => {
     if (!menuOpen || typeof window === "undefined") return;
     const update = () => resize((i) => i + 1);
     const viewport = window.visualViewport;
@@ -3081,10 +3308,10 @@ function RelayLocationPanel({ t, useDocumentPortal }) {
       viewport?.removeEventListener("scroll", update);
     };
   }, [menuOpen]);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     if (menuOpen && (!entries || !entries.hasRelay)) setLocationMenu(false);
   }, [menuOpen, entries]);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     if (!menuOpen || typeof document === "undefined") return void 0;
     const onDown = (e) => {
       const target = e.target;
@@ -3129,7 +3356,7 @@ function RelayLocationPanel({ t, useDocumentPortal }) {
     overflowWrap: "anywhere"
   };
   const row = compact ? { ...LOC.row, minHeight: 44, boxSizing: "border-box" } : LOC.row;
-  const body = (0, import_react2.createElement)(
+  const body = (0, import_react3.createElement)(
     "div",
     {
       role: "menu",
@@ -3138,20 +3365,20 @@ function RelayLocationPanel({ t, useDocumentPortal }) {
       onClick: (e) => e.stopPropagation()
     },
     // 第一段：当前机器
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       { style: { ...LOC.hint, padding: "2px 8px 8px" } },
       t(entries.viaRelay ? "currentVia" : "currentMachine", { name: entries.current.name || entries.self || "" })
     ),
-    entries.desk ? (0, import_react2.createElement)("button", {
+    entries.desk ? (0, import_react3.createElement)("button", {
       type: "button",
       role: "menuitem",
       style: { ...row, fontWeight: 600 },
       "data-dsh-open-desk": "",
       onClick: () => openDesk()
-    }, (0, import_react2.createElement)(MonitorIcon, { size: 14 }), t("desk")) : null,
+    }, (0, import_react3.createElement)(MonitorIcon, { size: 14 }), t("desk")) : null,
     // 第二段：此计算机（当前 relay 客户端自己）→ 高亮、无操作
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "button",
       {
         type: "button",
@@ -3161,13 +3388,13 @@ function RelayLocationPanel({ t, useDocumentPortal }) {
         "data-current": "",
         "data-dsh-relay-location-row": "this-computer"
       },
-      (0, import_react2.createElement)(MonitorIcon, { size: 14 }),
-      (0, import_react2.createElement)("span", { style: { flex: 1, fontWeight: 600 } }, t("thisComputer")),
-      (0, import_react2.createElement)("span", { style: LOC.hint }, "\u25CF")
+      (0, import_react3.createElement)(MonitorIcon, { size: 14 }),
+      (0, import_react3.createElement)("span", { style: { flex: 1, fontWeight: 600 } }, t("thisComputer")),
+      (0, import_react3.createElement)("span", { style: LOC.hint }, "\u25CF")
     ),
     // 第三段：其他机器
-    entries.remotes.length ? (0, import_react2.createElement)("div", { style: { height: 1, background: "var(--dsw-alias-border-l2,#e5e7eb)", margin: "6px 0" } }) : null,
-    entries.remotes.map((peer) => (0, import_react2.createElement)(
+    entries.remotes.length ? (0, import_react3.createElement)("div", { style: { height: 1, background: "var(--dsw-alias-border-l2,#e5e7eb)", margin: "6px 0" } }) : null,
+    entries.remotes.map((peer) => (0, import_react3.createElement)(
       "button",
       {
         type: "button",
@@ -3185,23 +3412,23 @@ function RelayLocationPanel({ t, useDocumentPortal }) {
           switchMachine(peer.id, t);
         }
       },
-      (0, import_react2.createElement)(MonitorIcon, { size: 14 }),
-      (0, import_react2.createElement)(
+      (0, import_react3.createElement)(MonitorIcon, { size: 14 }),
+      (0, import_react3.createElement)(
         "span",
         { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
         `${t("remoteHint")} ${peer.name || peer.id}`
       ),
-      peer.session ? (0, import_react2.createElement)("span", { style: LOC.hint }, t("desk")) : entries.desk && peer.online ? (0, import_react2.createElement)("span", { style: LOC.hint }, t("wholeDevice")) : peer.os ? (0, import_react2.createElement)("span", { style: LOC.hint }, peer.os) : null,
-      peer.online ? null : (0, import_react2.createElement)("span", { style: LOC.hint }, t("offlineBadge"))
+      peer.session ? (0, import_react3.createElement)("span", { style: LOC.hint }, t("desk")) : entries.desk && peer.online ? (0, import_react3.createElement)("span", { style: LOC.hint }, t("wholeDevice")) : peer.os ? (0, import_react3.createElement)("span", { style: LOC.hint }, peer.os) : null,
+      peer.online ? null : (0, import_react3.createElement)("span", { style: LOC.hint }, t("offlineBadge"))
     )),
     // 根据当前页面的访问方式提示切换行为。
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       { style: { ...LOC.hint, padding: "8px 8px 2px", borderTop: "1px solid var(--dsw-alias-border-l2,#e5e7eb)", marginTop: 6 } },
       entries.desk ? t("deskHint") : t(!entries.origin ? "noRelayAddress" : entries.viaRelay ? "switchHint" : "openInBrowser")
     )
   );
-  if (Portal) return (0, import_react2.createElement)(Portal, null, body);
+  if (Portal) return (0, import_react3.createElement)(Portal, null, body);
   return body;
 }
 function RelayOriginBadge({ t }) {
@@ -3209,16 +3436,16 @@ function RelayOriginBadge({ t }) {
   const entries = useLocationEntries();
   if (!entries?.hasRelay || !entries.viaRelay) return null;
   const name2 = entries.current.name || entries.self || "";
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "span",
     { style: compact ? { ...LOC.badge, maxWidth: "min(42vw, 100%)", minWidth: 0 } : LOC.badge, title: t("originBadge", { name: name2 }), "data-dsh-relay-origin": "" },
-    (0, import_react2.createElement)(MonitorIcon, { size: 12 }),
-    (0, import_react2.createElement)("span", { style: compact ? ellipsis : void 0 }, t("originBadge", { name: name2 }))
+    (0, import_react3.createElement)(MonitorIcon, { size: 12 }),
+    (0, import_react3.createElement)("span", { style: compact ? ellipsis : void 0 }, t("originBadge", { name: name2 }))
   );
 }
 function Switch(on, onClick, compact, label) {
   const background = on ? "var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#4f6ef7))" : "var(--dsw-alias-border-l2,#d1d5db)";
-  return (0, import_react2.createElement)(
+  return (0, import_react3.createElement)(
     "button",
     {
       type: "button",
@@ -3238,10 +3465,10 @@ function Switch(on, onClick, compact, label) {
         background: "transparent"
       }
     },
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "span",
       { style: { position: "relative", display: "block", width: 38, height: 20, borderRadius: 10, background } },
-      (0, import_react2.createElement)("span", { style: { position: "absolute", top: 2, left: on ? 19 : 2, width: 16, height: 16, borderRadius: "50%", background: "#fff" } })
+      (0, import_react3.createElement)("span", { style: { position: "absolute", top: 2, left: on ? 19 : 2, width: 16, height: 16, borderRadius: "50%", background: "#fff" } })
     )
   );
 }
@@ -3254,14 +3481,14 @@ function RelaySettingsTab({ rpcCall, t }) {
     return s;
   };
   const localeEn = t("localeTag") === "en";
-  const [st, setSt] = (0, import_react2.useState)(null);
-  const [busy, setBusy] = (0, import_react2.useState)(false);
-  const [cfgEdit, setCfgEdit] = (0, import_react2.useState)(null);
-  const [pinEdit, setPinEdit] = (0, import_react2.useState)(null);
-  const [dialog, setDialog] = (0, import_react2.useState)(null);
-  const [error, setError] = (0, import_react2.useState)(null);
-  const [toast, setToast] = (0, import_react2.useState)(null);
-  const toastT = (0, import_react2.useRef)(null);
+  const [st, setSt] = (0, import_react3.useState)(null);
+  const [busy, setBusy] = (0, import_react3.useState)(false);
+  const [cfgEdit, setCfgEdit] = (0, import_react3.useState)(null);
+  const [pinEdit, setPinEdit] = (0, import_react3.useState)(null);
+  const [dialog, setDialog] = (0, import_react3.useState)(null);
+  const [error, setError] = (0, import_react3.useState)(null);
+  const [toast, setToast] = (0, import_react3.useState)(null);
+  const toastT = (0, import_react3.useRef)(null);
   const showToast = (m) => {
     setToast(m);
     clearTimeout(toastT.current);
@@ -3278,7 +3505,7 @@ function RelaySettingsTab({ rpcCall, t }) {
     } catch {
     }
   };
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     poll();
     const t2 = setInterval(poll, 3e3);
     return () => clearInterval(t2);
@@ -3326,7 +3553,7 @@ function RelaySettingsTab({ rpcCall, t }) {
     bannerText = t("enrollPending");
     bannerColor = STATE_COLORS.connecting;
   }
-  const errOf = (m) => (0, import_react2.createElement)("div", { style: S.err }, t("errPrefix") + errText(m));
+  const errOf = (m) => (0, import_react3.createElement)("div", { style: S.err }, t("errPrefix") + errText(m));
   const savePin = async (which) => {
     try {
       setSt(redactStatus(await call(RELAY_ENDPOINTS.pinSetCustom, { which, value: pinEdit?.value ?? "" })));
@@ -3335,27 +3562,27 @@ function RelaySettingsTab({ rpcCall, t }) {
       setPinEdit((c) => ({ ...c, err: e.message }));
     }
   };
-  const [pinReveal, setPinReveal] = (0, import_react2.useState)({});
-  const [urlReveal, setUrlReveal] = (0, import_react2.useState)(false);
-  const maskableUrl = (url) => (0, import_react2.createElement)("div", {
+  const [pinReveal, setPinReveal] = (0, import_react3.useState)({});
+  const [urlReveal, setUrlReveal] = (0, import_react3.useState)(false);
+  const maskableUrl = (url) => (0, import_react3.createElement)("div", {
     style: { ...S.url, cursor: "pointer", userSelect: "none", ...compact ? { minHeight: 44, display: "grid", alignItems: "center" } : {} },
     title: urlReveal ? t("hide") : t("reveal"),
     onClick: () => setUrlReveal((v) => !v)
   }, url ? urlReveal ? url : String(url).replace(/^(https?:\/\/).+$/i, "$1\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022") : "\u2014");
-  const pinBlock = (which, value, custom, desc) => (0, import_react2.createElement)(
+  const pinBlock = (which, value, custom, desc) => (0, import_react3.createElement)(
     "div",
     { style: { marginTop: 10 } },
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } },
-      (0, import_react2.createElement)("span", { style: { ...S.field, fontWeight: 600 } }, t("pinTitle")),
-      custom ? (0, import_react2.createElement)("span", { style: S.muted }, "\u2713") : null
+      (0, import_react3.createElement)("span", { style: { ...S.field, fontWeight: 600 } }, t("pinTitle")),
+      custom ? (0, import_react3.createElement)("span", { style: S.muted }, "\u2713") : null
     ),
-    (0, import_react2.createElement)("div", { style: S.muted }, desc),
-    pinEdit?.which === which ? (0, import_react2.createElement)(
+    (0, import_react3.createElement)("div", { style: S.muted }, desc),
+    pinEdit?.which === which ? (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", gap: 6, marginTop: 6, alignItems: "center", flexWrap: compact ? "wrap" : void 0 } },
-      (0, import_react2.createElement)("input", {
+      (0, import_react3.createElement)("input", {
         style: { ...S.input, width: 120, marginTop: 0, textAlign: "center", letterSpacing: 3, fontSize: compact ? 16 : 15 },
         maxLength: 8,
         autoFocus: true,
@@ -3366,23 +3593,23 @@ function RelaySettingsTab({ rpcCall, t }) {
           if (e.key === "Escape") setPinEdit(null);
         }
       }),
-      (0, import_react2.createElement)("button", { style: S.mini, onClick: () => savePin(which) }, "\u2713"),
-      (0, import_react2.createElement)("button", { style: S.mini, onClick: () => setPinEdit(null) }, "\u2715"),
+      (0, import_react3.createElement)("button", { style: S.mini, onClick: () => savePin(which) }, "\u2713"),
+      (0, import_react3.createElement)("button", { style: S.mini, onClick: () => setPinEdit(null) }, "\u2715"),
       pinEdit.err ? errOf(pinEdit.err) : null
-    ) : (0, import_react2.createElement)(
+    ) : (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: compact ? "wrap" : void 0 } },
-      (0, import_react2.createElement)(
+      (0, import_react3.createElement)(
         "span",
         { style: { ...S.pin, fontFamily: pinReveal[which] ? S.pin.fontFamily : "inherit", letterSpacing: pinReveal[which] ? S.pin.letterSpacing : 2 } },
         pinReveal[which] ? value ?? "\xB7\xB7\xB7\xB7\xB7\xB7\xB7\xB7" : "\xB7\xB7\xB7\xB7\xB7\xB7\xB7\xB7"
       ),
-      (0, import_react2.createElement)(
+      (0, import_react3.createElement)(
         "button",
         { style: S.mini, onClick: () => setPinReveal((c) => ({ ...c, [which]: !c[which] })) },
         pinReveal[which] ? t("hide") : t("reveal")
       ),
-      (0, import_react2.createElement)("button", { style: S.mini, onClick: () => setPinEdit({ which, value: "" }) }, t("customize"))
+      (0, import_react3.createElement)("button", { style: S.mini, onClick: () => setPinEdit({ which, value: "" }) }, t("customize"))
     )
   );
   const saveCfg = async (andStart) => {
@@ -3394,8 +3621,8 @@ function RelaySettingsTab({ rpcCall, t }) {
       setCfgEdit((c) => ({ ...c, err: e.message }));
     }
   };
-  const [enrollForm, setEnrollForm] = (0, import_react2.useState)({ url: null, code: "" });
-  const [manualMode, setManualMode] = (0, import_react2.useState)(false);
+  const [enrollForm, setEnrollForm] = (0, import_react3.useState)({ url: null, code: "" });
+  const [manualMode, setManualMode] = (0, import_react3.useState)(false);
   const enrollUrl = cfg.customCa ? cfg.url : enrollForm.url ?? cfg.url;
   const doEnroll = () => {
     if (!enrollUrl) return;
@@ -3403,25 +3630,25 @@ function RelaySettingsTab({ rpcCall, t }) {
     void apply2(() => call(RELAY_ENDPOINTS.relayEnroll, { url: enrollUrl, code: enrollForm.code }));
   };
   const enrollActive = ["submitting", "pending", "approved"].includes(enroll.phase);
-  const enrollStatusLine = enroll.phase === "idle" || !enroll.detail ? null : enroll.phase === "done" || enroll.phase === "approved" ? (0, import_react2.createElement)("div", { style: { ...S.ok, marginTop: 8 } }, "\u2713 " + errText(enroll.detail)) : (0, import_react2.createElement)(
+  const enrollStatusLine = enroll.phase === "idle" || !enroll.detail ? null : enroll.phase === "done" || enroll.phase === "approved" ? (0, import_react3.createElement)("div", { style: { ...S.ok, marginTop: 8 } }, "\u2713 " + errText(enroll.detail)) : (0, import_react3.createElement)(
     "div",
     { style: { marginTop: 8 } },
-    (0, import_react2.createElement)("div", { style: enrollActive ? S.warn : S.err }, errText(enroll.detail)),
-    enroll.phase === "pending" && /^[a-f0-9]{64}$/.test(enroll.fingerprint) ? (0, import_react2.createElement)(
+    (0, import_react3.createElement)("div", { style: enrollActive ? S.warn : S.err }, errText(enroll.detail)),
+    enroll.phase === "pending" && /^[a-f0-9]{64}$/.test(enroll.fingerprint) ? (0, import_react3.createElement)(
       "div",
       { style: { marginTop: 8 } },
-      (0, import_react2.createElement)("div", { style: S.muted }, t("enrollFingerprint")),
-      (0, import_react2.createElement)("code", { style: { display: "block", overflowWrap: "anywhere", userSelect: "text", margin: "4px 0" } }, enroll.fingerprint),
-      (0, import_react2.createElement)("button", { style: S.mini, onClick: () => copy(enroll.fingerprint) }, t("copy"))
+      (0, import_react3.createElement)("div", { style: S.muted }, t("enrollFingerprint")),
+      (0, import_react3.createElement)("code", { style: { display: "block", overflowWrap: "anywhere", userSelect: "text", margin: "4px 0" } }, enroll.fingerprint),
+      (0, import_react3.createElement)("button", { style: S.mini, onClick: () => copy(enroll.fingerprint) }, t("copy"))
     ) : null,
-    enrollActive ? (0, import_react2.createElement)("button", { style: { ...S.mini, marginTop: 6 }, onClick: () => apply2(() => call(RELAY_ENDPOINTS.relayEnrollCancel, {})) }, t("cancelEnroll")) : null
+    enrollActive ? (0, import_react3.createElement)("button", { style: { ...S.mini, marginTop: 6 }, onClick: () => apply2(() => call(RELAY_ENDPOINTS.relayEnrollCancel, {})) }, t("cancelEnroll")) : null
   );
-  const enrollFormBlock = (0, import_react2.createElement)(
+  const enrollFormBlock = (0, import_react3.createElement)(
     "div",
     null,
-    (0, import_react2.createElement)("div", { style: { fontWeight: 600, fontSize: 13, marginBottom: 8 } }, t("enrollTitle")),
-    (0, import_react2.createElement)("div", { style: S.field }, t("cfgStep1")),
-    (0, import_react2.createElement)("input", {
+    (0, import_react3.createElement)("div", { style: { fontWeight: 600, fontSize: 13, marginBottom: 8 } }, t("enrollTitle")),
+    (0, import_react3.createElement)("div", { style: S.field }, t("cfgStep1")),
+    (0, import_react3.createElement)("input", {
       style: S.input,
       placeholder: t("serverPlaceholder"),
       value: enrollUrl,
@@ -3429,9 +3656,9 @@ function RelaySettingsTab({ rpcCall, t }) {
       autoFocus: !cfg.customCa,
       onChange: (e) => setEnrollForm((c) => ({ ...c, url: e.target.value.trim() }))
     }),
-    cfg.customCa ? (0, import_react2.createElement)("div", { style: S.muted }, t("caOnHost")) : null,
-    !enrollActive ? (0, import_react2.createElement)("div", { style: { ...S.field, marginTop: 8 } }, t("enrollCodeLabel")) : null,
-    !enrollActive ? (0, import_react2.createElement)("input", {
+    cfg.customCa ? (0, import_react3.createElement)("div", { style: S.muted }, t("caOnHost")) : null,
+    !enrollActive ? (0, import_react3.createElement)("div", { style: { ...S.field, marginTop: 8 } }, t("enrollCodeLabel")) : null,
+    !enrollActive ? (0, import_react3.createElement)("input", {
       style: S.input,
       type: "password",
       autoComplete: "off",
@@ -3439,20 +3666,20 @@ function RelaySettingsTab({ rpcCall, t }) {
       value: enrollForm.code,
       onChange: (e) => setEnrollForm((c) => ({ ...c, code: e.target.value.trim() }))
     }) : null,
-    !enrollActive ? (0, import_react2.createElement)(
+    !enrollActive ? (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", gap: 8, marginTop: 12, alignItems: "center", flexWrap: "wrap" } },
-      (0, import_react2.createElement)("button", { style: S.primary, disabled: busy || !enrollUrl || enrollActive, onClick: doEnroll }, t("enrollBtn")),
-      (0, import_react2.createElement)("span", { style: S.muted }, t("enrollHint"))
+      (0, import_react3.createElement)("button", { style: S.primary, disabled: busy || !enrollUrl || enrollActive, onClick: doEnroll }, t("enrollBtn")),
+      (0, import_react3.createElement)("span", { style: S.muted }, t("enrollHint"))
     ) : null,
     enrollStatusLine
   );
-  const wanCfgForm = (0, import_react2.createElement)(
+  const wanCfgForm = (0, import_react3.createElement)(
     "div",
     null,
-    (0, import_react2.createElement)("div", { style: { fontWeight: 600, fontSize: 13, marginBottom: 8 } }, t("cfgTitle")),
-    (0, import_react2.createElement)("div", { style: S.field }, t("cfgStep1")),
-    (0, import_react2.createElement)("input", {
+    (0, import_react3.createElement)("div", { style: { fontWeight: 600, fontSize: 13, marginBottom: 8 } }, t("cfgTitle")),
+    (0, import_react3.createElement)("div", { style: S.field }, t("cfgStep1")),
+    (0, import_react3.createElement)("input", {
       style: S.input,
       placeholder: t("serverPlaceholder"),
       value: cfgEdit?.url ?? "",
@@ -3460,208 +3687,208 @@ function RelaySettingsTab({ rpcCall, t }) {
       autoFocus: true,
       onChange: (e) => setCfgEdit((c) => ({ ...c, url: e.target.value.trim() }))
     }),
-    (0, import_react2.createElement)("div", { style: { ...S.field, marginTop: 10 } }, t("cfgStep2")),
-    (0, import_react2.createElement)("input", {
+    (0, import_react3.createElement)("div", { style: { ...S.field, marginTop: 10 } }, t("cfgStep2")),
+    (0, import_react3.createElement)("input", {
       style: { ...S.input, fontFamily: "ui-monospace,Menlo,monospace" },
       type: "password",
       placeholder: t("tokenPlaceholder"),
       value: cfgEdit?.token ?? "",
       onChange: (e) => setCfgEdit((c) => ({ ...c, token: e.target.value.trim() }))
     }),
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", gap: 8, marginTop: 12 } },
-      (0, import_react2.createElement)("button", { style: S.primary, disabled: busy, onClick: () => saveCfg(true) }, busy ? t("opening") : t("cfgSave"))
+      (0, import_react3.createElement)("button", { style: S.primary, disabled: busy, onClick: () => saveCfg(true) }, busy ? t("opening") : t("cfgSave"))
     )
   );
-  const wanHead = (0, import_react2.createElement)(
+  const wanHead = (0, import_react3.createElement)(
     "div",
     { style: { display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 } },
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       null,
-      (0, import_react2.createElement)("div", { style: { ...S.field, fontWeight: 600 } }, t("cfgCurrent")),
+      (0, import_react3.createElement)("div", { style: { ...S.field, fontWeight: 600 } }, t("cfgCurrent")),
       maskableUrl(cfg.url)
     ),
-    (0, import_react2.createElement)("button", { style: S.mini, onClick: () => setCfgEdit({ url: cfg.url ?? "", token: "", err: null }) }, t("cfgEdit"))
+    (0, import_react3.createElement)("button", { style: S.mini, onClick: () => setCfgEdit({ url: cfg.url ?? "", token: "", err: null }) }, t("cfgEdit"))
   );
-  const wanEditForm = (0, import_react2.createElement)(
+  const wanEditForm = (0, import_react3.createElement)(
     "div",
     { style: { marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--dsw-alias-border-l2,#e5e7eb)" } },
-    (0, import_react2.createElement)("div", { style: S.field }, t("cfgStep1")),
-    (0, import_react2.createElement)("input", { style: S.input, value: cfgEdit?.url ?? "", readOnly: cfg.customCa, onChange: (e) => setCfgEdit((c) => ({ ...c, url: e.target.value.trim() })) }),
-    (0, import_react2.createElement)("div", { style: { ...S.field, marginTop: 8 } }, t("cfgStep2")),
-    (0, import_react2.createElement)("input", { style: { ...S.input, fontFamily: "ui-monospace,Menlo,monospace" }, type: "password", placeholder: cfg.tokenSet ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022" : t("tokenPlaceholder"), value: cfgEdit?.token ?? "", onChange: (e) => setCfgEdit((c) => ({ ...c, token: e.target.value.trim() })) }),
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)("div", { style: S.field }, t("cfgStep1")),
+    (0, import_react3.createElement)("input", { style: S.input, value: cfgEdit?.url ?? "", readOnly: cfg.customCa, onChange: (e) => setCfgEdit((c) => ({ ...c, url: e.target.value.trim() })) }),
+    (0, import_react3.createElement)("div", { style: { ...S.field, marginTop: 8 } }, t("cfgStep2")),
+    (0, import_react3.createElement)("input", { style: { ...S.input, fontFamily: "ui-monospace,Menlo,monospace" }, type: "password", placeholder: cfg.tokenSet ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022" : t("tokenPlaceholder"), value: cfgEdit?.token ?? "", onChange: (e) => setCfgEdit((c) => ({ ...c, token: e.target.value.trim() })) }),
+    (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", gap: 8, marginTop: 10, alignItems: "center" } },
-      (0, import_react2.createElement)("button", { style: S.mini, onClick: () => saveCfg(false) }, t("cfgSaveOnly")),
-      (0, import_react2.createElement)("button", { style: S.mini, onClick: () => setCfgEdit(null) }, t("cancel")),
+      (0, import_react3.createElement)("button", { style: S.mini, onClick: () => saveCfg(false) }, t("cfgSaveOnly")),
+      (0, import_react3.createElement)("button", { style: S.mini, onClick: () => setCfgEdit(null) }, t("cancel")),
       cfgEdit?.err ? errOf(cfgEdit.err) : null
     )
   );
-  const wanStart = (0, import_react2.createElement)(
+  const wanStart = (0, import_react3.createElement)(
     "div",
     { style: { marginTop: 12 } },
-    (0, import_react2.createElement)("div", { style: S.muted }, t("wanOffHint")),
-    (0, import_react2.createElement)("button", { style: { ...S.primary, marginTop: 8 }, disabled: busy, onClick: () => apply2(() => call(RELAY_ENDPOINTS.relayStart, { confirm: true })) }, busy ? t("opening") : t("openRelay"))
+    (0, import_react3.createElement)("div", { style: S.muted }, t("wanOffHint")),
+    (0, import_react3.createElement)("button", { style: { ...S.primary, marginTop: 8 }, disabled: busy, onClick: () => apply2(() => call(RELAY_ENDPOINTS.relayStart, { confirm: true })) }, busy ? t("opening") : t("openRelay"))
   );
   let wanQr = null;
   if (wanOn && st?.relayUrl) {
-    wanQr = (0, import_react2.createElement)(
+    wanQr = (0, import_react3.createElement)(
       "div",
       { style: { ...S.grid2, marginTop: 12 } },
-      (0, import_react2.createElement)("img", { src: st.relayQr, alt: "QR", style: S.qr }),
-      (0, import_react2.createElement)(
+      (0, import_react3.createElement)("img", { src: st.relayQr, alt: "QR", style: S.qr }),
+      (0, import_react3.createElement)(
         "div",
         null,
         maskableUrl(st.relayUrl),
-        (0, import_react2.createElement)("div", { style: { ...S.muted, margin: "4px 0 10px" } }, t("qrHintWan")),
-        rs.server?.portal ? (0, import_react2.createElement)("div", { style: { ...S.muted, marginBottom: 10 } }, t("qrHintPortal")) : null,
-        (0, import_react2.createElement)("button", { style: S.mini, onClick: () => copy(st.relayUrl) }, t("copy")),
-        rs.server?.phone !== void 0 ? (0, import_react2.createElement)("div", { style: { ...S.muted, marginTop: 10 } }, tf("serverStats", { phone: rs.server.phone, idle: rs.server.idle ?? "\u2014" })) : null,
+        (0, import_react3.createElement)("div", { style: { ...S.muted, margin: "4px 0 10px" } }, t("qrHintWan")),
+        rs.server?.portal ? (0, import_react3.createElement)("div", { style: { ...S.muted, marginBottom: 10 } }, t("qrHintPortal")) : null,
+        (0, import_react3.createElement)("button", { style: S.mini, onClick: () => copy(st.relayUrl) }, t("copy")),
+        rs.server?.phone !== void 0 ? (0, import_react3.createElement)("div", { style: { ...S.muted, marginTop: 10 } }, tf("serverStats", { phone: rs.server.phone, idle: rs.server.idle ?? "\u2014" })) : null,
         pinBlock("public", st.accessToken, st.publicPinCustom, t("pinDesc"))
       )
     );
   }
-  const toggleManual = (0, import_react2.createElement)(
+  const toggleManual = (0, import_react3.createElement)(
     "div",
     { style: { marginTop: 10 } },
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "button",
       { style: S.mini, onClick: () => setManualMode((m) => !m) },
       manualMode ? t("enrollBack") : t("manualToken")
     )
   );
-  const manualEntry = manualMode || wanConfigured && cfg.tokenSet || cfgEdit ? (0, import_react2.createElement)(
+  const manualEntry = manualMode || wanConfigured && cfg.tokenSet || cfgEdit ? (0, import_react3.createElement)(
     "div",
     { style: { marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--dsw-alias-border-l2,#e5e7eb)" } },
     wanConfigured && (manualMode || cfg.tokenSet) && !cfgEdit ? wanHead : null,
     cfgEdit ? wanEditForm : null,
     manualMode && !wanConfigured && !cfgEdit ? wanCfgForm : null
   ) : null;
-  const revokedBanner = phase === "token-revoked" && !wanOn ? (0, import_react2.createElement)(
+  const revokedBanner = phase === "token-revoked" && !wanOn ? (0, import_react3.createElement)(
     "div",
     { style: { ...S.err, marginTop: 8, lineHeight: 1.6 } },
-    (0, import_react2.createElement)("div", null, t("stRevoked")),
-    (0, import_react2.createElement)("div", { style: { marginTop: 6 } }, t("revokedHint"))
+    (0, import_react3.createElement)("div", null, t("stRevoked")),
+    (0, import_react3.createElement)("div", { style: { marginTop: 6 } }, t("revokedHint"))
   ) : null;
-  const wanBlock = (0, import_react2.createElement)(
+  const wanBlock = (0, import_react3.createElement)(
     "div",
     { style: S.card },
     revokedBanner,
-    !wanOn ? (0, import_react2.createElement)("div", null, enrollFormBlock, !enrollActive ? toggleManual : null, !enrollActive ? manualEntry : null) : wanHead,
+    !wanOn ? (0, import_react3.createElement)("div", null, enrollFormBlock, !enrollActive ? toggleManual : null, !enrollActive ? manualEntry : null) : wanHead,
     wanOn && cfgEdit ? wanEditForm : null,
     !wanOn && wanConfigured && cfg.tokenSet && !enrollActive ? wanStart : null,
     wanOn ? wanQr : null
   );
-  const lanBlock = (0, import_react2.createElement)(
+  const lanBlock = (0, import_react3.createElement)(
     "div",
     { style: S.card },
-    st?.lanEnabled === false ? (0, import_react2.createElement)(
+    st?.lanEnabled === false ? (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
-      (0, import_react2.createElement)("span", { style: S.muted }, t("lanOff")),
+      (0, import_react3.createElement)("span", { style: S.muted }, t("lanOff")),
       Switch(false, () => apply2(() => call(RELAY_ENDPOINTS.lanSetEnabled, { on: true })), compact, t("lanSwitch"))
-    ) : (0, import_react2.createElement)(
+    ) : (0, import_react3.createElement)(
       "div",
       null,
-      (0, import_react2.createElement)(
+      (0, import_react3.createElement)(
         "div",
         { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
-        (0, import_react2.createElement)("span", { style: { ...S.field, fontWeight: 600 } }, t("lanSwitch")),
+        (0, import_react3.createElement)("span", { style: { ...S.field, fontWeight: 600 } }, t("lanSwitch")),
         Switch(true, () => apply2(() => call(RELAY_ENDPOINTS.lanSetEnabled, { on: false })), compact, t("lanSwitch"))
       ),
-      st?.lanUrl ? (0, import_react2.createElement)(
+      st?.lanUrl ? (0, import_react3.createElement)(
         "div",
         { style: { ...S.grid2, marginTop: 10 } },
-        (0, import_react2.createElement)("img", { src: st.lanQr, alt: "QR", style: S.qr }),
-        (0, import_react2.createElement)(
+        (0, import_react3.createElement)("img", { src: st.lanQr, alt: "QR", style: S.qr }),
+        (0, import_react3.createElement)(
           "div",
           null,
-          (0, import_react2.createElement)("div", { style: { ...S.url, fontSize: 13 } }, st.lanUrl),
-          (0, import_react2.createElement)("div", { style: { ...S.muted, margin: "4px 0 8px" } }, t("qrHintLan")),
-          (0, import_react2.createElement)(
+          (0, import_react3.createElement)("div", { style: { ...S.url, fontSize: 13 } }, st.lanUrl),
+          (0, import_react3.createElement)("div", { style: { ...S.muted, margin: "4px 0 8px" } }, t("qrHintLan")),
+          (0, import_react3.createElement)(
             "div",
             { style: { display: "flex", alignItems: "center", gap: 8 } },
-            (0, import_react2.createElement)("span", { style: { ...S.field, fontWeight: 600 } }, t("lanAuthSwitch")),
+            (0, import_react3.createElement)("span", { style: { ...S.field, fontWeight: 600 } }, t("lanAuthSwitch")),
             Switch(st.lanAuthEnabled !== false, () => apply2(() => call(RELAY_ENDPOINTS.lanAuthSetEnabled, { on: st?.lanAuthEnabled === false })), compact, t("lanAuthSwitch"))
           ),
           st.lanAuthEnabled !== false ? pinBlock("lan", st.lanToken, st.lanPinCustom, t("lanPinDesc")) : null
         )
-      ) : (0, import_react2.createElement)("div", { style: S.muted }, "\u2026")
+      ) : (0, import_react3.createElement)("div", { style: S.muted }, "\u2026")
     )
   );
-  const advBlock = (0, import_react2.createElement)(
+  const advBlock = (0, import_react3.createElement)(
     "div",
     { style: S.card },
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 } },
-      (0, import_react2.createElement)("span", { style: { ...S.field, fontWeight: 600 } }, t("advAddress")),
-      (0, import_react2.createElement)(
+      (0, import_react3.createElement)("span", { style: { ...S.field, fontWeight: 600 } }, t("advAddress")),
+      (0, import_react3.createElement)(
         "select",
         { value: st?.lanIpOverride ?? "", style: { ...S.input, width: "auto", marginTop: 0 }, onChange: (e) => apply2(() => call(RELAY_ENDPOINTS.lanSetOverride, { ip: e.target.value })) },
-        (0, import_react2.createElement)("option", { value: "" }, t("auto")),
-        (st?.lanCandidates ?? []).map((ip) => (0, import_react2.createElement)("option", { key: ip, value: ip }, ip))
+        (0, import_react3.createElement)("option", { value: "" }, t("auto")),
+        (st?.lanCandidates ?? []).map((ip) => (0, import_react3.createElement)("option", { key: ip, value: ip }, ip))
       )
     ),
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       { style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--dsw-alias-border-l2,#e5e7eb)" } },
-      (0, import_react2.createElement)("span", { style: { ...S.field, fontWeight: 600, ...S.danger } }, t("reset")),
-      (0, import_react2.createElement)("button", { style: { ...S.mini, ...S.danger }, onClick: () => setDialog("reset") }, t("reset"))
+      (0, import_react3.createElement)("span", { style: { ...S.field, fontWeight: 600, ...S.danger } }, t("reset")),
+      (0, import_react3.createElement)("button", { style: { ...S.mini, ...S.danger }, onClick: () => setDialog("reset") }, t("reset"))
     ),
-    (0, import_react2.createElement)("div", { style: S.muted }, t("resetDesc"))
+    (0, import_react3.createElement)("div", { style: S.muted }, t("resetDesc"))
   );
-  const bannerStop = wanOn ? (0, import_react2.createElement)("button", { style: { ...S.mini, borderColor: "rgba(255,255,255,.5)", color: "#fff", height: 28, fontSize: 12 }, onClick: () => apply2(() => call(RELAY_ENDPOINTS.relayStop, {})) }, t("stopRelay")) : null;
-  return (0, import_react2.createElement)(
+  const bannerStop = wanOn ? (0, import_react3.createElement)("button", { style: { ...S.mini, borderColor: "rgba(255,255,255,.5)", color: "#fff", height: 28, fontSize: 12 }, onClick: () => apply2(() => call(RELAY_ENDPOINTS.relayStop, {})) }, t("stopRelay")) : null;
+  return (0, import_react3.createElement)(
     "div",
     { style: S.wrap },
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       { style: S.banner(bannerColor) },
-      (0, import_react2.createElement)("span", { style: S.dot() }),
-      (0, import_react2.createElement)(
+      (0, import_react3.createElement)("span", { style: S.dot() }),
+      (0, import_react3.createElement)(
         "div",
         { style: { flex: 1 } },
-        (0, import_react2.createElement)("div", { style: { fontWeight: 700, fontSize: 15 } }, t("appTitle")),
-        (0, import_react2.createElement)("div", { style: { fontSize: 12, opacity: 0.9 } }, bannerText)
+        (0, import_react3.createElement)("div", { style: { fontWeight: 700, fontSize: 15 } }, t("appTitle")),
+        (0, import_react3.createElement)("div", { style: { fontSize: 12, opacity: 0.9 } }, bannerText)
       ),
       bannerStop
     ),
-    (0, import_react2.createElement)(
+    (0, import_react3.createElement)(
       "div",
       { style: S.body },
-      (0, import_react2.createElement)("div", { style: { ...S.muted, marginTop: -6, marginBottom: 4 } }, t("appSub")),
-      mode === "relay" && phase === "reconnecting" && rs.attempts ? (0, import_react2.createElement)("div", { style: { ...S.warn, marginBottom: 6 } }, tf("retryInfo", { n: rs.attempts, s: rs.nextRetryAt ? Math.max(0, Math.ceil((rs.nextRetryAt - Date.now()) / 1e3)) : "\u2014" })) : null,
-      error ? (0, import_react2.createElement)("div", { style: { ...S.err, marginBottom: 6 } }, t("errPrefix") + errText(error)) : null,
-      Array.isArray(st?.sessionDevices) ? (0, import_react2.createElement)("button", {
+      (0, import_react3.createElement)("div", { style: { ...S.muted, marginTop: -6, marginBottom: 4 } }, t("appSub")),
+      mode === "relay" && phase === "reconnecting" && rs.attempts ? (0, import_react3.createElement)("div", { style: { ...S.warn, marginBottom: 6 } }, tf("retryInfo", { n: rs.attempts, s: rs.nextRetryAt ? Math.max(0, Math.ceil((rs.nextRetryAt - Date.now()) / 1e3)) : "\u2014" })) : null,
+      error ? (0, import_react3.createElement)("div", { style: { ...S.err, marginBottom: 6 } }, t("errPrefix") + errText(error)) : null,
+      Array.isArray(st?.sessionDevices) ? (0, import_react3.createElement)("button", {
         type: "button",
         style: S.primary,
         onClick: () => openDesk(),
         "data-dsh-open-desk": ""
       }, t("desk")) : null,
-      (0, import_react2.createElement)("div", { style: S.sectionLabel }, t("modeRelay")),
+      (0, import_react3.createElement)("div", { style: S.sectionLabel }, t("modeRelay")),
       wanBlock,
-      (0, import_react2.createElement)("div", { style: S.sectionLabel }, t("secLan")),
+      (0, import_react3.createElement)("div", { style: S.sectionLabel }, t("secLan")),
       lanBlock,
-      (0, import_react2.createElement)("div", { style: S.sectionLabel }, t("adv")),
+      (0, import_react3.createElement)("div", { style: S.sectionLabel }, t("adv")),
       advBlock
     ),
-    dialog === "reset" ? (0, import_react2.createElement)(
+    dialog === "reset" ? (0, import_react3.createElement)(
       "div",
       { style: { position: "fixed", inset: 0, zIndex: 1e4, background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 } },
-      (0, import_react2.createElement)(
+      (0, import_react3.createElement)(
         "div",
         { style: { background: "var(--dsw-alias-bg-layer-1,#fff)", borderRadius: 12, maxWidth: 400, width: "100%", padding: "20px 22px", ...compact ? { boxSizing: "border-box", maxHeight: "100%", overflowY: "auto" } : {} } },
-        (0, import_react2.createElement)("div", { style: { fontWeight: 700, fontSize: 15, marginBottom: 8 } }, t("resetTitle")),
-        (0, import_react2.createElement)("div", { style: { fontSize: 13, lineHeight: 1.6, color: "var(--dsw-alias-label-secondary,#6b7280)" } }, t("resetBody")),
-        (0, import_react2.createElement)(
+        (0, import_react3.createElement)("div", { style: { fontWeight: 700, fontSize: 15, marginBottom: 8 } }, t("resetTitle")),
+        (0, import_react3.createElement)("div", { style: { fontSize: 13, lineHeight: 1.6, color: "var(--dsw-alias-label-secondary,#6b7280)" } }, t("resetBody")),
+        (0, import_react3.createElement)(
           "div",
           { style: { display: "flex", gap: 8, marginTop: 16 } },
-          (0, import_react2.createElement)("button", { style: { ...S.mini, flex: 1, height: 34, fontSize: 13 }, onClick: () => setDialog(null) }, t("cancel")),
-          (0, import_react2.createElement)("button", { style: { ...S.primary, flex: 1, background: "var(--dsw-alias-state-error-primary,#dc2626)" }, onClick: async () => {
+          (0, import_react3.createElement)("button", { style: { ...S.mini, flex: 1, height: 34, fontSize: 13 }, onClick: () => setDialog(null) }, t("cancel")),
+          (0, import_react3.createElement)("button", { style: { ...S.primary, flex: 1, background: "var(--dsw-alias-state-error-primary,#dc2626)" }, onClick: async () => {
             setDialog(null);
             try {
               setSt(redactStatus(await call(RELAY_ENDPOINTS.relayReset, { confirm: true })));
@@ -3674,7 +3901,7 @@ function RelaySettingsTab({ rpcCall, t }) {
         )
       )
     ) : null,
-    toast ? (0, import_react2.createElement)("div", { style: { position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", zIndex: 10001, background: "rgba(17,24,39,.92)", color: "#fff", borderRadius: 8, padding: "8px 14px", fontSize: 13 } }, toast) : null
+    toast ? (0, import_react3.createElement)("div", { style: { position: "fixed", left: "50%", top: "50%", transform: "translate(-50%,-50%)", zIndex: 10001, background: "rgba(17,24,39,.92)", color: "#fff", borderRadius: 8, padding: "8px 14px", fontSize: 13 } }, toast) : null
   );
 }
 function apply(ctx) {
@@ -3701,7 +3928,11 @@ function apply(ctx) {
   registerSharedModelPicker(ctx, {
     t,
     useSelf: () => useLocationEntries()?.self,
-    readSelf: nativeChild ? async () => (await call({ op: "devices" })).self : void 0
+    readSelf: nativeChild ? async () => (await call({ op: "devices" })).self : void 0,
+    manage: nativeChild ? void 0 : async (payload, signal) => {
+      const result = await rpcCall("relay.modelAccounts", payload, signal);
+      return result?.ok ? result.value : { ok: false, code: "UNAVAILABLE" };
+    }
   });
   if (nativeChild) return;
   ctx.slots.inject("settings.section", () => ctx.slots.register(
@@ -3740,7 +3971,7 @@ function apply(ctx) {
     { name: "shell.overlay", id: "dsh-relay.requests", order: 101, locale: "dsh-relay" },
     () => {
       const entries = useLocationEntries();
-      return entries?.desk && entries.hasRelay ? (0, import_react2.createElement)(NoticeArea, { call, notices, t }) : null;
+      return entries?.desk && entries.hasRelay ? (0, import_react3.createElement)(NoticeArea, { call, notices, t }) : null;
     }
   ));
   const navigate = (key) => ctx.layout?.selectPanel(key);
@@ -3755,8 +3986,8 @@ function apply(ctx) {
   ctx.slots.inject("main", () => ctx.slots.register(
     { name: "main", key: DEVICE_PANEL, locale: "dsh-relay" },
     () => {
-      const { desk: request } = (0, import_react2.useSyncExternalStore)(subscribeLocation, getLocationSnapshot);
-      return (0, import_react2.createElement)(SessionDesk, { desk, t, request, onClose: back, policy: (text) => (0, import_react2.createElement)(DeviceSettings, { call, text, target: request?.preferences ? request?.target : null, index, desk }) });
+      const { desk: request } = (0, import_react3.useSyncExternalStore)(subscribeLocation, getLocationSnapshot);
+      return (0, import_react3.createElement)(SessionDesk, { desk, t, request, onClose: back, policy: (text) => (0, import_react3.createElement)(DeviceSettings, { call, text, target: request?.preferences ? request?.target : null, index, desk }) });
     }
   ));
   ctx.slots.inject("sidebar.workspaces.header.action", () => ctx.slots.register(
@@ -3764,7 +3995,7 @@ function apply(ctx) {
     ({ busy }) => {
       const entries = useLocationEntries();
       if (!entries?.desk || !entries?.hasRelay) return null;
-      return (0, import_react2.createElement)(WorkspaceList, {
+      return (0, import_react3.createElement)(WorkspaceList, {
         desk,
         index,
         busy,

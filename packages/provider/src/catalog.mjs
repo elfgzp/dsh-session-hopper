@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { modelHash, modelRef, modelRefId, verifiedRef, modelMergeIndex } from '../../server/src/model-merges.mjs';
 
 export const POOL_PROVIDER = 'hopper-shared';
 export const MAX_MODELS = 512;
@@ -6,7 +6,7 @@ const label = value => typeof value === 'string' && value.length > 0 && value.le
   !/[\x00-\x1f\x7f]/.test(value);
 const identity = value => typeof value === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(value);
 export const number = value => Number.isSafeInteger(value) && value > 0 ? value : undefined;
-export const opaqueId = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+export const opaqueId = modelHash;
 
 export function cleanCatalog(entries) {
   if (!Array.isArray(entries)) return [];
@@ -32,17 +32,33 @@ export function cleanCatalog(entries) {
   });
 }
 
-export function groupModels(peers, namespace = '') {
-  const groups = new Map();
+export function groupModels(peers, namespace = '', merges = [], aliases = new Map()) {
+  const groups = new Map(), originals = new Map(), canonical = new Map();
+  const index = modelMergeIndex(merges);
   for (const peer of [...peers].sort((a, b) => a.id.localeCompare(b.id))) {
     for (const model of cleanCatalog(peer.catalog)) {
       const verified = model.source && model.account;
-      const id = verified ? opaqueId(namespace, 'account', model.source, model.model, model.account)
+      const oldId = verified ? opaqueId(namespace, 'account', model.source, model.model, model.account)
         : opaqueId(namespace, 'route', peer.registration ?? peer.id, model.provider, model.model);
-      const group = groups.get(id) ?? { id, name: model.name, routes: [], verified: !!verified };
-      group.routes.push({ id: peer.id, instance: peer.instance, ...model });
+      const ref = modelRef(peer, model);
+      const manual = index.byRef.get(modelRefId(ref)) ?? index.byAccount.get(verifiedRef(ref));
+      const id = manual?.id ?? oldId;
+      const route = { id: peer.id, instance: peer.instance, ...model };
+      const group = groups.get(id) ?? { id, name: model.name, routes: [], verified: !!verified, manual: !!manual };
+      group.routes.push(route);
+      group.verified &&= !!verified;
       groups.set(id, group);
+      if (manual) {
+        const original = originals.get(oldId) ?? { id, name: model.name, routes: [], verified: !!verified, manual: true };
+        original.routes.push(route);
+        originals.set(oldId, original);
+        canonical.set(id, manual);
+      }
     }
+  }
+  for (const [id, original] of originals) if (!groups.has(id)) aliases.set(id, original);
+  for (const [id, component] of canonical) {
+    for (const rule of component.rules) if (rule !== id) aliases.set(rule, groups.get(id));
   }
   return groups;
 }

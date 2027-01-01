@@ -5617,27 +5617,27 @@ var require_chunkstream = __commonJS({
       this._buffers = null;
       this.emit("close");
     };
-    ChunkStream.prototype._processReadAllowingLess = function(read2) {
+    ChunkStream.prototype._processReadAllowingLess = function(read3) {
       this._reads.shift();
       let smallerBuf = this._buffers[0];
-      if (smallerBuf.length > read2.length) {
-        this._buffered -= read2.length;
-        this._buffers[0] = smallerBuf.slice(read2.length);
-        read2.func.call(this, smallerBuf.slice(0, read2.length));
+      if (smallerBuf.length > read3.length) {
+        this._buffered -= read3.length;
+        this._buffers[0] = smallerBuf.slice(read3.length);
+        read3.func.call(this, smallerBuf.slice(0, read3.length));
       } else {
         this._buffered -= smallerBuf.length;
         this._buffers.shift();
-        read2.func.call(this, smallerBuf);
+        read3.func.call(this, smallerBuf);
       }
     };
-    ChunkStream.prototype._processRead = function(read2) {
+    ChunkStream.prototype._processRead = function(read3) {
       this._reads.shift();
       let pos = 0;
       let count = 0;
-      let data = Buffer.alloc(read2.length);
-      while (pos < read2.length) {
+      let data = Buffer.alloc(read3.length);
+      while (pos < read3.length) {
         let buf = this._buffers[count++];
-        let len = Math.min(buf.length, read2.length - pos);
+        let len = Math.min(buf.length, read3.length - pos);
         buf.copy(data, pos, 0, len);
         pos += len;
         if (len !== buf.length) {
@@ -5647,17 +5647,17 @@ var require_chunkstream = __commonJS({
       if (count > 0) {
         this._buffers.splice(0, count);
       }
-      this._buffered -= read2.length;
-      read2.func.call(this, data);
+      this._buffered -= read3.length;
+      read3.func.call(this, data);
     };
     ChunkStream.prototype._process = function() {
       try {
         while (this._buffered > 0 && this._reads && this._reads.length > 0) {
-          let read2 = this._reads[0];
-          if (read2.allowLess) {
-            this._processReadAllowingLess(read2);
-          } else if (this._buffered >= read2.length) {
-            this._processRead(read2);
+          let read3 = this._reads[0];
+          if (read3.allowLess) {
+            this._processReadAllowingLess(read3);
+          } else if (this._buffered >= read3.length) {
+            this._processRead(read3);
           } else {
             break;
           }
@@ -7282,12 +7282,12 @@ var require_sync_reader = __commonJS({
     };
     SyncReader.prototype.process = function() {
       while (this._reads.length > 0 && this._buffer.length) {
-        let read2 = this._reads[0];
-        if (this._buffer.length && (this._buffer.length >= read2.length || read2.allowLess)) {
+        let read3 = this._reads[0];
+        if (this._buffer.length && (this._buffer.length >= read3.length || read3.allowLess)) {
           this._reads.shift();
           let buf = this._buffer;
-          this._buffer = buf.slice(read2.length);
-          read2.func.call(this, buf.slice(0, read2.length));
+          this._buffer = buf.slice(read3.length);
+          read3.func.call(this, buf.slice(0, read3.length));
         } else {
           break;
         }
@@ -8256,28 +8256,124 @@ import { join as join3, dirname as dirname4 } from "node:path";
 import { homedir as homedir3 } from "node:os";
 import { randomInt as randomInt2 } from "node:crypto";
 
-// ../provider/src/catalog.mjs
+// src/model-account-tool.mjs
+var id = { type: "string", pattern: "^[0-9a-f]{64}$" };
+var ruleIds = { type: "array", minItems: 1, maxItems: 512, items: id };
+var groups = {
+  type: "array",
+  minItems: 1,
+  maxItems: 512,
+  items: { type: "array", minItems: 2, maxItems: 64, items: id }
+};
+var read = {
+  query: { type: "string", maxLength: 256 },
+  offset: { type: "integer", minimum: 0 },
+  limit: { type: "integer", minimum: 1, maximum: 100 }
+};
+var select = { groups, all: { type: "boolean" } };
+async function runModelAccountAction(bridge, input, signal) {
+  try {
+    return { ok: true, value: await bridge.manage(input, signal) };
+  } catch (error) {
+    return { ok: false, code: signal?.aborted ? "CANCELLED" : typeof error?.code === "string" && /^[A-Z_]{2,64}$/.test(error.code) ? error.code : "UNAVAILABLE" };
+  }
+}
+function modelAccountTools(bridge) {
+  const tool = (op, description, properties, required = []) => ({
+    name: "hopper_shared_models_" + op,
+    description,
+    parameters: { type: "object", additionalProperties: false, properties, required },
+    output: {
+      schema: { type: "object", additionalProperties: true },
+      render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }]
+    },
+    execute: (input, execution) => runModelAccountAction(bridge, { ...input, op }, execution?.signal)
+  });
+  return [
+    tool("list", "Find Hopper shared model routes by model, machine or provider. Returns exact route IDs, current revision, existing rules and write permission. Use nextOffset for additional results.", read),
+    tool("preview", "Preview a user-confirmed same-account merge. Supply groups of exact route IDs from list. Use all=true only when the user confirms every duplicate; it only proposes models with a recorded common source. Matching display names alone do not establish the account.", select),
+    tool("apply", "Apply a user-authorized same-account merge on the relay. Pass the exact same groups or all flag from preview and its preview ID. Requires a model-pool manager. If the preview is stale, show a new preview before applying.", { ...select, preview: id }, ["preview"]),
+    tool("undo", "Remove specific manual account rules at the user\u2019s request. Pass IDs from list or apply and the current revision from list. Requires a model-pool manager.", { rules: ruleIds, revision: id }, ["rules", "revision"])
+  ];
+}
+
+// ../server/src/model-merges.mjs
 import { createHash } from "node:crypto";
+var modelHash = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+var mergeError = (code) => Object.assign(new Error(code), { code });
+var MAX_MERGE_RULES = 512;
+var MAX_MERGE_BYTES = 192 * 1024;
+var registration = (value) => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
+var label = (value) => typeof value === "string" && value.length > 0 && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value);
+var optionalIdentity = (value) => typeof value === "string" && /^[A-Za-z0-9._-]{0,128}$/.test(value);
+var modelRef = (peer, row) => [peer.registration, row.provider, row.model, row.source ?? "", row.account ?? ""];
+var modelRefId = (ref) => modelHash("model-route", ref);
+var verifiedRef = ([, , model, source, account]) => source && account ? modelHash("verified-model", source, model, account) : null;
+var validModelRef = (ref) => Array.isArray(ref) && ref.length === 5 && registration(ref[0]) && label(ref[1]) && ref[1] !== "hopper-shared" && label(ref[2]) && optionalIdentity(ref[3]) && optionalIdentity(ref[4]);
+function modelMergeIndex(rules) {
+  const components = /* @__PURE__ */ new Map(), byRef = /* @__PURE__ */ new Map(), byAccount = /* @__PURE__ */ new Map(), byRule = /* @__PURE__ */ new Map();
+  for (const [order, refs] of rules.entries()) {
+    const ids = refs.map(modelRefId);
+    const rule = modelHash("manual-model", [...ids].sort());
+    if (byRule.has(rule)) throw mergeError("DUPLICATE_RULE");
+    const matches = new Set(refs.flatMap((ref, i) => [
+      byRef.get(ids[i]),
+      byAccount.get(verifiedRef(ref))
+    ]).filter(Boolean));
+    const earliest = [...matches].sort((a, b) => a.order - b.order)[0];
+    const component = {
+      id: earliest?.id ?? rule,
+      order: earliest?.order ?? order,
+      refs: /* @__PURE__ */ new Map(),
+      rules: /* @__PURE__ */ new Set([rule])
+    };
+    for (const matched of matches) {
+      components.delete(matched.id);
+      for (const pair of matched.refs) component.refs.set(...pair);
+      for (const id3 of matched.rules) component.rules.add(id3);
+    }
+    refs.forEach((ref, i) => component.refs.set(ids[i], ref));
+    const rows = [...component.refs.values()];
+    if (new Set(rows.map((r) => r[2])).size !== 1) throw mergeError("DIFFERENT_MODELS");
+    if (new Set(rows.map((r) => r[3]).filter(Boolean)).size > 1) throw mergeError("DIFFERENT_SOURCES");
+    if (new Set(rows.map((r) => r[4]).filter(Boolean)).size > 1) throw mergeError("DIFFERENT_ACCOUNTS");
+    for (const [id3, ref] of component.refs) {
+      byRef.set(id3, component);
+      const verified = verifiedRef(ref);
+      if (verified) byAccount.set(verified, component);
+    }
+    for (const id3 of component.rules) byRule.set(id3, component);
+    components.set(component.id, component);
+  }
+  return { components, byRef, byRule, byAccount };
+}
+function validateModelMerges(rules) {
+  if (!Array.isArray(rules) || rules.length > MAX_MERGE_RULES || rules.some((refs) => !Array.isArray(refs) || refs.length < 2 || refs.length > 64 || !refs.every(validModelRef) || new Set(refs.map(modelRefId)).size !== refs.length) || Buffer.byteLength(JSON.stringify(rules)) > MAX_MERGE_BYTES) throw mergeError("INVALID_RULES");
+  return modelMergeIndex(rules);
+}
+var modelMergeRevision = (rules) => modelHash("model-merge-revision", rules);
+
+// ../provider/src/catalog.mjs
 var POOL_PROVIDER = "hopper-shared";
 var MAX_MODELS = 512;
-var label = (value) => typeof value === "string" && value.length > 0 && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value);
+var label2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value);
 var identity = (value) => typeof value === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(value);
 var number = (value) => Number.isSafeInteger(value) && value > 0 ? value : void 0;
-var opaqueId = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+var opaqueId = modelHash;
 function cleanCatalog(entries) {
   if (!Array.isArray(entries)) return [];
   const seen = /* @__PURE__ */ new Set();
   return entries.slice(0, MAX_MODELS).flatMap((item) => {
-    if (!label(item?.provider) || item.provider === POOL_PROVIDER || !label(item.model)) return [];
+    if (!label2(item?.provider) || item.provider === POOL_PROVIDER || !label2(item.model)) return [];
     const route = JSON.stringify([item.provider, item.model]);
     if (seen.has(route)) return [];
     seen.add(route);
-    const efforts = Array.isArray(item.reasoning?.efforts) ? item.reasoning.efforts.slice(0, 25).filter((e) => identity(e?.id)).map((e) => ({ id: e.id, name: label(e.name) ? e.name : e.id })) : [];
+    const efforts = Array.isArray(item.reasoning?.efforts) ? item.reasoning.efforts.slice(0, 25).filter((e) => identity(e?.id)).map((e) => ({ id: e.id, name: label2(e.name) ? e.name : e.id })) : [];
     const defaultEffort = efforts.some((e) => e.id === item.reasoning?.defaultEffort) ? item.reasoning.defaultEffort : void 0;
     return [{
       provider: item.provider,
       model: item.model,
-      name: label(item.name) ? item.name : item.model,
+      name: label2(item.name) ? item.name : item.model,
       source: identity(item.source) ? item.source : void 0,
       account: identity(item.account) ? item.account : void 0,
       contextWindow: number(item.contextWindow),
@@ -8286,18 +8382,133 @@ function cleanCatalog(entries) {
     }];
   });
 }
-function groupModels(peers, namespace = "") {
-  const groups = /* @__PURE__ */ new Map();
+function groupModels(peers, namespace = "", merges = [], aliases = /* @__PURE__ */ new Map()) {
+  const groups2 = /* @__PURE__ */ new Map(), originals = /* @__PURE__ */ new Map(), canonical = /* @__PURE__ */ new Map();
+  const index = modelMergeIndex(merges);
   for (const peer of [...peers].sort((a, b) => a.id.localeCompare(b.id))) {
     for (const model of cleanCatalog(peer.catalog)) {
       const verified = model.source && model.account;
-      const id2 = verified ? opaqueId(namespace, "account", model.source, model.model, model.account) : opaqueId(namespace, "route", peer.registration ?? peer.id, model.provider, model.model);
-      const group = groups.get(id2) ?? { id: id2, name: model.name, routes: [], verified: !!verified };
-      group.routes.push({ id: peer.id, instance: peer.instance, ...model });
-      groups.set(id2, group);
+      const oldId = verified ? opaqueId(namespace, "account", model.source, model.model, model.account) : opaqueId(namespace, "route", peer.registration ?? peer.id, model.provider, model.model);
+      const ref = modelRef(peer, model);
+      const manual = index.byRef.get(modelRefId(ref)) ?? index.byAccount.get(verifiedRef(ref));
+      const id3 = manual?.id ?? oldId;
+      const route = { id: peer.id, instance: peer.instance, ...model };
+      const group = groups2.get(id3) ?? { id: id3, name: model.name, routes: [], verified: !!verified, manual: !!manual };
+      group.routes.push(route);
+      group.verified &&= !!verified;
+      groups2.set(id3, group);
+      if (manual) {
+        const original = originals.get(oldId) ?? { id: id3, name: model.name, routes: [], verified: !!verified, manual: true };
+        original.routes.push(route);
+        originals.set(oldId, original);
+        canonical.set(id3, manual);
+      }
     }
   }
-  return groups;
+  for (const [id3, original] of originals) if (!groups2.has(id3)) aliases.set(id3, original);
+  for (const [id3, component] of canonical) {
+    for (const rule of component.rules) if (rule !== id3) aliases.set(rule, groups2.get(id3));
+  }
+  return groups2;
+}
+
+// ../provider/src/model-management.mjs
+function inventory(snapshots, merges) {
+  const index = modelMergeIndex(merges);
+  return snapshots.flatMap((peer) => cleanCatalog(peer.catalog).flatMap((row) => {
+    const ref = modelRef(peer, row);
+    if (!validModelRef(ref)) return [];
+    const id3 = modelRefId(ref);
+    const component = index.byRef.get(id3) ?? index.byAccount.get(verifiedRef(ref));
+    return [{
+      id: id3,
+      ref,
+      device: peer.id,
+      name: row.name,
+      provider: row.provider,
+      model: row.model,
+      source: row.source,
+      verified: !!verifiedRef(ref),
+      rules: [...component?.rules ?? []]
+    }];
+  })).sort((a, b) => a.id.localeCompare(b.id));
+}
+var describe = ({ ref, ...route }) => route;
+function listModelMergeRoutes(snapshots, merges, { query = "", offset = 0, limit = 50 } = {}) {
+  if (typeof query !== "string" || query.length > 256 || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw mergeError("INVALID_QUERY");
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = inventory(snapshots, merges).filter((row) => terms.every((term) => [row.device, row.name, row.provider, row.model, row.source].some((value) => value?.toLowerCase().includes(term))));
+  const devices = new Map(snapshots.map((peer) => [peer.registration, peer.id]));
+  return {
+    total: rows.length,
+    routes: rows.slice(offset, offset + limit).map(describe),
+    nextOffset: offset + limit < rows.length ? offset + limit : null,
+    rules: merges.map((refs) => ({
+      id: modelHash("manual-model", refs.map(modelRefId).sort()),
+      model: refs[0][2],
+      providers: [...new Set(refs.map((ref) => ref[1]))],
+      devices: [...new Set(refs.map((ref) => devices.get(ref[0])).filter(Boolean))],
+      routes: refs.length
+    }))
+  };
+}
+function planModelMerges(snapshots, merges, request2) {
+  const routes = inventory(snapshots, merges);
+  const byId = new Map(routes.map((row) => [row.id, row]));
+  const candidates = [];
+  const skipped = [];
+  if (request2?.all === true && request2.groups === void 0) {
+    const buckets = /* @__PURE__ */ new Map();
+    for (const route of routes) {
+      const key = JSON.stringify([route.source ?? null, route.source ? "" : route.provider, route.model]);
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(route);
+    }
+    for (const rows of buckets.values()) {
+      if (rows.length < 2) continue;
+      if (rows[0].source) candidates.push(rows);
+      else skipped.push({
+        provider: rows[0].provider,
+        model: rows[0].model,
+        routes: rows.length,
+        reason: "SOURCE_UNKNOWN"
+      });
+    }
+  } else if (Array.isArray(request2?.groups) && request2.groups.length > 0 && request2.groups.length <= 512 && !request2.all) {
+    for (const ids of request2.groups) {
+      if (!Array.isArray(ids) || ids.length < 2 || ids.length > 64 || new Set(ids).size !== ids.length)
+        throw mergeError("INVALID_RULES");
+      const rows = ids.map((id3) => byId.get(id3));
+      if (rows.some((row) => !row)) throw mergeError("UNKNOWN_ROUTE");
+      candidates.push(rows);
+    }
+  } else throw mergeError("INVALID_OPERATION");
+  let next = merges;
+  const add = [];
+  for (const rows of candidates) {
+    const index = modelMergeIndex(next);
+    const existing = rows.map((row) => index.byRef.get(row.id) ?? index.byAccount.get(verifiedRef(row.ref)));
+    if (existing[0] && existing.every((item) => item === existing[0])) continue;
+    const verified = verifiedRef(rows[0].ref);
+    if (verified && rows.every((row) => verifiedRef(row.ref) === verified)) continue;
+    const refs = rows.map((row) => row.ref);
+    try {
+      validateModelMerges([...next, refs]);
+    } catch (error) {
+      if (!request2.all) throw error;
+      skipped.push({ source: rows[0].source, model: rows[0].model, routes: rows.length, reason: error.code });
+      continue;
+    }
+    add.push(refs);
+    next = [...next, refs];
+  }
+  return {
+    add,
+    skipped,
+    before: groupModels(snapshots, "", merges).size,
+    after: groupModels(snapshots, "", next).size,
+    preview: modelHash("model-merge-preview", merges, add)
+  };
 }
 
 // ../provider/src/wire.mjs
@@ -8563,7 +8774,7 @@ function modelProjection(group) {
     inputModalities: ["text"],
     name: `${group.name} \xB7 ${[...new Set(routes.map((route) => route.id))].join(" / ")}`,
     description: `${[...new Set(routes.map((route) => route.provider))].join(" / ")} (${first.model})`,
-    ...group.verified ? { badge: { text: { en: "Account verified", zh: "\u8D26\u53F7\u5DF2\u6838\u5B9E" }, tone: "neutral" } } : {},
+    ...group.manual ? { badge: { text: { en: "Account confirmed manually", zh: "\u8D26\u53F7\u5DF2\u4EBA\u5DE5\u786E\u8BA4" }, tone: "neutral" } } : group.verified ? { badge: { text: { en: "Account verified", zh: "\u8D26\u53F7\u5DF2\u6838\u5B9E" }, tone: "neutral" } } : {},
     ...contextWindow ? { context: { contextWindow } } : {},
     ...defaultMaxTokens ? { defaultMaxTokens } : {},
     ...efforts.length ? { reasoning: {
@@ -8572,7 +8783,7 @@ function modelProjection(group) {
     } } : {}
   };
 }
-function createSharedModelBridge({ open, now = Date.now }) {
+function createSharedModelBridge({ open, writeMerges, now = Date.now }) {
   let roster = null, host = null;
   function attach(scope, { resolveIdentity = () => null, intervalMs = CATALOG_INTERVAL } = {}) {
     if (!supported(scope) || host) return () => {
@@ -8580,7 +8791,7 @@ function createSharedModelBridge({ open, now = Date.now }) {
     const { llm } = scope;
     let running = true, generation3 = 0, job = null, scheduled = null, disposeAdapter = null;
     let local = [], localAt = 0, localJob = null, localRevision = 0;
-    let groups = /* @__PURE__ */ new Map(), projected = [], signature = "";
+    let groups2 = /* @__PURE__ */ new Map(), aliases = /* @__PURE__ */ new Map(), projected = [], signature = "";
     const cached = /* @__PURE__ */ new Map(), active = /* @__PURE__ */ new Map(), calls = /* @__PURE__ */ new Set(), cooldown = /* @__PURE__ */ new Map();
     const lifetime = new AbortController();
     const valid = ({ from, instance, toInstance } = {}) => running && !!roster && roster.instance === toInstance && roster.peers.some((p) => p.id === from && p.instance === instance);
@@ -8600,19 +8811,19 @@ function createSharedModelBridge({ open, now = Date.now }) {
       const currentRevision = localRevision;
       localJob = (async () => {
         const entries = [];
-        for (const { id: id2 } of await llm.listProviders()) {
-          if (ROUTES.has(id2) || entries.length >= MAX_MODELS || lifetime.signal.aborted) continue;
+        for (const { id: id3 } of await llm.listProviders()) {
+          if (ROUTES.has(id3) || entries.length >= MAX_MODELS || lifetime.signal.aborted) continue;
           try {
-            const models = await llm.listModels(id2);
+            const models = await llm.listModels(id3);
             const items = await Promise.all(models.slice(0, Math.min(128, MAX_MODELS - entries.length)).map(async (m) => {
               try {
                 const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(CATALOG_TIMEOUT)]);
-                const info = await llm.resolveModelInfo(id2, m.id, signal);
+                const info = await llm.resolveModelInfo(id3, m.id, signal);
                 signal.throwIfAborted();
                 if (Array.isArray(info.inputModalities) && !info.inputModalities.includes("text")) return null;
-                const identity2 = await identityFor(id2, m.id, signal);
+                const identity2 = await identityFor(id3, m.id, signal);
                 return {
-                  provider: id2,
+                  provider: id3,
                   model: m.id,
                   name: m.name,
                   source: identity2?.source,
@@ -8684,17 +8895,21 @@ function createSharedModelBridge({ open, now = Date.now }) {
       }
       yield { error: "HOPPER_BAD_STREAM" };
     }
-    function rebuild() {
+    function snapshots(fresh) {
       const r = roster;
-      const snapshots = r ? [
-        { id: r.self, instance: r.instance, registration: r.registration, catalog: local },
+      return r ? [
+        ...fresh && !fresh.has(r.self) ? [] : [{ id: r.self, instance: r.instance, registration: r.registration, catalog: local }],
         ...r.peers.flatMap((p) => {
+          if (fresh && !fresh.has(p.id)) return [];
           const snapshot = cached.get(p.id);
           return snapshot?.instance === p.instance && now() < snapshot.expires ? [{ ...p, catalog: snapshot.catalog }] : [];
         })
       ] : [];
-      groups = groupModels(snapshots);
-      const next = [...groups.values()].map(modelProjection);
+    }
+    function rebuild() {
+      aliases = /* @__PURE__ */ new Map();
+      groups2 = groupModels(snapshots(), "", roster?.merges?.rules ?? [], aliases);
+      const next = [...groups2.values()].map(modelProjection);
       const nextSignature = JSON.stringify(next);
       const updated = nextSignature !== signature;
       projected = next;
@@ -8710,26 +8925,34 @@ function createSharedModelBridge({ open, now = Date.now }) {
       }
     }
     async function refresh() {
-      if (!roster || !running || job) return;
+      if (!roster || !running) return;
+      if (job) return job;
       const view = roster;
       const rev = generation3;
       job = (async () => {
         const controller = AbortSignal.any([lifetime.signal, AbortSignal.timeout(CATALOG_TIMEOUT)]);
-        await Promise.allSettled([getLocal(), ...view.peers.map(async (peer) => {
+        const fresh = /* @__PURE__ */ new Set();
+        await Promise.allSettled([getLocal().then(() => {
+          if (generation3 === rev && localAt) fresh.add(view.self);
+        }), ...view.peers.map(async (peer) => {
           for await (const response of exchange(() => open(peer), { op: "catalog" }, controller)) {
             if (!Array.isArray(response?.catalog)) break;
-            if (generation3 === rev && running) cached.set(peer.id, {
-              instance: peer.instance,
-              expires: now() + EXPIRED,
-              catalog: cleanCatalog(response.catalog)
-            });
+            if (generation3 === rev && running) {
+              cached.set(peer.id, {
+                instance: peer.instance,
+                expires: now() + EXPIRED,
+                catalog: cleanCatalog(response.catalog)
+              });
+              fresh.add(peer.id);
+            }
             break;
           }
         })]);
         if (running) rebuild();
+        return generation3 === rev ? fresh : null;
       })();
       try {
-        await job;
+        return await job;
       } finally {
         job = null;
         if (running && roster && rev !== generation3) schedule();
@@ -8752,8 +8975,8 @@ function createSharedModelBridge({ open, now = Date.now }) {
         cached.clear();
         cooldown.clear();
       } else {
-        for (const id2 of cached.keys()) {
-          if (!roster?.peers.some((p) => p.id === id2 && p.instance === cached.get(id2)?.instance)) cached.delete(id2);
+        for (const id3 of cached.keys()) {
+          if (!roster?.peers.some((p) => p.id === id3 && p.instance === cached.get(id3)?.instance)) cached.delete(id3);
         }
       }
       rebuild();
@@ -8761,7 +8984,7 @@ function createSharedModelBridge({ open, now = Date.now }) {
     }
     async function* stream(options) {
       const view = roster;
-      const group = groups.get(options.model);
+      const group = groups2.get(options.model) ?? aliases.get(options.model);
       if (!view || !group) {
         yield failure("HOPPER_MODEL_UNKNOWN");
         return;
@@ -8828,7 +9051,7 @@ function createSharedModelBridge({ open, now = Date.now }) {
       },
       listModels: async () => projected,
       async resolveModel(provider, model) {
-        return projected.find((m) => m.provider === provider && m.id === model) ?? { provider, id: model, name: model, inputModalities: ["text"] };
+        return projected.find((m) => m.provider === provider && m.id === model) ?? (provider === POOL_PROVIDER && aliases.has(model) ? { ...modelProjection(aliases.get(model)), id: model } : null) ?? { provider, id: model, name: model, inputModalities: ["text"] };
       },
       async prepareCall(provider, model) {
         return { model: await adapter.resolveModel(provider, model), stream };
@@ -8845,7 +9068,49 @@ function createSharedModelBridge({ open, now = Date.now }) {
     };
     const offAdapters = scope.on?.("llm/adapters-updated", invalidate);
     const offModels = scope.on?.("llm/models-updated", invalidate);
-    host = { accept: (ws, identity2) => serveModelSocket(ws, identity2, valid, dispatch, active), changed };
+    async function manage(input, signal) {
+      signal?.throwIfAborted();
+      if (!roster) throw mergeError("OFFLINE");
+      if (!["list", "preview", "apply", "undo"].includes(input?.op)) throw mergeError("INVALID_OPERATION");
+      let fresh;
+      if (input.op === "apply") {
+        if (!roster.merges?.writable || !writeMerges) throw mergeError("FORBIDDEN");
+        if (job) await refresh();
+        localAt = 0;
+        localRevision++;
+        fresh = await refresh();
+        if (!fresh) throw mergeError("STALE_PREVIEW");
+      } else if (input.op === "preview" || input.op === "list" && !localAt) await refresh();
+      signal?.throwIfAborted();
+      if (!roster) throw mergeError("OFFLINE");
+      const { rules = [], revision = null, writable = false } = roster.merges ?? {};
+      const view = snapshots(fresh);
+      if (input.op === "list") return { ...listModelMergeRoutes(view, rules, input), revision, writable };
+      if (input.op === "undo") {
+        if (!writable || !writeMerges) throw mergeError("FORBIDDEN");
+        return submit({ op: "undo", revision: input.revision, rules: input.rules });
+      }
+      const plan = planModelMerges(view, rules, input);
+      const details = {
+        preview: plan.preview,
+        before: plan.before,
+        after: plan.after,
+        skipped: plan.skipped,
+        writable,
+        rules: [...modelMergeIndex(plan.add).byRule.keys()].map((id3) => ({ id: id3 }))
+      };
+      if (input.op === "preview") return details;
+      if (!writable || !writeMerges) throw mergeError("FORBIDDEN");
+      if (input.preview !== plan.preview) throw mergeError("STALE_PREVIEW");
+      if (plan.add.length === 0) return { ...details, revision, applied: 0 };
+      return { ...details, ...await submit({ op: "merge", add: plan.add, revision }), applied: plan.add.length };
+    }
+    async function submit(request2) {
+      const result = await writeMerges(request2);
+      if (!result?.ok) throw mergeError(result?.code ?? "UNAVAILABLE");
+      return result.value;
+    }
+    host = { accept: (ws, identity2) => serveModelSocket(ws, identity2, valid, dispatch, active), changed, manage };
     changed(null);
     return () => {
       running = false;
@@ -8858,7 +9123,8 @@ function createSharedModelBridge({ open, now = Date.now }) {
       offModels?.();
       disposeAdapter?.();
       cached.clear();
-      groups.clear();
+      groups2.clear();
+      aliases.clear();
     };
   }
   return {
@@ -8869,7 +9135,11 @@ function createSharedModelBridge({ open, now = Date.now }) {
       roster = next;
       host?.changed(previous);
     },
-    accept: (ws, identity2) => host?.accept(ws, identity2) ?? false
+    accept: (ws, identity2) => host?.accept(ws, identity2) ?? false,
+    async manage(input, signal) {
+      if (!host) throw mergeError("UNAVAILABLE");
+      return host.manage(input, signal);
+    }
   };
 }
 
@@ -10106,12 +10376,26 @@ var RelayClient = class {
       self: r.self,
       instance: r.instance,
       registration: r.modelRegistration,
+      merges: r.modelMerges,
       peers: r.peers.filter((p) => p.modelRegistration).map((p) => ({
         id: p.id,
         instance: p.instance,
         registration: p.modelRegistration
       }))
     } : null;
+  }
+  async updateModelMerges(request2) {
+    const fail3 = (code) => ({ ok: false, code });
+    const ws = this.ctl;
+    if (ws?.readyState !== wrapper_default.OPEN || !this._sessionView?.modelMerges) return fail3("OFFLINE");
+    if (!this._sessionView.modelMerges.writable) return fail3("FORBIDDEN");
+    let payload;
+    try {
+      payload = sessionJSON(request2, MAX_MERGE_BYTES + 4096);
+    } catch {
+      return fail3("INVALID_RULES");
+    }
+    return this._controlRequest(ws, "session-model-merge", "session-model-merge-result", payload);
   }
   /** Only live session-capable peers, bound to this control generation. */
   sessionPeers() {
@@ -10130,14 +10414,18 @@ var RelayClient = class {
     }
     const fields2 = req?.op === "connect" ? ["op", "code", "target"] : req?.op === "unpair" ? ["op", "target", "registration"] : ["op"];
     if (!["generate", "status", "connect", "cancel", "unpair"].includes(req?.op) || Object.keys(req).some((k) => !fields2.includes(k))) return fail3("INVALID");
+    return this._controlRequest(ws, "session-pair", "session-pair-result", req);
+  }
+  _controlRequest(ws, type, response, request2) {
+    const fail3 = (code) => ({ ok: false, code });
     if (this._pairCalls.size >= 8 || ws.bufferedAmount > 2 * 1024 * 1024) return fail3("BUSY");
     const nonce = randomBytes(16).toString("hex");
     return new Promise((resolve) => {
       const timer = setTimeout(() => this._finishPair(nonce, fail3("UNAVAILABLE")), this._sessionTimeout);
       timer.unref?.();
-      this._pairCalls.set(nonce, { resolve, timer });
+      this._pairCalls.set(nonce, { resolve, timer, response });
       try {
-        ws.send(JSON.stringify({ type: "session-pair", nonce, request: req }));
+        ws.send(JSON.stringify({ type, nonce, request: request2 }));
       } catch {
         this._finishPair(nonce, fail3("OFFLINE"));
       }
@@ -10154,12 +10442,12 @@ var RelayClient = class {
       call.resolve({ ok: false, code: "INVALID" });
     }
   }
-  async requestSession({ id: id2, instance, body } = {}) {
+  async requestSession({ id: id3, instance, body } = {}) {
     const ws = this.ctl;
     if (!this._sessionView || ws?.readyState !== wrapper_default.OPEN) throw sessionError("SESSION_DISCONNECTED");
-    if (!this._knowsSessionPeer(id2, instance)) throw sessionError("SESSION_OFFLINE");
+    if (!this._knowsSessionPeer(id3, instance)) throw sessionError("SESSION_OFFLINE");
     const payload = sessionJSON(body, 16 * 1024);
-    if (!this._allowsSessionBody(payload, id2, instance)) throw sessionError("SESSION_INVALID");
+    if (!this._allowsSessionBody(payload, id3, instance)) throw sessionError("SESSION_INVALID");
     if (this._sessionCalls.size >= 8 || ws.bufferedAmount > 2 * 1024 * 1024) throw sessionError("SESSION_BUSY");
     const nonce = randomBytes(16).toString("hex");
     return new Promise((resolve, reject) => {
@@ -10173,20 +10461,20 @@ var RelayClient = class {
         }
       }, this._sessionTimeout);
       timer.unref?.();
-      this._sessionCalls.set(nonce, { id: id2, instance, resolve, reject, timer });
+      this._sessionCalls.set(nonce, { id: id3, instance, resolve, reject, timer });
       try {
-        ws.send(JSON.stringify({ type: "session-request", nonce, id: id2, instance, body: payload }));
+        ws.send(JSON.stringify({ type: "session-request", nonce, id: id3, instance, body: payload }));
       } catch {
         this._finishSession(nonce, "SESSION_DISCONNECTED");
       }
     });
   }
-  _allowsSessionBody(body, id2, instance) {
+  _allowsSessionBody(body, id3, instance) {
     if (SESSION_OPS.has(body?.op)) return true;
-    return (body?.op === "accessRequest" || body?.op === "updateNotice") && Object.keys(body).length === 1 && this._sessionView?.peers.some((p) => p.id === id2 && p.instance === instance && p.maintenance === true);
+    return (body?.op === "accessRequest" || body?.op === "updateNotice") && Object.keys(body).length === 1 && this._sessionView?.peers.some((p) => p.id === id3 && p.instance === instance && p.maintenance === true);
   }
-  _knowsSessionPeer(id2, instance) {
-    return this._sessionView?.peers.some((p) => p.id === id2 && p.instance === instance);
+  _knowsSessionPeer(id3, instance) {
+    return this._sessionView?.peers.some((p) => p.id === id3 && p.instance === instance);
   }
   _finishSession(nonce, error, result) {
     const call = this._sessionCalls.get(nonce);
@@ -10243,9 +10531,9 @@ var RelayClient = class {
       const pairing = maintenance && msg.pairing === 1;
       const modelRegistration = this.models && msg.modelPool === 1 && instanceId(msg.modelRegistration) ? msg.modelRegistration : null;
       const peers = msg.peers.filter((p) => typeof p?.id === "string" && p.id !== msg.self && instanceId(p.instance)).map(({
-        id: id2,
+        id: id3,
         instance,
-        registration,
+        registration: registration2,
         maintenance: supported2,
         version,
         mutual,
@@ -10254,21 +10542,30 @@ var RelayClient = class {
         model,
         modelRegistration: peerRegistration
       }) => ({
-        id: id2,
+        id: id3,
         instance,
         ...modelRegistration && model === true && instanceId(peerRegistration) ? { modelRegistration: peerRegistration } : {},
-        ...maintenance && supported2 === true && instanceId(registration) && validVersion(version) ? {
-          registration,
+        ...maintenance && supported2 === true && instanceId(registration2) && validVersion(version) ? {
+          registration: registration2,
           maintenance: true,
           version,
           ...pairing && ready === true ? { pairing: true, ...mutual === true ? { mutual: true, ...native === true && this.native?.enabled() ? { native: true } : {} } : {} } : {}
         } : {}
       }));
+      let modelMerges;
+      if (modelRegistration && msg.modelMerges) {
+        try {
+          const { rules, revision, writable } = msg.modelMerges;
+          validateModelMerges(rules);
+          if (modelMergeRevision(rules) === revision) modelMerges = { rules, revision, writable: writable === true };
+        } catch {
+        }
+      }
       this._sessionView = {
         self: msg.self,
         instance: msg.instance,
         peers,
-        ...modelRegistration ? { modelRegistration } : {},
+        ...modelRegistration ? { modelRegistration, modelMerges } : {},
         ...maintenance ? { registration: msg.registration } : {},
         ...pairing ? { pairing: true } : {}
       };
@@ -10277,8 +10574,8 @@ var RelayClient = class {
       for (const [nonce, call] of this._sessionCalls) {
         if (!this._knowsSessionPeer(call.id, call.instance)) this._finishSession(nonce, "SESSION_OFFLINE");
       }
-    } else if (msg.type === "session-pair-result") {
-      this._finishPair(msg.nonce, msg.result);
+    } else if (msg.type === "session-pair-result" || msg.type === "session-model-merge-result") {
+      if (this._pairCalls.get(msg.nonce)?.response === msg.type) this._finishPair(msg.nonce, msg.result);
     } else if (msg.type === "session-invoke") {
       void this._serveSession(ws, msg);
     } else if (msg.type === "session-return") {
@@ -10999,6 +11296,9 @@ function createRelayService({
     openModel(peer) {
       return client?.openModel(peer);
     },
+    updateModelMerges(request2) {
+      return client?.updateModelMerges?.(request2) ?? { ok: false, code: "OFFLINE" };
+    },
     async pairDevice(request2) {
       if (!client?.running || !client.pairDevice) throw Object.assign(new Error("OFFLINE"), { code: "OFFLINE" });
       return client.pairDevice(request2);
@@ -11183,7 +11483,7 @@ function installRpc(ctx, { channel, handler, log = console }) {
         res.writeHead(400).end("body is not JSON");
         return;
       }
-      const ownerRequired = endpoint === "relay.session" || endpoint === "relay.enrollState" || body?.payload?.redacted === true && ["relay.enroll", "relay.enroll.cancel"].includes(endpoint);
+      const ownerRequired = endpoint === "relay.session" || endpoint === "relay.enrollState" || endpoint === "relay.modelAccounts" || body?.payload?.redacted === true && ["relay.enroll", "relay.enroll.cancel"].includes(endpoint);
       if ((peer !== void 0 || ownerRequired) && !isOwner(peer)) {
         res.writeHead(403).end("forbidden");
         return;
@@ -11307,8 +11607,8 @@ function createInbox({ preferences, updater, roster }) {
   const pending = /* @__PURE__ */ new Map();
   let running = false, result = null;
   function clean(r) {
-    for (const [id2, q] of pending) {
-      if (q.expiresAt <= Date.now() || q.destination !== r.instance || !r.peers.some((p) => p.id === q.from && p.instance === q.instance && preferences?.permits(r, p))) pending.delete(id2);
+    for (const [id3, q] of pending) {
+      if (q.expiresAt <= Date.now() || q.destination !== r.instance || !r.peers.some((p) => p.id === q.from && p.instance === q.instance && preferences?.permits(r, p))) pending.delete(id3);
     }
   }
   function find(request2) {
@@ -11338,7 +11638,7 @@ function createInbox({ preferences, updater, roster }) {
   return {
     clean,
     find,
-    remove: (id2) => pending.delete(id2),
+    remove: (id3) => pending.delete(id3),
     clear() {
       pending.clear();
       result = null;
@@ -11394,7 +11694,7 @@ var actions = /* @__PURE__ */ new Set(["catalog", "list", "create", "read", "sen
 var fail2 = (code) => {
   throw Object.assign(new Error(code), { code });
 };
-function id(x) {
+function id2(x) {
   if (typeof x !== "string" || !x.trim() || x.length > 256 || /[\0-\x1f]/.test(x)) fail2("INVALID");
   return x;
 }
@@ -11423,14 +11723,14 @@ function command(p) {
   if (!actions.has(p?.op)) fail2("INVALID");
   const cmd = { op: p.op };
   if (p.op === "list" && p.all === true && p.page === true) cmd.all = true;
-  else if (p.op !== "catalog") cmd.workspaceId = id(p.workspaceId);
-  if (["read", "send", "cancel"].includes(p.op)) cmd.sessionId = id(p.sessionId);
+  else if (p.op !== "catalog") cmd.workspaceId = id2(p.workspaceId);
+  if (["read", "send", "cancel"].includes(p.op)) cmd.sessionId = id2(p.sessionId);
   if (p.op === "list" && p.page === true) {
     cmd.page = true;
-    if (p.after != null && p.after !== "") cmd.after = id(p.after);
+    if (p.after != null && p.after !== "") cmd.after = id2(p.after);
   }
   if (writes.has(p.op)) {
-    if (!/^[a-zA-Z0-9_-]{16,80}$/.test(id(p.requestId))) fail2("INVALID");
+    if (!/^[a-zA-Z0-9_-]{16,80}$/.test(id2(p.requestId))) fail2("INVALID");
     cmd.requestId = p.requestId;
     if (p.op !== "cancel") {
       if (typeof p.text !== "string" || !p.text.trim()) fail2("INVALID_TEXT");
@@ -11616,13 +11916,13 @@ function createSessionAccess({ service, host, preferences, updater }) {
       const req = { op: p.action };
       if (!r.pairing || !preferences || !["generate", "status", "cancel", "connect", "unpair"].includes(req.op)) fail2("UNAVAILABLE");
       if (req.op === "connect") {
-        req.code = id(p.code);
-        if (p.target) req.target = id(p.target);
+        req.code = id2(p.code);
+        if (p.target) req.target = id2(p.target);
       }
       if (req.op === "unpair") {
         if (p.confirm !== true) fail2("DENIED");
-        req.target = id(p.target);
-        req.registration = id(p.registration);
+        req.target = id2(p.target);
+        req.registration = id2(p.registration);
       }
       const reply2 = await service.pairDevice(req);
       if (roster().instance !== r.instance) fail2("OFFLINE");
@@ -11633,7 +11933,7 @@ function createSessionAccess({ service, host, preferences, updater }) {
       }
       return reply2.value;
     }
-    const target = id(p?.target);
+    const target = id2(p?.target);
     if (p.op === "control" && p.confirm === true && typeof p.enabled === "boolean" && preferences) {
       let peer2 = r.peers.find((x) => x.id === target && x.registration === p.registration && x.mutual === true);
       if (!peer2 && r.pairing) {
@@ -11646,11 +11946,11 @@ function createSessionAccess({ service, host, preferences, updater }) {
       roster();
       return { ok: true };
     }
-    const instance = id(p?.instance);
+    const instance = id2(p?.instance);
     if (target === r.self) {
       if (instance !== r.instance) fail2("OFFLINE");
       if (p.op === "localList") {
-        const after = p.after == null || p.after === "" ? void 0 : id(p.after);
+        const after = p.after == null || p.after === "" ? void 0 : id2(p.after);
         return execute(local, { op: "list", page: true, all: true, after });
       }
       return execute(local, command(p));
@@ -11858,8 +12158,8 @@ function createSessionHost(ctx) {
       throw new HostError(e?.name === "TimeoutError" ? "HOST_TIMEOUT" : "HOST_ERROR");
     }
   }
-  function workspace(registry, id2) {
-    const selected = typeof id2 === "string" && id2 && registry.list().find((ws) => ws.id === id2);
+  function workspace(registry, id3) {
+    const selected = typeof id3 === "string" && id3 && registry.list().find((ws) => ws.id === id3);
     if (!selected) throw new HostError("WORKSPACE_NOT_FOUND");
     return selected;
   }
@@ -11869,15 +12169,15 @@ function createSessionHost(ctx) {
     const workspaces = workspaceId === void 0 ? registry.list() : [workspace(registry, workspaceId)];
     const membership = /* @__PURE__ */ new Map();
     for (const ws of workspaces) {
-      for (const id2 of members(ws)) membership.set(id2, ws.id);
+      for (const id3 of members(ws)) membership.set(id3, ws.id);
     }
     const archived = new Set(registry.archivedSessionIds);
     const results = [];
     for (const item of items) {
-      const id2 = item.sessionId;
-      if (!item.blank) created.delete(id2);
-      if (membership.has(id2) && !archived.has(id2) && visible(item, created)) {
-        results.push({ info: metadata(item, membership.get(id2)), busy: item.running === true });
+      const id3 = item.sessionId;
+      if (!item.blank) created.delete(id3);
+      if (membership.has(id3) && !archived.has(id3) && visible(item, created)) {
+        results.push({ info: metadata(item, membership.get(id3)), busy: item.running === true });
       }
     }
     return results;
@@ -11952,7 +12252,7 @@ var SETTINGS_REL = join2("dsh-relay", "settings.json");
 function settingsPath() {
   return join2(process.env.DSH_HOME ?? join2(homedir2(), ".dsh"), SETTINGS_REL);
 }
-function read() {
+function read2() {
   try {
     const raw = JSON.parse(readFileSync4(settingsPath(), "utf8"));
     return raw && typeof raw === "object" ? raw : {};
@@ -11968,25 +12268,25 @@ function write(s) {
   }
   return s;
 }
-var lanEnabled = () => read().lanEnabled !== false;
+var lanEnabled = () => read2().lanEnabled !== false;
 function setLanEnabled(on) {
-  const s = read();
+  const s = read2();
   s.lanEnabled = !!on;
   write(s);
   return s.lanEnabled;
 }
-var lanAuthEnabled = () => read().lanAuthEnabled !== false;
+var lanAuthEnabled = () => read2().lanAuthEnabled !== false;
 function setLanAuthEnabled(on) {
-  const s = read();
+  const s = read2();
   s.lanAuthEnabled = !!on;
   write(s);
   return s.lanAuthEnabled;
 }
-var lanIpOverride = () => read().lanIpOverride ?? "";
+var lanIpOverride = () => read2().lanIpOverride ?? "";
 function setLanIpOverride(value) {
   const ip = String(value ?? "").trim();
   if (ip && !isValidIpv4(ip)) throw new Error("\u5C40\u57DF\u7F51\u5730\u5740\u5FC5\u987B\u662F IPv4 | LAN address must be an IPv4");
-  const s = read();
+  const s = read2();
   if (ip) s.lanIpOverride = ip;
   else delete s.lanIpOverride;
   write(s);
@@ -11994,36 +12294,36 @@ function setLanIpOverride(value) {
 }
 var PIN_KEYS = { public: "publicPinCustom", lan: "lanPinCustom" };
 function pinCustom(which) {
-  return PIN_KEYS[which] ? read()[PIN_KEYS[which]] === true : false;
+  return PIN_KEYS[which] ? read2()[PIN_KEYS[which]] === true : false;
 }
 function setPinCustom(which, on) {
   const key = PIN_KEYS[which];
   if (!key) return false;
-  const s = read();
+  const s = read2();
   s[key] = !!on;
   write(s);
   return !!on;
 }
 var relayEnabled = () => accessMode() === "relay";
 function setRelayEnabled(on) {
-  const s = read();
+  const s = read2();
   s.relayEnabled = !!on;
   write(s);
   return s.relayEnabled;
 }
-var relayUrl = () => read().relayUrl ?? "";
+var relayUrl = () => read2().relayUrl ?? "";
 function setRelayUrl(value) {
-  const s = read();
+  const s = read2();
   const v = String(value ?? "").trim();
   if (v) s.relayUrl = v;
   else delete s.relayUrl;
   write(s);
   return v;
 }
-var relayCaFile = () => read().relayCaFile ?? "";
-var relayRedactNetwork = () => read().relayRedactNetwork === true;
+var relayCaFile = () => read2().relayCaFile ?? "";
+var relayRedactNetwork = () => read2().relayRedactNetwork === true;
 var relayToken = () => {
-  const v = read().relayToken;
+  const v = read2().relayToken;
   return typeof v === "string" ? v : "";
 };
 function setRelayToken(value, { redactNetwork = false } = {}) {
@@ -12031,7 +12331,7 @@ function setRelayToken(value, { redactNetwork = false } = {}) {
   if (v && v.length < 16) {
     throw new Error("token \u592A\u77ED\uFF08\u81F3\u5C11 16 \u5B57\u7B26\uFF0C\u5EFA\u8BAE openssl rand -hex 24 \u751F\u6210\uFF09 | token too short (min 16 chars)");
   }
-  const s = read();
+  const s = read2();
   if (v) s.relayToken = v;
   else delete s.relayToken;
   if (redactNetwork) s.relayRedactNetwork = true;
@@ -12039,18 +12339,18 @@ function setRelayToken(value, { redactNetwork = false } = {}) {
   return v;
 }
 function proxyPort() {
-  const v = Number(read().proxyPort);
+  const v = Number(read2().proxyPort);
   return Number.isInteger(v) && v >= 1 && v <= 65535 ? v : 0;
 }
 var MODES = /* @__PURE__ */ new Set(["relay", "lan"]);
 function accessMode() {
-  const s = read();
+  const s = read2();
   if (!Object.hasOwn(s, "mode")) return s.relayEnabled === true ? "relay" : "lan";
   return s.mode === "relay" ? "relay" : "lan";
 }
 function setAccessMode(mode) {
   if (!MODES.has(mode)) throw new Error(`\u672A\u77E5\u63A5\u5165\u65B9\u5F0F | unknown access mode: ${mode}`);
-  const s = read();
+  const s = read2();
   s.mode = mode;
   s.relayEnabled = mode === "relay";
   write(s);
@@ -12134,7 +12434,10 @@ function apply(ctx, config = {}, internals = {}) {
     },
     accept: (ws, identity2) => target?.accept(ws, identity2)
   };
-  const models = createSharedModelBridge({ open: (peer) => service.openModel(peer) });
+  const models = createSharedModelBridge({
+    open: (peer) => service.openModel(peer),
+    writeMerges: (request2) => service.updateModelMerges(request2)
+  });
   const service = internals.service ?? createRelayService({
     dshPort,
     dshHost,
@@ -12231,6 +12534,12 @@ function apply(ctx, config = {}, internals = {}) {
     });
     scope.effect(() => dispose, "dsh-session-hopper: clear shared models");
   });
+  ctx.inject?.(["tools"], (scope) => {
+    for (const tool of modelAccountTools(models)) {
+      const dispose = scope.tools.register(tool);
+      if (typeof dispose === "function") scope.effect(() => dispose, "dsh-session-hopper: remove model account tool");
+    }
+  });
   const updater = createUpdateRunner(ctx, { name, currentVersion: pluginVersion, release: config.updateRelease, restart: internals.restart });
   const sessions = createSessionAccess({ service, host: () => sessionHost, preferences, updater });
   const maintenance = setInterval(() => {
@@ -12264,6 +12573,8 @@ function apply(ctx, config = {}, internals = {}) {
       });
     };
     switch (endpoint) {
+      case "relay.modelAccounts":
+        return ok(await runModelAccountAction(models, payload, _signal));
       case "relay.session":
         try {
           return ok({ ok: true, value: await sessions.call(payload) });

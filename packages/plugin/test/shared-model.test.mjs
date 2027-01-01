@@ -147,3 +147,98 @@ test('opt-in relay pool streams through the owning machine, deduplicates account
   assert.deepEqual(retried.at(-2).usage, { inputTokens: 1, outputTokens: 1 });
   assert.deepEqual(retried.at(-1), { type: 'finish', reason: { kind: 'stop' } });
 });
+
+test('a designated manager can preview, persist and undo a manual account merge for the pool', async t => {
+  const { mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'hopper-model-merges-'));
+  const file = join(dir, 'clients.json');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const clients = ['manager', 'alpha', 'backup'].map(id => ({
+    id, registration: randomBytes(16).toString('hex'), token: randomBytes(24).toString('hex'),
+  }));
+  await writeFile(file, JSON.stringify({ clients }));
+  const options = { host: '127.0.0.1', port: 0, allowInsecureSessionTest: true, clientsFile: file,
+    modelPoolClients: '*', modelPoolManagers: clients[0].registration, adminPassword: 'synthetic-only',
+    rotateDays: 0, tlsCert: '', tlsKey: '' };
+  let relay = createRelayServer(options);
+  const nodes = [];
+  t.after(async () => {
+    for (const n of nodes) { n.client.stop(); n.dispose(); }
+    await relay.close();
+  });
+  let port = (await relay.listen()).port;
+
+  function connect(id, shares = true) {
+    const fixture = harness(id, shares ? 'configured' : null);
+    const bridge = createSharedModelBridge({ open: p => client.openModel(p),
+      writeMerges: request => client.updateModelMerges(request) });
+    const client = new RelayClient({
+      serverUrl: 'ws://127.0.0.1:' + port, token: clients.find(c => c.id === id).token, proxyPort: 1,
+      onSessionRequest: async () => ({ ok: false, code: 'NOT_SUPPORTED' }), models: bridge,
+      hooks: { allowInsecureSessionTest: true },
+    });
+    const dispose = bridge.attach(fixture.scope, { resolveIdentity: () => ({ source: 'fixture-upstream' }), intervalMs: 250 });
+    const n = { client, dispose, bridge, fixture };
+    nodes.push(n);
+    client.start();
+    return n;
+  }
+
+  const manager = connect('manager', false);
+  const alpha = connect('alpha');
+  connect('backup');
+  const list = node => node.fixture.adapter?.listModels();
+  const before = await waitFor(async () => {
+    const rows = await list(manager);
+    return rows?.length === 2 && rows;
+  });
+  const forbidden = new Promise(resolve => {
+    const nonce = randomBytes(16).toString('hex');
+    function receive(raw) {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'session-model-merge-result' && msg.nonce === nonce) {
+        alpha.client.ctl.off('message', receive);
+        resolve(msg.result);
+      }
+    }
+    alpha.client.ctl.on('message', receive);
+    alpha.client.ctl.send(JSON.stringify({ type: 'session-model-merge', nonce, request: { op: 'merge' } }));
+  });
+  assert.deepEqual(await forbidden, { ok: false, code: 'FORBIDDEN' });
+  const { routes } = await manager.bridge.manage({ op: 'list' });
+  assert.equal(routes.length, 2);
+  assert.equal(routes[0].account, undefined);
+  const groups = [routes.map(row => row.id)];
+  const plan = await manager.bridge.manage({ op: 'preview', groups });
+  assert.deepEqual([plan.before, plan.after, plan.rules.length], [2, 1, 1]);
+  await assert.rejects(manager.bridge.manage({ op: 'apply', groups, preview: 'outdated' }),
+    { code: 'STALE_PREVIEW' });
+  await manager.bridge.manage({ op: 'apply', groups, preview: plan.preview });
+  const merged = await waitFor(async () => {
+    const rows = await list(alpha);
+    return rows?.length === 1 && rows[0];
+  });
+  assert.equal(merged.badge.text.en, 'Account confirmed manually');
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).modelMerges.length, 1);
+  for (const model of before) {
+    const chunks = [];
+    for await (const chunk of manager.fixture.adapter.stream({ provider: 'hopper-shared',
+      model: model.id, messages: [{ role: 'user', content: [{ type: 'text', text: 'fixture' }] }] })) chunks.push(chunk);
+    assert.equal(chunks.at(-1).reason.kind, 'stop');
+    assert.ok(model.name.endsWith(chunks.find(c => c.type === 'text-delta').text));
+  }
+  for (const n of nodes.splice(0)) { n.client.stop(); n.dispose(); }
+  await relay.close();
+  relay = createRelayServer(options);
+  port = (await relay.listen()).port;
+  const rebooted = connect('manager', false);
+  connect('alpha');
+  connect('backup');
+  await waitFor(async () => (await list(rebooted))?.[0]?.id === merged.id);
+  const state = await rebooted.bridge.manage({ op: 'list' });
+  await rebooted.bridge.manage({ op: 'undo', revision: state.revision, rules: plan.rules.map(r => r.id) });
+  await waitFor(async () => (await list(rebooted))?.length === 2);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).modelMerges.length, 0);
+});

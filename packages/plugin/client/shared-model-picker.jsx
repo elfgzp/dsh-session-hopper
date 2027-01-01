@@ -4,6 +4,8 @@ import {
   rememberModelChoice, writeModelChoices,
 } from './shared-model-choices.js';
 
+import { ModelAccountPanel } from './model-account-panel.jsx';
+
 const OPTIONS_SLOT = 'conversation.input.model.options';
 const PANE_SLOT = 'conversation.input.model.pane';
 const COMPOSER_SLOT = 'conversation.input.right';
@@ -44,7 +46,7 @@ function variantDetails(variant, t, includeDevices) {
   return [
     variant.local ? t('sharedLocal') : null,
     includeDevices ? variant.devices : null, variant.source || t('sharedSourceUnknown'),
-    variant.verified ? t('sharedVerified') : t('sharedAccountUnknown'),
+    variant.manual ? t('sharedManual') : variant.verified ? t('sharedVerified') : t('sharedAccountUnknown'),
     variant.recent && !variant.selected ? t('sharedRecent') : null,
   ].filter(Boolean).join(' · ');
 }
@@ -65,11 +67,12 @@ function keyboard(event) {
   controls[Math.max(0, Math.min(next, controls.length - 1))]?.focus();
 }
 
-function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf, readSelf }) {
+function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf, readSelf, manage }) {
   const state = useDirectory(directory);
   const selfFromStatus = useSelf();
   const [selfFromHost, setSelfFromHost] = useState(null);
   const [query, setQuery] = useState('');
+  const [managing, setManaging] = useState(false);
   const [expanded, setExpanded] = useState(null);
   const [remembered, setRemembered] = useState(() => readModelChoices(browserStorage()));
   const [pending, setPending] = useState(false);
@@ -134,6 +137,10 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
   }, h('span', { style: copyStyle }, headline, h('span', { style: detailStyle }, variantDetails(variant, t, includeDevices))),
   variant.selected ? h('span', { style: { color: tokens.selected }, 'aria-hidden': true }, '✓') : null);
 
+  if (managing && manage) return h(ModelAccountPanel, {
+    call: manage, close: () => setManaging(false), initialQuery: query, t, rowStyle, detailStyle,
+  });
+
   return h('div', { 'data-hopper-model-picker': '', onKeyDown: keyboard, style: { padding: '0 5px 5px' } },
     h('div', {
       style: { position: 'sticky', top: 0, zIndex: 1, background: 'var(--dsw-alias-bg-overlay, Canvas)', padding: '4px 4px 6px' },
@@ -147,6 +154,8 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
     h('div', { role: 'status', style: { ...detailStyle, paddingTop: 4 } }, groups.length
       ? groups.length === 1 ? t('sharedSingle') : t('sharedCount').replace('{n}', groups.length)
       : t('sharedNoMatches'))),
+    manage ? h('button', { type: 'button', style: { ...rowStyle, fontSize: 12 }, disabled,
+      onClick: () => setManaging(true) }, t('sharedManage')) : null,
     error ? h('p', { role: 'alert', style: detailStyle }, t('sharedSelectError')) : null,
     ...groups.map((group, index) => {
       if (group.variants.length === 1) return chooseRow(group, group.variants[0], group.label);
@@ -203,7 +212,7 @@ function SharedModelShortcut(props) {
     open ? h(SharedModelPane, { ...props, dismiss: close, reportFailure: () => {} }) : null));
 }
 
-export function registerSharedModelPicker(ctx, { t, useSelf, readSelf }) {
+export function registerSharedModelPicker(ctx, { t, useSelf, readSelf, manage }) {
   ctx.inject?.(['slots', 'sessions', 'modelDirectories'], scope => {
     const inject = sessionId => {
       const address = scope.sessions.subagentAddress(sessionId);
@@ -212,7 +221,7 @@ export function registerSharedModelPicker(ctx, { t, useSelf, readSelf }) {
     };
     scope.slots.inject(COMPOSER_SLOT, () => scope.slots.register(
       { name: COMPOSER_SLOT, id: KEY, order: 49, inject },
-      props => props.directory ? h(SharedModelShortcut, { ...props, t, useSelf, readSelf }) : null,
+      props => props.directory ? h(SharedModelShortcut, { ...props, t, useSelf, readSelf, manage }) : null,
     ));
     scope.slots.inject(OPTIONS_SLOT, () => scope.slots.register(
       { name: OPTIONS_SLOT, id: KEY, order: 20, inject },
@@ -220,7 +229,7 @@ export function registerSharedModelPicker(ctx, { t, useSelf, readSelf }) {
     ));
     scope.slots.inject(PANE_SLOT, () => scope.slots.register(
       { name: PANE_SLOT, key: KEY, inject },
-      props => props.directory ? h(SharedModelPane, { ...props, t, useSelf, readSelf }) : null,
+      props => props.directory ? h(SharedModelPane, { ...props, t, useSelf, readSelf, manage }) : null,
     ));
   });
 }

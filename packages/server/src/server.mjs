@@ -17,6 +17,7 @@ import net from 'node:net';
 import { readFileSync, writeFileSync, renameSync, existsSync, openSync, closeSync, fsyncSync, unlinkSync } from 'node:fs';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createPairing } from './pairing.mjs';
+import { MAX_MERGE_BYTES, modelMergeRevision, updateModelMerges, validateModelMerges } from './model-merges.mjs';
 
 const PKG_VERSION = (() => {
   try {
@@ -43,6 +44,7 @@ const defaults = {
   poolHint: Number(process.env.RELAY_POOL_HINT ?? 8), // 建议插件维持的池大小（hello 里带给插件）
   bindWaitMs: Number(process.env.RELAY_BIND_WAIT_MS ?? 5000),
   modelPoolClients: process.env.RELAY_MODEL_POOL_CLIENTS ?? '',
+  modelPoolManagers: process.env.RELAY_MODEL_POOL_MANAGERS ?? '',
 };
 
 /** token 常量时间比较（长度不同直接否，长度本身不构成泄露）。 */
@@ -177,7 +179,8 @@ function createSessionRouter(options) {
         type: 'session-peers', self: link.id, instance: link.instance,
         ...(link.maintenance ? { registration: link.host.registration } : {}),
         ...(link.pairing ? { pairing: 1 } : {}),
-        ...(modelMember(link) ? { modelPool: 1, modelRegistration: link.host.registration } : {}),
+        ...(modelMember(link) ? { modelPool: 1, modelRegistration: link.host.registration,
+          modelMerges: options.modelMerges(link.host) } : {}),
         peers: online.filter(p => p !== link).map(p => ({
           id: p.id, instance: p.instance,
           ...(link.maintenance && p.maintenance
@@ -259,6 +262,14 @@ function createSessionRouter(options) {
       return;
     }
     if (!current(link) || link.ws !== ws) return;
+    if (msg.type === 'session-model-merge') {
+      if (typeof msg.nonce !== 'string' || !/^[a-f0-9]{32}$/.test(msg.nonce)) return;
+      const result = modelMember(link) && options.modelManager(host)
+        ? options.editModelMerges(msg.request)
+        : { ok: false, code: 'FORBIDDEN' };
+      send(link, { type: 'session-model-merge-result', nonce: msg.nonce, result });
+      return;
+    }
     if (msg.type === 'session-pair') {
       if (!link.pairing || typeof msg.nonce !== 'string' || !/^[a-f0-9]{32}$/.test(msg.nonce)) return;
       const req = msg.request;
@@ -364,9 +375,33 @@ export function createRelayServer(overrides = {}) {
   const nativeChannels = new Set();
   const modelNames = new Set(String(cfg.modelPoolClients).split(',').map(id => id.trim()).filter(Boolean));
   const modelRegistrations = new Set(registry.filter(c => modelNames.has(c.id)).map(c => c.registration));
+  const managerRegistrations = new Set(String(cfg.modelPoolManagers).split(',')
+    .map(value => value.trim()).filter(value => /^[a-f0-9]{32}$/.test(value)));
+  if (metadata.modelMerges !== undefined) validateModelMerges(metadata.modelMerges);
+  let modelMerges = metadata.modelMerges ?? [];
+  let mergeRevision = modelMergeRevision(modelMerges);
+  const modelMember = host => sessions.get(host.id) === host &&
+    (modelNames.has('*') || modelRegistrations.has(host.registration));
+  const modelManager = host => !!cfg.clientsFile && modelMember(host) && managerRegistrations.has(host.registration);
+  function editModelMerges(request) {
+    try {
+      if (!cfg.clientsFile) return { ok: false, code: 'NOT_PERSISTENT' };
+      const next = updateModelMerges(modelMerges, request,
+        reg => registry.some(host => host.registration === reg && modelMember(host)));
+      persistClients(sessionPairs, next);
+      modelMerges = next;
+      mergeRevision = modelMergeRevision(next);
+      sessionRouter.policyChanged();
+      pushEvent('models', 'Shared model account rules updated');
+      return { ok: true, value: { revision: mergeRevision } };
+    } catch (error) {
+      return { ok: false, code: error.code && /^(?:[A-Z]+_)+[A-Z]+$/.test(error.code)
+        ? error.code : 'PERSIST_FAILED' };
+    }
+  }
   const sessionRouter = createSessionRouter({
-    modelMember: host => sessions.get(host.id) === host &&
-      (modelNames.has('*') || modelRegistrations.has(host.registration)),
+    modelMember, modelManager, editModelMerges,
+    modelMerges: host => ({ rules: modelMerges, revision: mergeRevision, writable: modelManager(host) }),
     registry: () => registry, pairs: () => sessionPairs, save: savePairs,
     revalidateNative() {
       for (const channel of nativeChannels) if (!channel.valid()) channel.abort();
@@ -659,11 +694,11 @@ export function createRelayServer(overrides = {}) {
   }
 
   /** 注册表原子回写（tmp + rename）。仅在 clientsFile 模式下可用。 */
-  function persistClients(next = sessionPairs) {
+  function persistClients(next = sessionPairs, nextMerges = modelMerges) {
     const pairs = registeredPairs(next);
     if (!cfg.clientsFile) throw new Error('注册表不可持久化（未配置 RELAY_CLIENTS_FILE）');
     const body = JSON.stringify({
-      ...metadata, sessionPairs: pairs,
+      ...metadata, sessionPairs: pairs, modelMerges: nextMerges,
       clients: registry.map((c) => ({
         id: c.id, token: c.token, issuedAt: c.issuedAt, registration: c.registration,
         ...(c.domain ? { domain: c.domain } : {}),
@@ -799,6 +834,24 @@ export function createRelayServer(overrides = {}) {
     }
 
     if (!adminAuthed(req)) { json(res, 401, { ok: false, error: 'unauthorized' }); return; }
+
+    if (p === '/__relay/admin/api/model-merges') {
+      if (req.method === 'GET') {
+        json(res, 200, { ok: true, value: { revision: mergeRevision, rules: modelMerges } },
+          { 'cache-control': 'no-store' });
+        return;
+      }
+      if (req.method === 'POST') {
+        if (String(req.headers['content-type'] ?? '').split(';')[0].trim() !== 'application/json'
+            || req.headers['sec-fetch-site'] === 'cross-site') {
+          json(res, 415, { ok: false, code: 'INVALID_REQUEST' });
+          return;
+        }
+        const result = editModelMerges(parseJsonSafe(await readBody(req, MAX_MERGE_BYTES + 4096)));
+        json(res, result.ok ? 200 : result.code === 'STALE_REVISION' ? 409 : 400, result);
+        return;
+      }
+    }
 
     if (p === '/__relay/admin/api/overview' && req.method === 'GET') {
       json(res, 200, {

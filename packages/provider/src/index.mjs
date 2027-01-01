@@ -1,4 +1,6 @@
 import { POOL_PROVIDER, MAX_MODELS, cleanCatalog, groupModels } from './catalog.mjs';
+import { modelMergeIndex, mergeError } from '../../server/src/model-merges.mjs';
+import { listModelMergeRoutes, planModelMerges } from './model-management.mjs';
 import { cleanChunk, exchange, poolError, requestOptions, serveModelSocket } from './wire.mjs';
 
 const CATALOG_INTERVAL = 30_000;
@@ -32,7 +34,8 @@ function modelProjection(group) {
     id: group.id, provider: POOL_PROVIDER, inputModalities: ['text'],
     name: `${group.name} · ${[...new Set(routes.map(route => route.id))].join(' / ')}`,
     description: `${[...new Set(routes.map(route => route.provider))].join(' / ')} (${first.model})`,
-    ...(group.verified ? { badge: { text: { en: 'Account verified', zh: '账号已核实' }, tone: 'neutral' } } : {}),
+    ...(group.manual ? { badge: { text: { en: 'Account confirmed manually', zh: '账号已人工确认' }, tone: 'neutral' } }
+      : group.verified ? { badge: { text: { en: 'Account verified', zh: '账号已核实' }, tone: 'neutral' } } : {}),
     ...(contextWindow ? { context: { contextWindow } } : {}),
     ...(defaultMaxTokens ? { defaultMaxTokens } : {}),
     ...(efforts.length ? { reasoning: {
@@ -41,14 +44,14 @@ function modelProjection(group) {
   };
 }
 
-export function createSharedModelBridge({ open, now = Date.now }) {
+export function createSharedModelBridge({ open, writeMerges, now = Date.now }) {
   let roster = null, host = null;
   function attach(scope, { resolveIdentity = () => null, intervalMs = CATALOG_INTERVAL } = {}) {
     if (!supported(scope) || host) return () => {};
     const { llm } = scope;
     let running = true, generation = 0, job = null, scheduled = null, disposeAdapter = null;
     let local = [], localAt = 0, localJob = null, localRevision = 0;
-    let groups = new Map(), projected = [], signature = '';
+    let groups = new Map(), aliases = new Map(), projected = [], signature = '';
     const cached = new Map(), active = new Map(), calls = new Set(), cooldown = new Map();
     const lifetime = new AbortController();
 
@@ -147,17 +150,23 @@ export function createSharedModelBridge({ open, now = Date.now }) {
       yield { error: 'HOPPER_BAD_STREAM' };
     }
 
-    function rebuild() {
+    function snapshots(fresh) {
       const r = roster;
-      const snapshots = r ? [
-        { id: r.self, instance: r.instance, registration: r.registration, catalog: local },
+      return r ? [
+        ...(fresh && !fresh.has(r.self) ? [] :
+          [{ id: r.self, instance: r.instance, registration: r.registration, catalog: local }]),
         ...r.peers.flatMap(p => {
+          if (fresh && !fresh.has(p.id)) return [];
           const snapshot = cached.get(p.id);
           return snapshot?.instance === p.instance && now() < snapshot.expires
             ? [{ ...p, catalog: snapshot.catalog }] : [];
         }),
       ] : [];
-      groups = groupModels(snapshots);
+    }
+
+    function rebuild() {
+      aliases = new Map();
+      groups = groupModels(snapshots(), '', roster?.merges?.rules ?? [], aliases);
       const next = [...groups.values()].map(modelProjection);
       const nextSignature = JSON.stringify(next);
       const updated = nextSignature !== signature;
@@ -175,23 +184,31 @@ export function createSharedModelBridge({ open, now = Date.now }) {
     }
 
     async function refresh() {
-      if (!roster || !running || job) return;
+      if (!roster || !running) return;
+      if (job) return job;
       const view = roster;
       const rev = generation;
       job = (async () => {
         const controller = AbortSignal.any([lifetime.signal, AbortSignal.timeout(CATALOG_TIMEOUT)]);
-        await Promise.allSettled([getLocal(), ...view.peers.map(async peer => {
+        const fresh = new Set();
+        await Promise.allSettled([getLocal().then(() => {
+          if (generation === rev && localAt) fresh.add(view.self);
+        }), ...view.peers.map(async peer => {
           for await (const response of exchange(() => open(peer), { op: 'catalog' }, controller)) {
             if (!Array.isArray(response?.catalog)) break;
-            if (generation === rev && running) cached.set(peer.id, {
-              instance: peer.instance, expires: now() + EXPIRED, catalog: cleanCatalog(response.catalog),
-            });
+            if (generation === rev && running) {
+              cached.set(peer.id, {
+                instance: peer.instance, expires: now() + EXPIRED, catalog: cleanCatalog(response.catalog),
+              });
+              fresh.add(peer.id);
+            }
             break;
           }
         })]);
         if (running) rebuild();
+        return generation === rev ? fresh : null;
       })();
-      try { await job; } finally {
+      try { return await job; } finally {
         job = null;
         if (running && roster && rev !== generation) schedule();
       }
@@ -221,7 +238,7 @@ export function createSharedModelBridge({ open, now = Date.now }) {
 
     async function* stream(options) {
       const view = roster;
-      const group = groups.get(options.model);
+      const group = groups.get(options.model) ?? aliases.get(options.model);
       if (!view || !group) { yield failure('HOPPER_MODEL_UNKNOWN'); return; }
       const stop = new AbortController();
       const call = { stop, instance: view.instance };
@@ -280,6 +297,7 @@ export function createSharedModelBridge({ open, now = Date.now }) {
       listModels: async () => projected,
       async resolveModel(provider, model) {
         return projected.find(m => m.provider === provider && m.id === model)
+          ?? (provider === POOL_PROVIDER && aliases.has(model) ? { ...modelProjection(aliases.get(model)), id: model } : null)
           ?? { provider, id: model, name: model, inputModalities: ['text'] };
       },
       async prepareCall(provider, model) {
@@ -298,7 +316,45 @@ export function createSharedModelBridge({ open, now = Date.now }) {
     };
     const offAdapters = scope.on?.('llm/adapters-updated', invalidate);
     const offModels = scope.on?.('llm/models-updated', invalidate);
-    host = { accept: (ws, identity) => serveModelSocket(ws, identity, valid, dispatch, active), changed };
+    async function manage(input, signal) {
+      signal?.throwIfAborted();
+      if (!roster) throw mergeError('OFFLINE');
+      if (!['list', 'preview', 'apply', 'undo'].includes(input?.op)) throw mergeError('INVALID_OPERATION');
+      let fresh;
+      if (input.op === 'apply') {
+        if (!roster.merges?.writable || !writeMerges) throw mergeError('FORBIDDEN');
+        if (job) await refresh();
+        localAt = 0;
+        localRevision++;
+        fresh = await refresh();
+        if (!fresh) throw mergeError('STALE_PREVIEW');
+      } else if (input.op === 'preview' || (input.op === 'list' && !localAt)) await refresh();
+      signal?.throwIfAborted();
+      if (!roster) throw mergeError('OFFLINE');
+      const { rules = [], revision = null, writable = false } = roster.merges ?? {};
+      const view = snapshots(fresh);
+      if (input.op === 'list') return { ...listModelMergeRoutes(view, rules, input), revision, writable };
+      if (input.op === 'undo') {
+        if (!writable || !writeMerges) throw mergeError('FORBIDDEN');
+        return submit({ op: 'undo', revision: input.revision, rules: input.rules });
+      }
+      const plan = planModelMerges(view, rules, input);
+      const details = { preview: plan.preview, before: plan.before, after: plan.after,
+        skipped: plan.skipped, writable, rules: [...modelMergeIndex(plan.add).byRule.keys()].map(id => ({ id })) };
+      if (input.op === 'preview') return details;
+      if (!writable || !writeMerges) throw mergeError('FORBIDDEN');
+      if (input.preview !== plan.preview) throw mergeError('STALE_PREVIEW');
+      if (plan.add.length === 0) return { ...details, revision, applied: 0 };
+      return { ...details, ...await submit({ op: 'merge', add: plan.add, revision }), applied: plan.add.length };
+    }
+
+    async function submit(request) {
+      const result = await writeMerges(request);
+      if (!result?.ok) throw mergeError(result?.code ?? 'UNAVAILABLE');
+      return result.value;
+    }
+
+    host = { accept: (ws, identity) => serveModelSocket(ws, identity, valid, dispatch, active), changed, manage };
     changed(null);
     return () => {
       running = false;
@@ -312,6 +368,7 @@ export function createSharedModelBridge({ open, now = Date.now }) {
       disposeAdapter?.();
       cached.clear();
       groups.clear();
+      aliases.clear();
     };
   }
 
@@ -324,5 +381,9 @@ export function createSharedModelBridge({ open, now = Date.now }) {
       host?.changed(previous);
     },
     accept: (ws, identity) => host?.accept(ws, identity) ?? false,
+    async manage(input, signal) {
+      if (!host) throw mergeError('UNAVAILABLE');
+      return host.manage(input, signal);
+    },
   };
 }

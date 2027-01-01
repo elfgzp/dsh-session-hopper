@@ -11,6 +11,7 @@ import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomInt } from 'node:crypto';
 
+import { modelAccountTools, runModelAccountAction } from './model-account-tool.mjs';
 import { createSharedModelBridge } from '../../provider/src/index.mjs';
 import { createNativeTarget } from './native-target.mjs';
 import { installNativeRoutes, nativeBrowser } from './native-source.mjs';
@@ -103,7 +104,8 @@ export function apply(ctx, config = {}, internals = {}) {
     recheck: () => { target?.recheck(); routes?.recheck(); },
     accept: (ws,identity) => target?.accept(ws,identity),
   };
-  const models = createSharedModelBridge({ open: peer => service.openModel(peer) });
+  const models = createSharedModelBridge({ open: peer => service.openModel(peer),
+    writeMerges: request => service.updateModelMerges(request) });
   const service = internals.service ?? createRelayService({
     dshPort,
     dshHost,
@@ -193,6 +195,12 @@ export function apply(ctx, config = {}, internals = {}) {
     });
     scope.effect(() => dispose, 'dsh-session-hopper: clear shared models');
   });
+  ctx.inject?.(['tools'], scope => {
+    for (const tool of modelAccountTools(models)) {
+      const dispose = scope.tools.register(tool);
+      if (typeof dispose === 'function') scope.effect(() => dispose, 'dsh-session-hopper: remove model account tool');
+    }
+  });
   const updater = createUpdateRunner(ctx, {name, currentVersion:pluginVersion, release:config.updateRelease, restart:internals.restart});
   const sessions = createSessionAccess({service, host: () => sessionHost, preferences, updater});
   const maintenance = setInterval(() => { void sessions.tick(); }, 15000);
@@ -224,6 +232,8 @@ export function apply(ctx, config = {}, internals = {}) {
     };
 
     switch (endpoint) {
+      case 'relay.modelAccounts':
+        return ok(await runModelAccountAction(models, payload, _signal));
       case 'relay.session':
         // Keep business errors inside the success value: the RPC client drops
         // unknown protocol error codes. Never expose a backend error message.

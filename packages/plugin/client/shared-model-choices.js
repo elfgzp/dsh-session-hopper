@@ -36,7 +36,9 @@ export function groupPickerModels(groups, { self, current, remembered = [], quer
     const source = model.description ?? '';
     if (!terms.every(term => [label, devices, source].some(value => contains(value, term)))) continue;
     const variant = {
-      id: model.id, devices, source, verified: !!model.badge,
+      id: model.id, devices, source,
+      verified: model.badge?.text?.en === 'Account verified',
+      manual: model.badge?.text?.en === 'Account confirmed manually',
       local: !!self && devices.split(' / ').includes(self),
       selected: current?.provider === POOL_PROVIDER && current.model === model.id,
       recent: recent.get(label) === model.id,

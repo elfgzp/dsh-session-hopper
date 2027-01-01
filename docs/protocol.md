@@ -140,3 +140,20 @@
 收到中继 ready 后，发起端发送一条 UTF-8 JSON 二进制帧。目录请求为 `{op:"catalog"}`，推理请求为 `{op:"stream",route,options}`。目标机校验目标路由仍在本机目录内，只调用注册的本机 LLM 适配器。响应为目录、DSH 流式块或脱敏错误。客户端关闭连接取消推理。中继不解析模型请求正文，也不授予 session 或原生视图权限。
 
 模型输入首版支持文本及工具调用。模型目录只同步路由与能力的必要字段，不携带 Provider 凭证、登录态或上游地址。模型路由选择和三项去重规则见[共享模型](../packages/provider/README.md)。
+
+
+### 共享模型账号合并
+
+支持持久化规则的中继在池内的 `session-peers` 帧附带
+`modelMerges: { rules, revision, writable }`。旧客户端可以忽略此字段。
+每条规则是一组精确路由，每条路由表示为
+`[registration, provider, model, source, account]`。未知来源和账号使用空字符串。
+来源和账号只使用目录已有的不透明标识。中继没有模型目录或 Provider 凭据。
+
+管理端在已认证的控制连接上发送 `session-model-merge`，附请求 nonce 和
+`request: { op, revision, add? , rules? }`。添加规则使用 `op: "merge"` 和
+`add`。撤销使用 `op: "undo"` 和待撤销的规则 ID。应答类型为
+`session-model-merge-result`，带原 nonce 和结构化结果。写入需匹配中继上的
+当前 revision、持久化注册表和指定的池管理员登记身份。成功落盘后中继广播
+新规则。浏览器中继管理 API 也提供 `GET/POST /__relay/admin/api/model-merges`，
+复用原有管理会话。普通设备的入池、模型目录和推理权限保持原样。

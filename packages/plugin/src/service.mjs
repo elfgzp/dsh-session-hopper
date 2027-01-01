@@ -389,6 +389,9 @@ export function createRelayService({
     openNative(peer) { return client.openNative(peer); },
     sessionPeers() { return client?.sessionPeers?.() ?? null; },
     openModel(peer) { return client?.openModel(peer); },
+    updateModelMerges(request) {
+      return client?.updateModelMerges?.(request) ?? { ok: false, code: 'OFFLINE' };
+    },
 
     async pairDevice(request) {
       if (!client?.running || !client.pairDevice) throw Object.assign(new Error('OFFLINE'), {code:'OFFLINE'});

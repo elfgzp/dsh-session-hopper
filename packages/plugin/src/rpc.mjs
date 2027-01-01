@@ -116,7 +116,7 @@ export function installRpc(ctx, { channel, handler, log = console }) {
         res.writeHead(400).end('body is not JSON');
         return;
       }
-      const ownerRequired = endpoint === 'relay.session' || endpoint === 'relay.enrollState'
+      const ownerRequired = endpoint === 'relay.session' || endpoint === 'relay.enrollState' || endpoint === 'relay.modelAccounts'
         || (body?.payload?.redacted === true && ['relay.enroll', 'relay.enroll.cancel'].includes(endpoint));
       if ((peer !== undefined || ownerRequired) && !isOwner(peer)) {
         res.writeHead(403).end('forbidden');
