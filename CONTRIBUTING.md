@@ -22,8 +22,11 @@ pnpm test
 ```
 packages/plugin   DSH 插件（src/ 服务端逻辑，client/ 设置页，client.js 为构建产物）
 packages/server   NAS 服务端（src/server.mjs 单文件实现）
+packages/provider 共享模型工作区包，随串门插件打包交付（当前为开发骨架）
 docs/protocol.md  两端通信协议——改动协议必须同步更新此文档
 ```
+
+共享模型的打包、协议兼容及来源去重约定见 [共享模型](packages/provider/README.md)。
 
 ## 提交规范
 

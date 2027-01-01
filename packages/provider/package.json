@@ -1,0 +1,13 @@
+{
+  "name": "dsh-session-hopper-provider",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared model provider bundled with the DSH Session Hopper plugin.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elfgzp/dsh-session-hopper.git",
+    "directory": "packages/provider"
+  }
+}
