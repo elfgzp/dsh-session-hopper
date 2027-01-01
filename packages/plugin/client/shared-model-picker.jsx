@@ -1,7 +1,7 @@
 import { createElement as h, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   groupPickerModels, hasSharedModels, pickModelSelection, readModelChoices,
-  rememberModelChoice, writeModelChoices,
+  rememberModelChoice, variantLabels, writeModelChoices,
 } from './shared-model-choices.js';
 
 import { ModelAccountPanel } from './model-account-panel.jsx';
@@ -19,10 +19,20 @@ const tokens = {
 const rowStyle = {
   width: '100%', display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left',
   background: 'transparent', border: 0, padding: '7px 9px', borderRadius: 6,
-  color: tokens.text, font: 'inherit', cursor: 'pointer', minHeight: 36,
+  color: tokens.text, font: 'inherit', cursor: 'pointer', minHeight: 44, touchAction: 'manipulation',
 };
 const detailStyle = { display: 'block', color: tokens.muted, fontSize: 11, overflowWrap: 'anywhere' };
 const copyStyle = { flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' };
+const singleLine = { ...copyStyle, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
+const visuallyHidden = { position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden',
+  clipPath: 'inset(50%)', whiteSpace: 'nowrap' };
+const compactControl = { ...rowStyle, width: 'auto', minWidth: 44, justifyContent: 'center', whiteSpace: 'nowrap' };
+const searchStyle = { flex: '1 1 0', minWidth: 0, boxSizing: 'border-box', minHeight: 44, padding: '5px 8px',
+  borderRadius: 6, background: 'transparent', border: `1px solid ${tokens.line}`,
+  color: tokens.text, font: 'inherit', fontSize: 'max(16px, 1em)' };
+const paneStyle = { display: 'flex', flexDirection: 'column', maxHeight: 'min(380px, 56dvh)',
+  minWidth: 0, padding: '0 4px 4px', boxSizing: 'border-box' };
+const listStyle = { minHeight: 0, overflowY: 'auto', overscrollBehaviorY: 'contain' };
 
 const useDirectory = directory => useSyncExternalStore(
   listener => directory.store.subscribe(listener),
@@ -42,15 +52,6 @@ function SharedModelEntry({ directory, locked, openPane, t }) {
   }, h('span', { style: copyStyle }, t('sharedModels')), h('span', { 'aria-hidden': true }, '›'));
 }
 
-function variantDetails(variant, t, includeDevices) {
-  return [
-    variant.local ? t('sharedLocal') : null,
-    includeDevices ? variant.devices : null, variant.source || t('sharedSourceUnknown'),
-    variant.manual ? t('sharedManual') : variant.verified ? t('sharedVerified') : t('sharedAccountUnknown'),
-    variant.recent && !variant.selected ? t('sharedRecent') : null,
-  ].filter(Boolean).join(' · ');
-}
-
 function keyboard(event) {
   if (event.nativeEvent.isComposing) return;
   if (!['Tab', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -58,6 +59,15 @@ function keyboard(event) {
   const controls = [...event.currentTarget.querySelectorAll('input:not([disabled]), button:not([disabled])')];
   const index = controls.indexOf(event.target);
   if (index < 0) return;
+  if (event.key === 'ArrowDown' && event.target.matches('input[type=search]')) {
+    const first = event.currentTarget.querySelector('[data-hopper-model-list] button:not([disabled])');
+    if (first) {
+      event.preventDefault();
+      event.stopPropagation();
+      first.focus();
+      return;
+    }
+  }
   const forward = event.key === 'Tab' ? !event.shiftKey : event.key === 'ArrowDown';
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1 : index + (forward ? 1 : -1);
   if (event.key === 'Tab' && (next < 0 || next >= controls.length)) return;
@@ -131,50 +141,47 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
     }
   }
 
-  const chooseRow = (group, variant, headline, includeDevices = true) => h('button', {
-    key: variant.id, type: 'button', style: rowStyle, disabled, 'aria-pressed': variant.selected,
+  const tick = selected => selected
+    ? h('span', { style: { color: tokens.selected }, 'aria-hidden': true }, '✓') : null;
+  const chooseRow = (group, variant, label) => h('button', {
+    key: variant.id, type: 'button', style: rowStyle, disabled, 'aria-pressed': variant.selected, title: label,
     onClick: () => { void choose(group, variant); },
-  }, h('span', { style: copyStyle }, headline, h('span', { style: detailStyle }, variantDetails(variant, t, includeDevices))),
-  variant.selected ? h('span', { style: { color: tokens.selected }, 'aria-hidden': true }, '✓') : null);
+  }, h('span', { style: singleLine }, label), tick(variant.selected));
 
   if (managing && manage) return h(ModelAccountPanel, {
     call: manage, close: () => setManaging(false), initialQuery: query, t, rowStyle, detailStyle,
+    paneStyle, listStyle, searchStyle, compactControl,
   });
 
-  return h('div', { 'data-hopper-model-picker': '', onKeyDown: keyboard, style: { padding: '0 5px 5px' } },
-    h('div', {
-      style: { position: 'sticky', top: 0, zIndex: 1, background: 'var(--dsw-alias-bg-overlay, Canvas)', padding: '4px 4px 6px' },
-    },
-    h('input', {
-      ref: search, type: 'search', 'aria-label': t('sharedSearch'), placeholder: t('sharedSearch'), value: query,
-      onChange: event => { setQuery(event.target.value); setExpanded(null); },
-      style: { width: '100%', boxSizing: 'border-box', minHeight: 34, padding: '4px 7px', borderRadius: 5,
-        background: 'transparent', border: `1px solid ${tokens.line}`, color: tokens.text, font: 'inherit' },
-    }),
-    h('div', { role: 'status', style: { ...detailStyle, paddingTop: 4 } }, groups.length
-      ? groups.length === 1 ? t('sharedSingle') : t('sharedCount').replace('{n}', groups.length)
-      : t('sharedNoMatches'))),
-    manage ? h('button', { type: 'button', style: { ...rowStyle, fontSize: 12 }, disabled,
-      onClick: () => setManaging(true) }, t('sharedManage')) : null,
+  return h('div', { 'data-hopper-model-picker': '', onKeyDown: keyboard, style: paneStyle },
+    h('div', { style: { display: 'flex', alignItems: 'stretch', gap: 3, paddingBlock: 4, flexShrink: 0 } },
+      h('input', {
+        ref: search, type: 'search', 'aria-label': t('sharedSearch'), placeholder: t('sharedSearch'), value: query,
+        onChange: event => { setQuery(event.target.value); setExpanded(null); }, style: searchStyle,
+      }),
+      manage ? h('button', { type: 'button', style: { ...compactControl, fontSize: 12 }, disabled,
+        'aria-label': t('sharedManage'), title: t('sharedManage'),
+        onClick: () => setManaging(true) }, t('sharedAccounts')) : null),
+    h('div', { role: 'status', style: groups.length ? visuallyHidden : { ...detailStyle, padding: 8 } },
+      groups.length === 1 ? t('sharedSingle') : groups.length
+        ? t('sharedCount').replace('{n}', groups.length) : t('sharedNoMatches')),
     error ? h('p', { role: 'alert', style: detailStyle }, t('sharedSelectError')) : null,
-    ...groups.map((group, index) => {
-      if (group.variants.length === 1) return chooseRow(group, group.variants[0], group.label);
-      const open = expanded === group.label;
-      const controls = `${prefix}-${index}`;
-      const recommended = group.variants[0];
-      return h('div', { key: group.label, 'data-shared-model-group': '' },
-        h('button', {
-          type: 'button', style: rowStyle, disabled, 'aria-expanded': open, 'aria-controls': controls,
-          onClick: () => setExpanded(open ? null : group.label),
-        },
-        h('span', { style: copyStyle }, group.label,
-          h('span', { style: detailStyle },
-            t('sharedVariants').replace('{n}', group.variants.length),
-            recommended.selected ? ' · ' + t('sharedCurrent') : null)),
-        h('span', { 'aria-hidden': true }, open ? '⌄' : '›')),
-        h('div', { id: controls, hidden: !open, style: { marginInlineStart: 9, borderInlineStart: `1px solid ${tokens.line}` } },
-          open ? group.variants.map(variant => chooseRow(group, variant, variant.devices || group.label, false)) : null));
-    }));
+    h('div', { 'data-hopper-model-list': '', style: listStyle },
+      ...groups.map((group, index) => {
+        if (group.variants.length === 1) return chooseRow(group, group.variants[0], group.label);
+        const open = expanded === group.label;
+        const controls = `${prefix}-${index}`;
+        return h('div', { key: group.label, 'data-shared-model-group': '' },
+          h('button', {
+            type: 'button', style: rowStyle, disabled, 'aria-expanded': open, 'aria-controls': controls,
+            'aria-label': `${group.label}, ${t('sharedVariants').replace('{n}', group.variants.length)}`,
+            title: group.label, onClick: () => setExpanded(open ? null : group.label),
+          }, h('span', { style: singleLine }, group.label), tick(group.variants.some(variant => variant.selected)),
+          h('span', { 'aria-hidden': true }, open ? '⌄' : '›')),
+          h('div', { id: controls, hidden: !open, style: { marginInlineStart: 9, borderInlineStart: `1px solid ${tokens.line}` } },
+            open ? variantLabels(group.variants, n => t('sharedChoice').replace('{n}', n))
+              .map((label, i) => chooseRow(group, group.variants[i], label)) : null));
+      })));
 }
 
 function SharedModelShortcut(props) {
@@ -191,7 +198,7 @@ function SharedModelShortcut(props) {
   return h('div', null,
     h('button', {
       ref: trigger, type: 'button', disabled: locked || state.pending != null, 'aria-haspopup': 'dialog',
-      style: { ...rowStyle, width: 'auto', minHeight: 28, fontSize: 12, padding: '3px 6px', whiteSpace: 'nowrap' },
+      style: { ...compactControl, fontSize: 12, padding: '3px 6px' },
       onClick: () => {
         dialog.current?.showModal();
         setOpen(true);
@@ -202,13 +209,13 @@ function SharedModelShortcut(props) {
         setOpen(false);
         trigger.current?.focus();
       },
-      style: { width: 'min(380px, calc(100vw - 32px))', maxHeight: 'min(510px, calc(100dvh - 40px))',
+      style: { width: 'min(400px, calc(100vw - 24px))', maxHeight: 'calc(100dvh - 24px)',
         padding: 6, boxSizing: 'border-box', borderRadius: 9, border: `1px solid ${tokens.line}`,
         color: tokens.text, background: 'var(--dsw-alias-bg-overlay, Canvas)' },
     },
     h('header', { style: { display: 'flex', alignItems: 'center', paddingInline: 6 } },
       h('h2', { id: title, style: { ...copyStyle, fontSize: 14, margin: 0 } }, t('sharedModels')),
-      h('button', { type: 'button', onClick: close, style: { ...rowStyle, width: 'auto' }, 'aria-label': t('sharedClose') }, '×')),
+      h('button', { type: 'button', onClick: close, style: compactControl, 'aria-label': t('sharedClose') }, '×')),
     open ? h(SharedModelPane, { ...props, dismiss: close, reportFailure: () => {} }) : null));
 }
 

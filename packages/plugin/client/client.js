@@ -2305,6 +2305,19 @@ function groupPickerModels(groups, { self, current, remembered = [], query = "" 
   }
   return result;
 }
+function variantLabels(variants, fallback) {
+  const counts = (values) => values.reduce((map, key) => map.set(key, (map.get(key) ?? 0) + 1), /* @__PURE__ */ new Map());
+  const sources = counts(variants.map((variant) => variant.source));
+  const labels = variants.map(({ devices, source }) => source && sources.get(source) === 1 ? source : devices.split(" / ")[0] || source);
+  const repeats = counts(labels);
+  const ordinal = /* @__PURE__ */ new Map();
+  return labels.map((label) => {
+    if (label && repeats.get(label) === 1) return label;
+    const index = (ordinal.get(label) ?? 0) + 1;
+    ordinal.set(label, index);
+    return label ? label + DEVICE_SEPARATOR + fallback(index) : fallback(index);
+  });
+}
 function hasSharedModels(groups) {
   return poolModels(groups).length > 0;
 }
@@ -2317,7 +2330,7 @@ function pickModelSelection(groups, id, current) {
 
 // client/model-account-panel.jsx
 var import_react = require("react");
-function ModelAccountPanel({ call, close, initialQuery, t, rowStyle: rowStyle2, detailStyle: detailStyle2 }) {
+function ModelAccountPanel({ call, close, initialQuery, t, rowStyle: rowStyle2, detailStyle: detailStyle2, paneStyle: paneStyle2, listStyle: listStyle2, searchStyle: searchStyle2, compactControl: compactControl2 }) {
   const [query, setQuery] = (0, import_react.useState)(initialQuery);
   const [state, setState] = (0, import_react.useState)(null);
   const [offset, setOffset] = (0, import_react.useState)(0);
@@ -2331,7 +2344,7 @@ function ModelAccountPanel({ call, close, initialQuery, t, rowStyle: rowStyle2, 
   const routes = Object.values(selected);
   const button = (label, onClick, disabled = false) => (0, import_react.createElement)("button", {
     type: "button",
-    style: rowStyle2,
+    style: compactControl2,
     onClick,
     disabled: disabled || busy
   }, label);
@@ -2378,103 +2391,117 @@ function ModelAccountPanel({ call, close, initialQuery, t, rowStyle: rowStyle2, 
   }
   return (0, import_react.createElement)(
     "section",
-    { "data-hopper-account-manager": "", style: { padding: 6 } },
-    button(t("sharedBack"), close),
-    (0, import_react.createElement)("strong", null, t("sharedManage")),
-    (0, import_react.createElement)("p", { style: detailStyle2 }, t("sharedMergeHelp")),
+    { "data-hopper-account-manager": "", style: paneStyle2 },
+    (0, import_react.createElement)(
+      "header",
+      { style: { display: "flex", alignItems: "center", gap: 4 } },
+      (0, import_react.createElement)("button", {
+        type: "button",
+        style: compactControl2,
+        onClick: close,
+        "aria-label": t("sharedBack"),
+        title: t("sharedBack")
+      }, "\u2039"),
+      (0, import_react.createElement)("strong", null, t("sharedManage"))
+    ),
     (0, import_react.createElement)("input", {
       type: "search",
       maxLength: 256,
       value: query,
       placeholder: t("sharedSearch"),
       "aria-label": t("sharedSearch"),
-      style: { width: "100%", boxSizing: "border-box", minHeight: 34 },
+      style: { ...searchStyle2, flex: "0 0 auto" },
       onChange: (event) => {
         setQuery(event.target.value);
         setOffset(0);
         setState(null);
       }
     }),
-    state ? (0, import_react.createElement)(
+    (0, import_react.createElement)(
       "div",
-      { role: "status", style: detailStyle2 },
-      t("sharedRouteCount").replace("{n}", state.total) + (state.writable ? "" : " \xB7 " + t("sharedReadOnly"))
-    ) : null,
-    state?.routes.map((row) => (0, import_react.createElement)(
-      "label",
-      { key: row.id, style: rowStyle2 },
-      (0, import_react.createElement)("input", {
-        type: "checkbox",
-        checked: Object.hasOwn(selected, row.id),
-        disabled: busy || !state.writable,
-        onChange: (event) => {
-          const checked = event.target.checked;
-          setSelected((previous) => {
-            const next = { ...previous };
-            if (checked) next[row.id] = row;
-            else delete next[row.id];
-            return next;
-          });
-          setPlan(null);
-          setUndo(null);
-        }
-      }),
-      (0, import_react.createElement)("span", null, row.name, (0, import_react.createElement)(
-        "span",
-        { style: detailStyle2 },
-        [row.device, row.provider, row.model, row.verified ? t("sharedVerified") : null].filter(Boolean).join(" \xB7 ")
-      ))
-    )),
-    offset > 0 ? button(t("sharedPrevious"), () => setOffset(Math.max(0, offset - 20))) : null,
-    state?.nextOffset != null ? button(t("sharedNext"), () => setOffset(state.nextOffset)) : null,
-    routes.length > 0 ? (0, import_react.createElement)(
-      "div",
-      { role: "status", style: detailStyle2 },
-      t("sharedSelectedCount").replace("{n}", routes.length)
-    ) : null,
-    routes.length > 0 ? button(t("sharedClear"), () => {
-      setSelected({});
-      setPlan(null);
-      setUndo(null);
-    }) : null,
-    !plan && state?.writable ? button(t("sharedMergePreview"), () => {
-      setUndo(null);
-      void run({ op: "preview", groups: [routes.map((row) => row.id)] });
-    }, routes.length < 2 || routes.length > 64) : null,
-    plan ? (0, import_react.createElement)(
-      "div",
-      { "data-hopper-merge-preview": "" },
-      (0, import_react.createElement)("p", { role: "status", style: detailStyle2 }, t("sharedMergeImpact").replace("{before}", plan.before).replace("{after}", plan.after)),
-      ...routes.map((row) => (0, import_react.createElement)("div", { key: row.id, style: detailStyle2 }, [row.device, row.provider, row.model].join(" \xB7 "))),
-      button(
-        t("sharedMergeApply"),
-        () => void run({ op: "apply", groups: plan.groups, preview: plan.preview }),
-        !plan.writable || plan.rules.length === 0
-      ),
-      button(t("sharedMergeCancel"), () => setPlan(null))
-    ) : null,
-    state?.rules.length ? (0, import_react.createElement)(
-      "details",
-      null,
-      (0, import_react.createElement)("summary", null, t("sharedRules").replace("{n}", state.rules.length)),
-      ...state.rules.map((rule) => (0, import_react.createElement)(
+      { "data-hopper-account-list": "", style: listStyle2 },
+      (0, import_react.createElement)("p", { style: { ...detailStyle2, marginBlock: 6 } }, t("sharedMergeHelp")),
+      state ? (0, import_react.createElement)(
         "div",
-        { key: rule.id, style: { paddingBlock: 4 } },
-        (0, import_react.createElement)("div", null, rule.model),
-        (0, import_react.createElement)("div", { style: detailStyle2 }, [...rule.providers, ...rule.devices, t("sharedRouteCount").replace("{n}", rule.routes)].join(" \xB7 ")),
-        state.writable ? button(t(undo === rule.id ? "sharedUndoConfirm" : "sharedUndo"), () => {
-          setPlan(null);
-          if (undo === rule.id) void run({ op: "undo", revision: state.revision, rules: [rule.id] });
-          else setUndo(rule.id);
-        }) : null
-      ))
-    ) : null,
-    notice ? (0, import_react.createElement)("p", { role: "status", style: detailStyle2 }, notice) : null,
-    error ? (0, import_react.createElement)(
-      "p",
-      { role: "alert", style: detailStyle2 },
-      t(error === "DIFFERENT_MODELS" ? "sharedDifferentModels" : error === "DIFFERENT_SOURCES" ? "sharedDifferentSources" : error === "DIFFERENT_ACCOUNTS" ? "sharedDifferentAccounts" : error === "STALE_PREVIEW" || error === "UNKNOWN_ROUTE" || error === "STALE_REVISION" ? "sharedStalePreview" : "sharedManageError")
-    ) : null
+        { role: "status", style: detailStyle2 },
+        t("sharedRouteCount").replace("{n}", state.total) + (state.writable ? "" : " \xB7 " + t("sharedReadOnly"))
+      ) : null,
+      state?.routes.map((row) => (0, import_react.createElement)(
+        "label",
+        { key: row.id, style: rowStyle2 },
+        (0, import_react.createElement)("input", {
+          type: "checkbox",
+          checked: Object.hasOwn(selected, row.id),
+          disabled: busy || !state.writable,
+          onChange: (event) => {
+            const checked = event.target.checked;
+            setSelected((previous) => {
+              const next = { ...previous };
+              if (checked) next[row.id] = row;
+              else delete next[row.id];
+              return next;
+            });
+            setPlan(null);
+            setUndo(null);
+          }
+        }),
+        (0, import_react.createElement)("span", { style: { minWidth: 0, overflowWrap: "anywhere" } }, row.device, (0, import_react.createElement)(
+          "span",
+          { style: detailStyle2 },
+          [row.model, row.provider, row.verified ? t("sharedVerified") : null].filter(Boolean).join(" \xB7 ")
+        ))
+      )),
+      offset > 0 ? button(t("sharedPrevious"), () => setOffset(Math.max(0, offset - 20))) : null,
+      state?.nextOffset != null ? button(t("sharedNext"), () => setOffset(state.nextOffset)) : null,
+      routes.length > 0 ? (0, import_react.createElement)(
+        "div",
+        { role: "status", style: detailStyle2 },
+        t("sharedSelectedCount").replace("{n}", routes.length)
+      ) : null,
+      routes.length > 0 ? button(t("sharedClear"), () => {
+        setSelected({});
+        setPlan(null);
+        setUndo(null);
+      }) : null,
+      !plan && state?.writable ? button(t("sharedMergePreview"), () => {
+        setUndo(null);
+        void run({ op: "preview", groups: [routes.map((row) => row.id)] });
+      }, routes.length < 2 || routes.length > 64) : null,
+      plan ? (0, import_react.createElement)(
+        "div",
+        { "data-hopper-merge-preview": "" },
+        (0, import_react.createElement)("p", { role: "status", style: detailStyle2 }, t("sharedMergeImpact").replace("{before}", plan.before).replace("{after}", plan.after)),
+        ...routes.map((row) => (0, import_react.createElement)("div", { key: row.id, style: detailStyle2 }, [row.device, row.provider, row.model].join(" \xB7 "))),
+        button(
+          t("sharedMergeApply"),
+          () => void run({ op: "apply", groups: plan.groups, preview: plan.preview }),
+          !plan.writable || plan.rules.length === 0
+        ),
+        button(t("sharedMergeCancel"), () => setPlan(null))
+      ) : null,
+      state?.rules.length ? (0, import_react.createElement)(
+        "details",
+        null,
+        (0, import_react.createElement)("summary", null, t("sharedRules").replace("{n}", state.rules.length)),
+        ...state.rules.map((rule) => (0, import_react.createElement)(
+          "div",
+          { key: rule.id, style: { paddingBlock: 4 } },
+          (0, import_react.createElement)("div", null, rule.model),
+          (0, import_react.createElement)("div", { style: detailStyle2 }, [...rule.providers, ...rule.devices, t("sharedRouteCount").replace("{n}", rule.routes)].join(" \xB7 ")),
+          state.writable ? button(t(undo === rule.id ? "sharedUndoConfirm" : "sharedUndo"), () => {
+            setPlan(null);
+            if (undo === rule.id) void run({ op: "undo", revision: state.revision, rules: [rule.id] });
+            else setUndo(rule.id);
+          }) : null
+        ))
+      ) : null,
+      notice ? (0, import_react.createElement)("p", { role: "status", style: detailStyle2 }, notice) : null,
+      error ? (0, import_react.createElement)(
+        "p",
+        { role: "alert", style: detailStyle2 },
+        t(error === "DIFFERENT_MODELS" ? "sharedDifferentModels" : error === "DIFFERENT_SOURCES" ? "sharedDifferentSources" : error === "DIFFERENT_ACCOUNTS" ? "sharedDifferentAccounts" : error === "STALE_PREVIEW" || error === "UNKNOWN_ROUTE" || error === "STALE_REVISION" ? "sharedStalePreview" : "sharedManageError")
+      ) : null
+    )
   );
 }
 
@@ -2502,10 +2529,44 @@ var rowStyle = {
   color: tokens.text,
   font: "inherit",
   cursor: "pointer",
-  minHeight: 36
+  minHeight: 44,
+  touchAction: "manipulation"
 };
 var detailStyle = { display: "block", color: tokens.muted, fontSize: 11, overflowWrap: "anywhere" };
 var copyStyle = { flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" };
+var singleLine = { ...copyStyle, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+var visuallyHidden = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  margin: -1,
+  overflow: "hidden",
+  clipPath: "inset(50%)",
+  whiteSpace: "nowrap"
+};
+var compactControl = { ...rowStyle, width: "auto", minWidth: 44, justifyContent: "center", whiteSpace: "nowrap" };
+var searchStyle = {
+  flex: "1 1 0",
+  minWidth: 0,
+  boxSizing: "border-box",
+  minHeight: 44,
+  padding: "5px 8px",
+  borderRadius: 6,
+  background: "transparent",
+  border: `1px solid ${tokens.line}`,
+  color: tokens.text,
+  font: "inherit",
+  fontSize: "max(16px, 1em)"
+};
+var paneStyle = {
+  display: "flex",
+  flexDirection: "column",
+  maxHeight: "min(380px, 56dvh)",
+  minWidth: 0,
+  padding: "0 4px 4px",
+  boxSizing: "border-box"
+};
+var listStyle = { minHeight: 0, overflowY: "auto", overscrollBehaviorY: "contain" };
 var useDirectory = (directory) => (0, import_react2.useSyncExternalStore)(
   (listener) => directory.store.subscribe(listener),
   () => directory.store.getSnapshot()
@@ -2529,15 +2590,6 @@ function SharedModelEntry({ directory, locked, openPane, t }) {
     onClick: () => openPane({ key: KEY, title: t("sharedModels") })
   }, (0, import_react2.createElement)("span", { style: copyStyle }, t("sharedModels")), (0, import_react2.createElement)("span", { "aria-hidden": true }, "\u203A"));
 }
-function variantDetails(variant, t, includeDevices) {
-  return [
-    variant.local ? t("sharedLocal") : null,
-    includeDevices ? variant.devices : null,
-    variant.source || t("sharedSourceUnknown"),
-    variant.manual ? t("sharedManual") : variant.verified ? t("sharedVerified") : t("sharedAccountUnknown"),
-    variant.recent && !variant.selected ? t("sharedRecent") : null
-  ].filter(Boolean).join(" \xB7 ");
-}
 function keyboard(event) {
   if (event.nativeEvent.isComposing) return;
   if (!["Tab", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -2545,6 +2597,15 @@ function keyboard(event) {
   const controls = [...event.currentTarget.querySelectorAll("input:not([disabled]), button:not([disabled])")];
   const index = controls.indexOf(event.target);
   if (index < 0) return;
+  if (event.key === "ArrowDown" && event.target.matches("input[type=search]")) {
+    const first = event.currentTarget.querySelector("[data-hopper-model-list] button:not([disabled])");
+    if (first) {
+      event.preventDefault();
+      event.stopPropagation();
+      first.focus();
+      return;
+    }
+  }
   const forward = event.key === "Tab" ? !event.shiftKey : event.key === "ArrowDown";
   const next = event.key === "Home" ? 0 : event.key === "End" ? controls.length - 1 : index + (forward ? 1 : -1);
   if (event.key === "Tab" && (next < 0 || next >= controls.length)) return;
@@ -2623,37 +2684,36 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
       if (alive.current) setPending(false);
     }
   }
-  const chooseRow = (group2, variant, headline, includeDevices = true) => (0, import_react2.createElement)(
-    "button",
-    {
-      key: variant.id,
-      type: "button",
-      style: rowStyle,
-      disabled,
-      "aria-pressed": variant.selected,
-      onClick: () => {
-        void choose(group2, variant);
-      }
-    },
-    (0, import_react2.createElement)("span", { style: copyStyle }, headline, (0, import_react2.createElement)("span", { style: detailStyle }, variantDetails(variant, t, includeDevices))),
-    variant.selected ? (0, import_react2.createElement)("span", { style: { color: tokens.selected }, "aria-hidden": true }, "\u2713") : null
-  );
+  const tick = (selected) => selected ? (0, import_react2.createElement)("span", { style: { color: tokens.selected }, "aria-hidden": true }, "\u2713") : null;
+  const chooseRow = (group2, variant, label) => (0, import_react2.createElement)("button", {
+    key: variant.id,
+    type: "button",
+    style: rowStyle,
+    disabled,
+    "aria-pressed": variant.selected,
+    title: label,
+    onClick: () => {
+      void choose(group2, variant);
+    }
+  }, (0, import_react2.createElement)("span", { style: singleLine }, label), tick(variant.selected));
   if (managing && manage) return (0, import_react2.createElement)(ModelAccountPanel, {
     call: manage,
     close: () => setManaging(false),
     initialQuery: query,
     t,
     rowStyle,
-    detailStyle
+    detailStyle,
+    paneStyle,
+    listStyle,
+    searchStyle,
+    compactControl
   });
   return (0, import_react2.createElement)(
     "div",
-    { "data-hopper-model-picker": "", onKeyDown: keyboard, style: { padding: "0 5px 5px" } },
+    { "data-hopper-model-picker": "", onKeyDown: keyboard, style: paneStyle },
     (0, import_react2.createElement)(
       "div",
-      {
-        style: { position: "sticky", top: 0, zIndex: 1, background: "var(--dsw-alias-bg-overlay, Canvas)", padding: "4px 4px 6px" }
-      },
+      { style: { display: "flex", alignItems: "stretch", gap: 3, paddingBlock: 4, flexShrink: 0 } },
       (0, import_react2.createElement)("input", {
         ref: search,
         type: "search",
@@ -2664,65 +2724,57 @@ function SharedModelPane({ directory, dismiss, reportFailure, locked, t, useSelf
           setQuery(event.target.value);
           setExpanded(null);
         },
-        style: {
-          width: "100%",
-          boxSizing: "border-box",
-          minHeight: 34,
-          padding: "4px 7px",
-          borderRadius: 5,
-          background: "transparent",
-          border: `1px solid ${tokens.line}`,
-          color: tokens.text,
-          font: "inherit"
-        }
+        style: searchStyle
       }),
-      (0, import_react2.createElement)("div", { role: "status", style: { ...detailStyle, paddingTop: 4 } }, groups.length ? groups.length === 1 ? t("sharedSingle") : t("sharedCount").replace("{n}", groups.length) : t("sharedNoMatches"))
+      manage ? (0, import_react2.createElement)("button", {
+        type: "button",
+        style: { ...compactControl, fontSize: 12 },
+        disabled,
+        "aria-label": t("sharedManage"),
+        title: t("sharedManage"),
+        onClick: () => setManaging(true)
+      }, t("sharedAccounts")) : null
     ),
-    manage ? (0, import_react2.createElement)("button", {
-      type: "button",
-      style: { ...rowStyle, fontSize: 12 },
-      disabled,
-      onClick: () => setManaging(true)
-    }, t("sharedManage")) : null,
+    (0, import_react2.createElement)(
+      "div",
+      { role: "status", style: groups.length ? visuallyHidden : { ...detailStyle, padding: 8 } },
+      groups.length === 1 ? t("sharedSingle") : groups.length ? t("sharedCount").replace("{n}", groups.length) : t("sharedNoMatches")
+    ),
     error ? (0, import_react2.createElement)("p", { role: "alert", style: detailStyle }, t("sharedSelectError")) : null,
-    ...groups.map((group2, index) => {
-      if (group2.variants.length === 1) return chooseRow(group2, group2.variants[0], group2.label);
-      const open = expanded === group2.label;
-      const controls = `${prefix}-${index}`;
-      const recommended = group2.variants[0];
-      return (0, import_react2.createElement)(
-        "div",
-        { key: group2.label, "data-shared-model-group": "" },
-        (0, import_react2.createElement)(
-          "button",
-          {
-            type: "button",
-            style: rowStyle,
-            disabled,
-            "aria-expanded": open,
-            "aria-controls": controls,
-            onClick: () => setExpanded(open ? null : group2.label)
-          },
-          (0, import_react2.createElement)(
-            "span",
-            { style: copyStyle },
-            group2.label,
-            (0, import_react2.createElement)(
-              "span",
-              { style: detailStyle },
-              t("sharedVariants").replace("{n}", group2.variants.length),
-              recommended.selected ? " \xB7 " + t("sharedCurrent") : null
-            )
-          ),
-          (0, import_react2.createElement)("span", { "aria-hidden": true }, open ? "\u2304" : "\u203A")
-        ),
-        (0, import_react2.createElement)(
+    (0, import_react2.createElement)(
+      "div",
+      { "data-hopper-model-list": "", style: listStyle },
+      ...groups.map((group2, index) => {
+        if (group2.variants.length === 1) return chooseRow(group2, group2.variants[0], group2.label);
+        const open = expanded === group2.label;
+        const controls = `${prefix}-${index}`;
+        return (0, import_react2.createElement)(
           "div",
-          { id: controls, hidden: !open, style: { marginInlineStart: 9, borderInlineStart: `1px solid ${tokens.line}` } },
-          open ? group2.variants.map((variant) => chooseRow(group2, variant, variant.devices || group2.label, false)) : null
-        )
-      );
-    })
+          { key: group2.label, "data-shared-model-group": "" },
+          (0, import_react2.createElement)(
+            "button",
+            {
+              type: "button",
+              style: rowStyle,
+              disabled,
+              "aria-expanded": open,
+              "aria-controls": controls,
+              "aria-label": `${group2.label}, ${t("sharedVariants").replace("{n}", group2.variants.length)}`,
+              title: group2.label,
+              onClick: () => setExpanded(open ? null : group2.label)
+            },
+            (0, import_react2.createElement)("span", { style: singleLine }, group2.label),
+            tick(group2.variants.some((variant) => variant.selected)),
+            (0, import_react2.createElement)("span", { "aria-hidden": true }, open ? "\u2304" : "\u203A")
+          ),
+          (0, import_react2.createElement)(
+            "div",
+            { id: controls, hidden: !open, style: { marginInlineStart: 9, borderInlineStart: `1px solid ${tokens.line}` } },
+            open ? variantLabels(group2.variants, (n) => t("sharedChoice").replace("{n}", n)).map((label, i) => chooseRow(group2, group2.variants[i], label)) : null
+          )
+        );
+      })
+    )
   );
 }
 function SharedModelShortcut(props) {
@@ -2742,7 +2794,7 @@ function SharedModelShortcut(props) {
       type: "button",
       disabled: locked || state.pending != null,
       "aria-haspopup": "dialog",
-      style: { ...rowStyle, width: "auto", minHeight: 28, fontSize: 12, padding: "3px 6px", whiteSpace: "nowrap" },
+      style: { ...compactControl, fontSize: 12, padding: "3px 6px" },
       onClick: () => {
         dialog.current?.showModal();
         setOpen(true);
@@ -2758,8 +2810,8 @@ function SharedModelShortcut(props) {
           trigger.current?.focus();
         },
         style: {
-          width: "min(380px, calc(100vw - 32px))",
-          maxHeight: "min(510px, calc(100dvh - 40px))",
+          width: "min(400px, calc(100vw - 24px))",
+          maxHeight: "calc(100dvh - 24px)",
           padding: 6,
           boxSizing: "border-box",
           borderRadius: 9,
@@ -2772,7 +2824,7 @@ function SharedModelShortcut(props) {
         "header",
         { style: { display: "flex", alignItems: "center", paddingInline: 6 } },
         (0, import_react2.createElement)("h2", { id: title, style: { ...copyStyle, fontSize: 14, margin: 0 } }, t("sharedModels")),
-        (0, import_react2.createElement)("button", { type: "button", onClick: close, style: { ...rowStyle, width: "auto" }, "aria-label": t("sharedClose") }, "\xD7")
+        (0, import_react2.createElement)("button", { type: "button", onClick: close, style: compactControl, "aria-label": t("sharedClose") }, "\xD7")
       ),
       open ? (0, import_react2.createElement)(SharedModelPane, { ...props, dismiss: close, reportFailure: () => {
       } }) : null
@@ -2805,13 +2857,12 @@ var name = "dsh-session-hopper";
 var inject = ["connection", "slots", "locale", "layout", "uiWorkspace"];
 var zh = {
   sharedModels: "\u5171\u4EAB\u6A21\u578B",
-  sharedLocal: "\u672C\u673A",
-  sharedSourceUnknown: "\u6765\u6E90\u672A\u6807\u6CE8",
   sharedVerified: "\u8D26\u53F7\u5DF2\u6838\u5B9E",
-  sharedManual: "\u8D26\u53F7\u5DF2\u4EBA\u5DE5\u786E\u8BA4",
   sharedManage: "\u7BA1\u7406\u8D26\u53F7\u5408\u5E76",
+  sharedAccounts: "\u8D26\u53F7",
+  sharedChoice: "\u9009\u9879 {n}",
   sharedBack: "\u8FD4\u56DE\u5171\u4EAB\u6A21\u578B",
-  sharedMergeHelp: "\u52FE\u9009\u4F60\u786E\u8BA4\u540C\u6E90\u3001\u540C\u6A21\u578B\u3001\u540C\u8D26\u53F7\u7684\u8DEF\u7531\uFF0C\u9884\u89C8\u540E\u5E94\u7528\u5230\u6574\u4E2A\u6A21\u578B\u6C60\u3002",
+  sharedMergeHelp: "\u52FE\u9009\u540C\u6E90\u3001\u540C\u6A21\u578B\u3001\u540C\u8D26\u53F7\u7684\u8DEF\u7531\u3002",
   sharedRouteCount: "{n} \u6761\u8DEF\u7531",
   sharedReadOnly: "\u5F53\u524D\u8BBE\u5907\u53EA\u6709\u67E5\u770B\u6743\u9650",
   sharedPrevious: "\u4E0A\u4E00\u9875",
@@ -2832,15 +2883,12 @@ var zh = {
   sharedDifferentAccounts: "\u52FE\u9009\u7684\u8DEF\u7531\u6709\u4E0D\u540C\u7684\u5DF2\u6838\u5B9E\u8D26\u53F7\u3002",
   sharedStalePreview: "\u76EE\u5F55\u6216\u89C4\u5219\u6709\u66F4\u65B0\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u5E76\u9884\u89C8\u3002",
   sharedManageError: "\u64CD\u4F5C\u5931\u8D25\u3002\u8BF7\u68C0\u67E5\u4E2D\u7EE7\u8FDE\u63A5\u548C\u7BA1\u7406\u6743\u9650\u3002",
-  sharedAccountUnknown: "\u8D26\u53F7\u672A\u6838\u5B9E",
-  sharedRecent: "\u4E0A\u6B21\u4F7F\u7528",
-  sharedSearch: "\u641C\u7D22\u6A21\u578B\u3001\u8BBE\u5907\u6216\u6765\u6E90",
+  sharedSearch: "\u641C\u7D22\u6A21\u578B",
   sharedCount: "{n} \u4E2A\u6A21\u578B\u540D\u79F0",
   sharedSingle: "1 \u4E2A\u6A21\u578B\u540D\u79F0",
   sharedClose: "\u5173\u95ED",
   sharedNoMatches: "\u6CA1\u6709\u5339\u914D\u7684\u5171\u4EAB\u6A21\u578B",
   sharedVariants: "{n} \u4E2A\u53EF\u7528\u9879",
-  sharedCurrent: "\u5F53\u524D\u6240\u9009",
   sharedSelectError: "\u65E0\u6CD5\u5207\u6362\u5230\u6B64\u5171\u4EAB\u6A21\u578B\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u3002",
   localeTag: "zh",
   appTitle: "DSH \u4E32\u95E8",
@@ -2921,13 +2969,12 @@ var zh = {
 };
 var en = {
   sharedModels: "Shared models",
-  sharedLocal: "This device",
-  sharedSourceUnknown: "Source unavailable",
   sharedVerified: "Account verified",
-  sharedManual: "Account confirmed manually",
   sharedManage: "Manage account merges",
+  sharedAccounts: "Accounts",
+  sharedChoice: "Option {n}",
   sharedBack: "Back to shared models",
-  sharedMergeHelp: "Select routes you have checked for the same source, model and account. Preview before applying to the pool.",
+  sharedMergeHelp: "Select routes with the same source, model and account.",
   sharedRouteCount: "{n} routes",
   sharedReadOnly: "This device has read-only access",
   sharedPrevious: "Previous page",
@@ -2948,15 +2995,12 @@ var en = {
   sharedDifferentAccounts: "The selected routes have different verified accounts.",
   sharedStalePreview: "The catalog or rules changed. Select the routes again and preview.",
   sharedManageError: "Could not complete the action. Check the relay connection and your permissions.",
-  sharedAccountUnknown: "Account unverified",
-  sharedRecent: "Last used",
-  sharedSearch: "Search models, devices or sources",
+  sharedSearch: "Search models",
   sharedCount: "{n} model names",
   sharedSingle: "1 model name",
   sharedClose: "Close",
   sharedNoMatches: "No matching shared models",
   sharedVariants: "{n} choices",
-  sharedCurrent: "Current selection",
   sharedSelectError: "Could not switch to this shared model. Choose again.",
   localeTag: "en",
   appTitle: "DSH Session Hopper",

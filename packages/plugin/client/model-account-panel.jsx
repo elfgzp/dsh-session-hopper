@@ -1,6 +1,6 @@
 import { createElement as h, useEffect, useState } from 'react';
 
-export function ModelAccountPanel({ call, close, initialQuery, t, rowStyle, detailStyle }) {
+export function ModelAccountPanel({ call, close, initialQuery, t, rowStyle, detailStyle, paneStyle, listStyle, searchStyle, compactControl }) {
   const [query, setQuery] = useState(initialQuery);
   const [state, setState] = useState(null);
   const [offset, setOffset] = useState(0);
@@ -13,7 +13,7 @@ export function ModelAccountPanel({ call, close, initialQuery, t, rowStyle, deta
   const [busy, setBusy] = useState(false);
   const routes = Object.values(selected);
   const button = (label, onClick, disabled = false) => h('button', {
-    type: 'button', style: rowStyle, onClick, disabled: disabled || busy,
+    type: 'button', style: compactControl, onClick, disabled: disabled || busy,
   }, label);
 
   useEffect(() => {
@@ -54,15 +54,18 @@ export function ModelAccountPanel({ call, close, initialQuery, t, rowStyle, deta
     } finally { setBusy(false); }
   }
 
-  return h('section', { 'data-hopper-account-manager': '', style: { padding: 6 } },
-    button(t('sharedBack'), close),
-    h('strong', null, t('sharedManage')),
-    h('p', { style: detailStyle }, t('sharedMergeHelp')),
+  return h('section', { 'data-hopper-account-manager': '', style: paneStyle },
+    h('header', { style: { display: 'flex', alignItems: 'center', gap: 4 } },
+      h('button', { type: 'button', style: compactControl, onClick: close,
+        'aria-label': t('sharedBack'), title: t('sharedBack') }, '‹'),
+      h('strong', null, t('sharedManage'))),
     h('input', {
       type: 'search', maxLength: 256, value: query, placeholder: t('sharedSearch'), 'aria-label': t('sharedSearch'),
-      style: { width: '100%', boxSizing: 'border-box', minHeight: 34 },
+      style: { ...searchStyle, flex: '0 0 auto' },
       onChange: event => { setQuery(event.target.value); setOffset(0); setState(null); },
     }),
+    h('div', { 'data-hopper-account-list': '', style: listStyle },
+    h('p', { style: { ...detailStyle, marginBlock: 6 } }, t('sharedMergeHelp')),
     state ? h('div', { role: 'status', style: detailStyle },
       t('sharedRouteCount').replace('{n}', state.total) +
       (state.writable ? '' : ' · ' + t('sharedReadOnly'))) : null,
@@ -80,8 +83,8 @@ export function ModelAccountPanel({ call, close, initialQuery, t, rowStyle, deta
           setPlan(null);
           setUndo(null);
         },
-      }), h('span', null, row.name, h('span', { style: detailStyle },
-        [row.device, row.provider, row.model, row.verified ? t('sharedVerified') : null].filter(Boolean).join(' · '))))),
+      }), h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } }, row.device, h('span', { style: detailStyle },
+        [row.model, row.provider, row.verified ? t('sharedVerified') : null].filter(Boolean).join(' · '))))),
     offset > 0 ? button(t('sharedPrevious'), () => setOffset(Math.max(0, offset - 20))) : null,
     state?.nextOffset != null ? button(t('sharedNext'), () => setOffset(state.nextOffset)) : null,
     routes.length > 0 ? h('div', { role: 'status', style: detailStyle },
@@ -112,5 +115,5 @@ export function ModelAccountPanel({ call, close, initialQuery, t, rowStyle, deta
         : error === 'DIFFERENT_SOURCES' ? 'sharedDifferentSources'
         : error === 'DIFFERENT_ACCOUNTS' ? 'sharedDifferentAccounts'
         : error === 'STALE_PREVIEW' || error === 'UNKNOWN_ROUTE' || error === 'STALE_REVISION' ? 'sharedStalePreview'
-        : 'sharedManageError')) : null);
+        : 'sharedManageError')) : null));
 }

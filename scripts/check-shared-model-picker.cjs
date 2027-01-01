@@ -33,7 +33,7 @@ async function main() {
       });
       try {
         const submitted = page.waitForRequest(endpoint, { timeout: 10000 });
-        await dialog.getByRole('button', { name: /sample-worker.*Beta.*Account verified/ }).click();
+        await dialog.getByRole('button', { name: /^Beta$/ }).click();
         await submitted;
         await dialog.getByRole('button', { name: 'Close', exact: true }).click();
         await dialog.waitFor({ state: 'hidden' });
@@ -50,6 +50,7 @@ async function main() {
     const trigger = page.getByRole('button', { name: /Select model, current Acme Flash/ });
     const picker = page.locator('[data-hopper-model-picker]');
     const entry = page.getByRole('menuitem', { name: 'Shared models', exact: true });
+    const list = picker.locator('[data-hopper-model-list]');
     const group = picker.getByRole('button', { name: /Acme Flash.*2 choices/ });
     const search = picker.getByRole('searchbox');
     async function open() {
@@ -60,18 +61,18 @@ async function main() {
 
     await open();
     assert.equal(await picker.getByRole('status').innerText(), '74 model names');
-    assert.equal(await picker.getByRole('button').count(), 74);
+    assert.equal(await list.getByRole('button').count(), 74);
     assert.equal(await group.getAttribute('aria-expanded'), 'false');
     await group.click();
     assert.equal(await group.getAttribute('aria-expanded'), 'true');
-    await picker.getByRole('button', { name: /sample-main.*Alpha.*Account unverified/ }).waitFor();
-    await picker.getByRole('button', { name: /sample-worker.*Beta.*Account verified/ }).waitFor();
+    await picker.getByRole('button', { name: /^Alpha$/ }).waitFor();
+    await picker.getByRole('button', { name: /^Beta$/ }).waitFor();
 
     await search.fill('sample-worker Beta');
-    assert.equal(await picker.getByRole('button').count(), 1);
+    assert.equal(await list.getByRole('button').count(), 1);
     assert.equal(await picker.getByRole('status').innerText(), '1 model name');
     await search.press('ArrowDown');
-    assert.ok(await picker.getByRole('button', { name: /Acme Flash.*sample-worker.*Beta/ }).evaluate(button => button === document.activeElement));
+    assert.ok(await picker.getByRole('button', { name: /^Acme Flash$/ }).evaluate(button => button === document.activeElement));
     await page.keyboard.press('Enter');
     await picker.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: /Select model, current Acme Flash · sample-worker/ }).waitFor();
@@ -81,8 +82,11 @@ async function main() {
     await group.click();
     const bounds = await picker.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391);
-    const remote = picker.getByRole('button', { name: /sample-worker.*Beta.*Account verified/ });
+    const remote = picker.getByRole('button', { name: /^Beta$/ });
     assert.equal(await remote.getAttribute('aria-pressed'), 'true');
+    assert.ok((await remote.boundingBox()).height >= 44);
+    assert.ok(await list.evaluate(element => element.scrollHeight > element.clientHeight));
+    assert.equal(await group.innerText(), 'Acme Flash\n✓\n⌄');
     await search.press('Escape');
     await picker.waitFor({ state: 'detached' });
     await entry.waitFor();

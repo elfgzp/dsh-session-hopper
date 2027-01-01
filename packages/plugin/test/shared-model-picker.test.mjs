@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupPickerModels, pickModelSelection, rememberModelChoice } from '../client/shared-model-choices.js';
+import { groupPickerModels, pickModelSelection, rememberModelChoice, variantLabels } from '../client/shared-model-choices.js';
 
 const make = (id, name, description, extra = {}) => ({ id, name, description, ...extra });
 const local = make('local-a', 'Acme 1 · here', 'alpha', { reasoning: { defaultEffort: 'medium' } });
@@ -69,4 +69,20 @@ test('a manual account projection is a single direct choice and shows the confir
   assert.equal(variant.manual, true);
   assert.equal(variant.verified, false);
   assert.deepEqual(pickModelSelection(catalog, variant.id), { provider: 'hopper-shared', model: 'manual-a' });
+});
+
+test('expanded choices show only the information needed to tell them apart', () => {
+  const catalog = [{ id: 'hopper-shared', models: [
+    make('one', 'Acme 1 · node-a', 'alpha (v1)'),
+    make('two', 'Acme 1 · node-b', 'alpha (v1)'),
+    make('three', 'Acme 1 · node-a', 'beta (v1)'),
+  ] }];
+  const [group] = groupPickerModels(catalog);
+  assert.deepEqual(variantLabels(group.variants, n => `Option ${n}`), [
+    'node-a', 'node-b', 'beta (v1)',
+  ]);
+  const twins = [{ devices: 'same', source: 'alpha (v1)' }, { devices: 'same', source: 'alpha (v1)' }];
+  assert.deepEqual(variantLabels(twins, n => `Option ${n}`), [
+    'same · Option 1', 'same · Option 2',
+  ]);
 });

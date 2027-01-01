@@ -54,6 +54,21 @@ export function groupPickerModels(groups, { self, current, remembered = [], quer
   return result;
 }
 
+export function variantLabels(variants, fallback) {
+  const counts = values => values.reduce((map, key) => map.set(key, (map.get(key) ?? 0) + 1), new Map());
+  const sources = counts(variants.map(variant => variant.source));
+  const labels = variants.map(({ devices, source }) =>
+    source && sources.get(source) === 1 ? source : devices.split(' / ')[0] || source);
+  const repeats = counts(labels);
+  const ordinal = new Map();
+  return labels.map(label => {
+    if (label && repeats.get(label) === 1) return label;
+    const index = (ordinal.get(label) ?? 0) + 1;
+    ordinal.set(label, index);
+    return label ? label + DEVICE_SEPARATOR + fallback(index) : fallback(index);
+  });
+}
+
 export function hasSharedModels(groups) {
   return poolModels(groups).length > 0;
 }
